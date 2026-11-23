@@ -4,6 +4,20 @@ import os
 import sys
 from pathlib import Path
 
+
+def _utf8_stdio():
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            continue
+
+
+_utf8_stdio()
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from github_api import GitHubError, request

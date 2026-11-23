@@ -28,6 +28,9 @@ jobs:
     name: выпустить PROD
     runs-on: windows-latest
     timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
     permissions:
       contents: write
       deployments: write
