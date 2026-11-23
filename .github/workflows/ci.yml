@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+# Имена трёх заданий — обязательные проверки защиты main.
+# Их нельзя переименовывать:
+#   сборка десктопа
+#   тесты бэкенда
+#   сценарий: открыть список агентов
+# Выкладка TEST в этот список не входит и этим файлом не запускается.
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  desktop-build:
+    name: сборка десктопа
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Получить исходники
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Установить Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Собрать десктоп
+        run: python scripts/ci/desktop_build.py
+      - name: Сохранить сборку
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-build
+          path: dist/ConstructorDesktop.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  backend-tests:
+    name: тесты бэкенда
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Получить исходники
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Установить Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Тесты бэкенда
+        run: python -m unittest discover -s backend -v
+
+  api-scenario-agents:
+    name: "сценарий: открыть список агентов"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Получить исходники
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Установить Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Десктоп открывает список агентов
+        run: python -m unittest discover -s scenario -v

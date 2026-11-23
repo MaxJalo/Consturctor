@@ -1,0 +1,53 @@
+name: Deploy PROD
+
+# Отдельное действие после проверки TEST. Push и pull request его не запускают.
+# Выпуск создаётся только если коммит уже успешно выложен на TEST и входит в main.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Введите PROD, чтобы выпустить проверенный коммит. Любое другое значение отменяет выпуск."
+        required: true
+        type: string
+      sha:
+        description: "Необязательно: полный SHA коммита на main, уже выложенного на TEST. Пусто — текущий main."
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy-prod:
+    name: выпустить PROD
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      deployments: write
+    steps:
+      - name: Получить main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Установить Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Выпустить PROD
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          REQUESTED_SHA: ${{ inputs.sha }}
+          SOURCE_REF: ${{ github.ref }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_API_URL: ${{ github.api_url }}
+        run: python scripts/ci/publish_prod.py
