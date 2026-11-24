@@ -1,0 +1,172 @@
+.ilib-status {
+  margin-top: 16px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--card-border);
+  background: #fff;
+  color: var(--content-muted);
+  font-size: 13px;
+}
+.ilib-status.on {
+  background: #eaf7f3;
+  border-color: rgba(8, 116, 95, 0.35);
+  color: #06483d;
+}
+.ilib-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+.ilib-search-row {
+  max-width: 640px;
+}
+.ilib-field {
+  height: 34px;
+  background: #fff;
+  border: 1px solid rgba(16, 24, 23, 0.12);
+  border-radius: 10px;
+  padding: 0 8px;
+  color: var(--main-text);
+}
+.ilib-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+  padding-right: 4px;
+  padding-bottom: 12px;
+}
+.ilib-card {
+  background: #fff;
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ilib-card.enabled {
+  border-color: rgba(8, 116, 95, 0.45);
+  box-shadow: inset 3px 0 0 #08745f;
+}
+.ilib-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ilib-card-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--main-text);
+  overflow-wrap: anywhere;
+}
+.ilib-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.ilib-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+  color: var(--content-muted);
+}
+.ilib-card-text {
+  font-size: 14px;
+  line-height: 1.45;
+  color: #26312e;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ilib-card-text.clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ilib-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #08745f;
+  font-size: 13px;
+  cursor: pointer;
+}
+.ilib-link:hover {
+  text-decoration: underline;
+}
+.ilib-link.danger {
+  color: #b3261e;
+}
+.ilib-more {
+  align-self: flex-start;
+}
+.ilib-toggle {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 15px;
+  border: 1px solid #08745f;
+  background: #fff;
+  color: #08745f;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ilib-toggle:hover {
+  background: #eaf7f3;
+}
+.ilib-toggle.on {
+  background: #08745f;
+  color: #fff;
+}
+.ilib-toggle.on:hover {
+  background: #06483d;
+}
+.ilib-toggle:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.ilib-dialog {
+  width: 640px;
+}
+.ilib-input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid rgba(16, 24, 23, 0.15);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--main-text);
+  background: #fff;
+}
+.ilib-input:focus {
+  outline: none;
+  border-color: #08745f;
+}
+.ilib-textarea {
+  min-height: 260px;
+  max-height: 50vh;
+  resize: vertical;
+  line-height: 1.45;
+}
+.ilib-counter {
+  align-self: flex-end;
+  font-size: 11px;
+  color: var(--content-muted);
+}
+.ilib-error {
+  color: #b3261e;
+  font-size: 13px;
+}
+.ilib-cancel {
+  border: 1px solid rgba(16, 24, 23, 0.15);
+  height: 46px;
+}

@@ -41,6 +41,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Проверить состав Конструктора
+        run: python scripts/ci/verify_content.py
       - name: Зафиксировать выкладку TEST
         env:
           GITHUB_TOKEN: ${{ github.token }}

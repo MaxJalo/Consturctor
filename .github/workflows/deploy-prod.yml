@@ -45,7 +45,13 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Установить Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Выпустить PROD
+        # Перед выпуском publish_prod.py проверяет состав Конструктора и заново собирает десктоп
+        # из того же коммита, что прошёл TEST.
         env:
           CONFIRM: ${{ inputs.confirm }}
           REQUESTED_SHA: ${{ inputs.sha }}

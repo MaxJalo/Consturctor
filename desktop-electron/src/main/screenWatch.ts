@@ -1,0 +1,1079 @@
+import {
+  app,
+  BrowserWindow,
+  desktopCapturer,
+  dialog,
+  Menu,
+  nativeImage,
+  powerMonitor,
+  safeStorage,
+  screen,
+  Tray,
+  type IpcMainInvokeEvent
+} from 'electron'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pythonExe, scriptPath } from './inputWatcher'
+import { markBackgroundWindow } from './notifications'
+import { spawnHidden } from './spawnHidden'
+
+/**
+ * «Видео экрана»: запись экрана в фоне фрагментами по 30 секунд.
+ *
+ * Фрагмент сначала ложится в очередь на диске и только потом уходит на сервер, поэтому без связи
+ * запись не прерывается: очередь отправится, когда сервер снова ответит. Запись держится, пока
+ * включён компьютер: окно Конструктора прячется в трей, а после перезагрузки приложение само
+ * стартует (--screen-watch) и продолжает запись, если сегодняшний день входит в наблюдение.
+ */
+
+export const AUTOSTART_ARG = '--screen-watch'
+const FRAGMENT_MS = 30_000
+const RECORD_FPS = 5
+const BITRATE = 1_500_000
+const MAX_WIDTH = 1920
+const MAX_HEIGHT = 1200
+const UPLOAD_MS = 5_000
+const RETRY_MAX_MS = 5 * 60_000
+const UPLOAD_TIMEOUT_MS = 120_000
+const DAY_CHECK_MS = 60_000
+const RESTART_MS = 5_000
+const STOP_WAIT_MS = 4_000
+// Пять минут без мыши и клавиатуры — сотрудник отошёл, пустой фрагмент не отправляем.
+const IDLE_SKIP_S = 300
+const QUEUE_LIMIT_BYTES = 3 * 1024 ** 3
+const EVENTS_KEEP_MS = 15 * 60_000
+const EVENTS_RESTART_MS = 30_000
+
+interface PauseSync {
+  paused: boolean
+  at: number
+  day: string
+  time: string
+}
+
+interface Armed {
+  campaignId: string
+  key: string
+  backendUrl: string
+  daysTotal: number
+  days: string[]
+  /** Пауза, которую поставил сотрудник. Переживает перезагрузку, пока он сам не продолжит. */
+  paused: boolean
+  pausedAt: number
+  /** Нажатие паузы, которое ещё не дошло до сервера. */
+  pauseSync: PauseSync | null
+}
+
+interface StoredArmed extends Omit<Armed, 'key'> {
+  key: string
+  encrypted: boolean
+}
+
+interface QueueMeta {
+  campaignId: string
+  key: string
+  encrypted: boolean
+  backendUrl: string
+  day: string
+  time: string
+  startedAt: number
+  durationMs: number
+  mime: string
+  events: Record<string, unknown>[]
+}
+
+export interface ScreenWatchStatus {
+  armed: boolean
+  campaignId: string
+  recording: boolean
+  /** Сотрудник поставил запись на паузу. */
+  paused: boolean
+  pausedAt: number
+  /** Экран заблокирован или компьютер спит. */
+  locked: boolean
+  day: string
+  daysTotal: number
+  days: string[]
+  queued: number
+  uploaded: number
+  lastUploadAt: number
+  error: string
+  autostart: boolean
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Handle = (channel: string, handler: (evt: IpcMainInvokeEvent, ...args: any[]) => unknown) => void
+
+interface Hooks {
+  iconPath: string
+  showMain: () => void
+}
+
+let hooks: Hooks | null = null
+let armed: Armed | null = null
+let recorder: BrowserWindow | null = null
+let recorderClosing: Promise<void> | null = null
+const stoppedWaiters = new Set<() => void>()
+let restartTimer: NodeJS.Timeout | null = null
+let dayTimer: NodeJS.Timeout | null = null
+let uploadTimer: NodeJS.Timeout | null = null
+let uploading = false
+let retryAt = 0
+let retryDelay = UPLOAD_MS
+let locked = false
+let tray: Tray | null = null
+let trayHintShown = false
+let events: Record<string, unknown>[] = []
+let eventsChild: ChildProcess | null = null
+let eventsRestart: NodeJS.Timeout | null = null
+let shuttingDown = false
+let syncingPause = false
+let watchdogStarted = false
+
+const status: ScreenWatchStatus = {
+  armed: false,
+  campaignId: '',
+  recording: false,
+  paused: false,
+  pausedAt: 0,
+  locked: false,
+  day: '',
+  daysTotal: 0,
+  days: [],
+  queued: 0,
+  uploaded: 0,
+  lastUploadAt: 0,
+  error: '',
+  autostart: false
+}
+
+function stateFile(): string {
+  return join(app.getPath('userData'), 'screen-watch.json')
+}
+
+function queueDir(): string {
+  const dir = join(app.getPath('userData'), 'screen-watch-queue')
+  mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+function seal(value: string): { key: string; encrypted: boolean } {
+  if (safeStorage.isEncryptionAvailable()) {
+    return { key: safeStorage.encryptString(value).toString('base64'), encrypted: true }
+  }
+  return { key: value, encrypted: false }
+}
+
+function unseal(value: string, encrypted: boolean): string {
+  if (!encrypted) return value
+  try {
+    return safeStorage.decryptString(Buffer.from(value, 'base64'))
+  } catch {
+    return ''
+  }
+}
+
+function loadArmed(): Armed | null {
+  try {
+    const raw = JSON.parse(readFileSync(stateFile(), 'utf-8')) as StoredArmed
+    const key = unseal(String(raw.key || ''), Boolean(raw.encrypted))
+    if (!raw.campaignId || !key || !raw.backendUrl) return null
+    const sync = raw.pauseSync
+    return {
+      campaignId: String(raw.campaignId),
+      key,
+      backendUrl: String(raw.backendUrl).replace(/\/+$/, ''),
+      daysTotal: Number(raw.daysTotal) || 1,
+      days: Array.isArray(raw.days) ? raw.days.map(String) : [],
+      paused: Boolean(raw.paused),
+      pausedAt: Number(raw.pausedAt) || 0,
+      pauseSync:
+        sync && typeof sync === 'object'
+          ? { paused: Boolean(sync.paused), at: Number(sync.at) || 0, day: String(sync.day || ''), time: String(sync.time || '') }
+          : null
+    }
+  } catch {
+    return null
+  }
+}
+
+function saveArmed(value: Armed | null): void {
+  if (!value) {
+    rmSync(stateFile(), { force: true })
+    return
+  }
+  const stored: StoredArmed = { ...value, ...seal(value.key) }
+  writeFileSync(stateFile(), JSON.stringify(stored), 'utf-8')
+}
+
+export function hasArmedScreenWatch(): boolean {
+  return Boolean(loadArmed())
+}
+
+export function launchedForScreenWatch(): boolean {
+  return process.argv.includes(AUTOSTART_ARG)
+}
+
+/** Пока наблюдение включено, закрытие окна прячет Конструктор в трей, а не завершает запись. */
+export function screenWatchKeepsRunning(): boolean {
+  return Boolean(armed)
+}
+
+function pad(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+function localDay(at = new Date()): string {
+  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`
+}
+
+function localTime(at: Date): string {
+  return `${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`
+}
+
+function setAutostart(on: boolean): void {
+  if (process.platform !== 'win32' || !app.isPackaged) {
+    // Сборка для разработки без Vite не запустится, поэтому автозапуск только у установленного приложения.
+    status.autostart = false
+    return
+  }
+  app.setLoginItemSettings({ openAtLogin: on, path: process.execPath, args: [AUTOSTART_ARG] })
+  status.autostart = on
+}
+
+function snapshot(): ScreenWatchStatus {
+  status.armed = Boolean(armed)
+  status.campaignId = armed?.campaignId || ''
+  status.daysTotal = armed?.daysTotal || 0
+  status.days = armed?.days || []
+  status.paused = Boolean(armed?.paused)
+  status.pausedAt = armed?.paused ? armed.pausedAt : 0
+  status.locked = locked
+  status.queued = queueFiles().length
+  return { ...status, days: [...status.days] }
+}
+
+function broadcast(): void {
+  const payload = snapshot()
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && win !== recorder) win.webContents.send('screenWatch:status', payload)
+  }
+  updateTray()
+  scheduleBadge()
+}
+
+// ---------- плашка «Идёт запись» в левом нижнем углу ----------
+
+const BADGE_WIDTH = 300
+const BADGE_HEIGHT = 60
+const BADGE_MARGIN = 12
+
+let badge: BrowserWindow | null = null
+let badgeTimer: NodeJS.Timeout | null = null
+let badgeHooked = false
+
+/** Пока сотрудник в самом Конструкторе, плашка не нужна: управление есть на странице, а угол занят меню. */
+function constructorInFront(): boolean {
+  const win = BrowserWindow.getFocusedWindow()
+  return Boolean(win && win !== badge && win !== recorder && win.isVisible() && !win.isMinimized())
+}
+
+function scheduleBadge(): void {
+  if (badgeTimer) clearTimeout(badgeTimer)
+  badgeTimer = setTimeout(() => {
+    badgeTimer = null
+    updateBadge()
+  }, 200)
+}
+
+function badgeBounds(): Electron.Rectangle {
+  const area = screen.getPrimaryDisplay().workArea
+  return {
+    x: area.x + BADGE_MARGIN,
+    y: area.y + area.height - BADGE_HEIGHT - BADGE_MARGIN,
+    width: BADGE_WIDTH,
+    height: BADGE_HEIGHT
+  }
+}
+
+function ensureBadge(): BrowserWindow {
+  if (badge && !badge.isDestroyed()) return badge
+  const win = new BrowserWindow({
+    ...badgeBounds(),
+    show: false,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    focusable: false,
+    hasShadow: false,
+    alwaysOnTop: true,
+    title: 'Запись экрана',
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: false,
+      contextIsolation: true
+    }
+  })
+  win.setAlwaysOnTop(true, 'screen-saver')
+  markBackgroundWindow(win)
+  win.on('closed', () => {
+    if (badge === win) badge = null
+  })
+  const devUrl = process.env['ELECTRON_RENDERER_URL']
+  if (devUrl) win.loadURL(`${devUrl.replace(/\/+$/, '')}/screenwatch-badge.html`)
+  else win.loadFile(join(__dirname, '../renderer/screenwatch-badge.html'))
+  win.once('ready-to-show', () => updateBadge())
+  badge = win
+  return win
+}
+
+function updateBadge(): void {
+  if (!armed || shuttingDown) {
+    destroyBadge()
+    return
+  }
+  const win = ensureBadge()
+  if (win.webContents.isLoading()) return
+  if (constructorInFront()) {
+    if (win.isVisible()) win.hide()
+    return
+  }
+  win.setBounds(badgeBounds())
+  if (!win.isVisible()) win.showInactive()
+  win.moveTop()
+}
+
+function destroyBadge(): void {
+  if (badgeTimer) clearTimeout(badgeTimer)
+  badgeTimer = null
+  if (badge && !badge.isDestroyed()) badge.destroy()
+  badge = null
+}
+
+function hookBadge(): void {
+  if (badgeHooked) return
+  badgeHooked = true
+  app.on('browser-window-focus', scheduleBadge)
+  app.on('browser-window-blur', scheduleBadge)
+  screen.on('display-metrics-changed', scheduleBadge)
+  screen.on('display-added', scheduleBadge)
+  screen.on('display-removed', scheduleBadge)
+}
+
+// ---------- tray ----------
+
+function trayLabel(): string {
+  if (!armed) return 'Видео экрана выключено'
+  const index = armed.days.indexOf(localDay())
+  const day = `день ${index >= 0 ? index + 1 : Math.max(1, armed.days.length)} из ${armed.daysTotal}`
+  if (armed.paused) return `Запись на паузе · ${day}`
+  if (status.recording) return `Идёт запись экрана · ${day}`
+  if (locked) return `Пауза — компьютер заблокирован · ${day}`
+  return `Наблюдение включено · ${day}`
+}
+
+// Выхода в трее нет: пока идёт наблюдение, Конструктор работает в фоне. Закончить можно только
+// остановкой наблюдения — она фиксируется на сервере.
+function updateTray(): void {
+  if (!tray || tray.isDestroyed()) return
+  tray.setToolTip(`Конструктор — ${trayLabel()}`)
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: trayLabel(), enabled: false },
+      { type: 'separator' },
+      armed?.paused
+        ? { label: 'Продолжить запись', click: () => void setUserPause(false) }
+        : { label: 'Поставить запись на паузу', click: () => void setUserPause(true) },
+      { label: 'Остановить наблюдение…', click: () => void stopFromTray() },
+      { type: 'separator' },
+      { label: 'Открыть Конструктор', click: () => hooks?.showMain() }
+    ])
+  )
+}
+
+/** Окно Конструктора закрыли, а запись продолжается — один раз за запуск напомнить, где она. */
+export function notifyHiddenToTray(): void {
+  if (trayHintShown || !tray || tray.isDestroyed() || process.platform !== 'win32') return
+  trayHintShown = true
+  tray.displayBalloon({
+    title: 'Конструктор продолжает запись экрана',
+    content: 'Наблюдение идёт в фоне. Пауза и остановка — в окошке слева внизу экрана и в значке у часов.',
+    iconType: 'info'
+  })
+}
+
+function ensureTray(): void {
+  if (tray && !tray.isDestroyed()) return
+  const image = hooks?.iconPath ? nativeImage.createFromPath(hooks.iconPath) : nativeImage.createEmpty()
+  tray = new Tray(image.isEmpty() ? image : image.resize({ width: 16, height: 16 }))
+  tray.on('click', () => hooks?.showMain())
+  updateTray()
+}
+
+function destroyTray(): void {
+  if (tray && !tray.isDestroyed()) tray.destroy()
+  tray = null
+}
+
+// ---------- журнал действий мышью и клавиатурой ----------
+
+function startEvents(): void {
+  if (eventsChild || shuttingDown) return
+  const script = scriptPath()
+  if (!script) return
+  let buffer = ''
+  const proc = spawnHidden(pythonExe(), ['-u', script, process.execPath], {
+    cwd: join(script, '..'),
+    env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
+    stdio: ['ignore', 'pipe', 'pipe']
+  })
+  eventsChild = proc
+  proc.stdout?.setEncoding('utf8')
+  proc.stdout?.on('data', (chunk: string) => {
+    buffer += chunk
+    const lines = buffer.split(/\r?\n/)
+    buffer = lines.pop() || ''
+    for (const line of lines) {
+      try {
+        const message = JSON.parse(line) as { type?: string; events?: Record<string, unknown>[] }
+        if (message.type === 'events' && Array.isArray(message.events)) events.push(...message.events)
+      } catch {
+        /* не строка журнала */
+      }
+    }
+    const cutoff = Date.now() - EVENTS_KEEP_MS
+    if (events.length > 3000 || (events[0] && Number(events[0].ts) < cutoff)) {
+      events = events.filter((event) => Number(event.ts) >= cutoff).slice(-3000)
+    }
+  })
+  proc.stderr?.on('data', () => undefined)
+  proc.on('error', () => undefined)
+  proc.on('exit', () => {
+    if (eventsChild !== proc) return
+    eventsChild = null
+    if (recorder && !shuttingDown && !eventsRestart) {
+      eventsRestart = setTimeout(() => {
+        eventsRestart = null
+        if (recorder) startEvents()
+      }, EVENTS_RESTART_MS)
+    }
+  })
+}
+
+function stopEvents(): void {
+  if (eventsRestart) clearTimeout(eventsRestart)
+  eventsRestart = null
+  const proc = eventsChild
+  eventsChild = null
+  if (proc && !proc.killed) proc.kill()
+  events = []
+}
+
+function takeEvents(from: number, to: number): Record<string, unknown>[] {
+  return events.filter((event) => {
+    const ts = Number(event.ts)
+    return ts >= from - 500 && ts <= to + 500
+  })
+}
+
+// ---------- окно записи ----------
+
+async function primarySource(): Promise<string> {
+  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } })
+  const primary = screen.getPrimaryDisplay()
+  const source = sources.find((item) => String(item.display_id) === String(primary.id)) || sources[0]
+  return source ? source.id : ''
+}
+
+function openRecorder(): void {
+  if (recorder || recorderClosing || locked || armed?.paused || shuttingDown) return
+  const win = new BrowserWindow({
+    width: 320,
+    height: 200,
+    show: false,
+    skipTaskbar: true,
+    focusable: false,
+    title: 'Запись экрана',
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: false,
+      contextIsolation: true,
+      backgroundThrottling: false
+    }
+  })
+  markBackgroundWindow(win)
+  recorder = win
+  win.webContents.on('render-process-gone', () => restartRecorder('Окно записи аварийно закрылось'))
+  win.webContents.on('did-fail-load', (_event, _code, description) => restartRecorder(`Окно записи не загрузилось: ${description}`))
+  win.on('closed', () => {
+    if (recorder === win) recorder = null
+    status.recording = false
+    broadcast()
+  })
+  const devUrl = process.env['ELECTRON_RENDERER_URL']
+  if (devUrl) win.loadURL(`${devUrl.replace(/\/+$/, '')}/screenwatch.html`)
+  else win.loadFile(join(__dirname, '../renderer/screenwatch.html'))
+  startEvents()
+}
+
+/** Остановить запись: окно дописывает текущий фрагмент и закрывается. */
+function closeRecorder(): Promise<void> {
+  if (restartTimer) clearTimeout(restartTimer)
+  restartTimer = null
+  const win = recorder
+  if (!win || win.isDestroyed()) {
+    recorder = null
+    stopEvents()
+    return Promise.resolve()
+  }
+  if (recorderClosing) return recorderClosing
+  recorderClosing = new Promise<void>((resolve) => {
+    let finished = false
+    const done = (): void => {
+      if (finished) return
+      finished = true
+      stoppedWaiters.delete(done)
+      clearTimeout(timer)
+      if (!win.isDestroyed()) win.destroy()
+      if (recorder === win) recorder = null
+      recorderClosing = null
+      stopEvents()
+      status.recording = false
+      broadcast()
+      resolve()
+    }
+    const timer = setTimeout(done, STOP_WAIT_MS)
+    win.once('closed', done)
+    stoppedWaiters.add(done)
+    win.webContents.send('screenWatch:recorderStop')
+  })
+  return recorderClosing
+}
+
+function restartRecorder(reason: string): void {
+  status.error = reason
+  const win = recorder
+  recorder = null
+  if (win && !win.isDestroyed()) win.destroy()
+  status.recording = false
+  broadcast()
+  if (restartTimer || shuttingDown) return
+  restartTimer = setTimeout(() => {
+    restartTimer = null
+    void evaluate()
+  }, RESTART_MS)
+}
+
+// ---------- наблюдение и рабочие дни ----------
+
+async function postJson(url: string, key: string, body: unknown): Promise<Response> {
+  return fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Screen-Watch-Key': key },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20_000)
+  })
+}
+
+interface ServerState {
+  recording?: boolean
+  paused?: boolean
+  pausedAt?: number
+  finished?: boolean
+  daysTotal?: number
+  days?: string[]
+}
+
+const KEY_REVOKED = 'Ключ записи больше не действует — включите запись заново на странице «Видео экрана»'
+
+function applyServer(data: ServerState): void {
+  if (!armed) return
+  if (Array.isArray(data.days)) armed.days = data.days.map(String)
+  if (data.daysTotal) armed.daysTotal = Number(data.daysTotal)
+  // Пока нажатие на этом компьютере не дошло до сервера, верим нажатию, а не серверу.
+  if (!armed.pauseSync && typeof data.paused === 'boolean') {
+    armed.paused = data.paused
+    armed.pausedAt = data.paused ? Number(data.pausedAt) || armed.pausedAt || Date.now() : 0
+  }
+  saveArmed(armed)
+}
+
+/** Отправить на сервер нажатие паузы. false — связи нет, повторим позже. */
+async function syncPause(): Promise<boolean> {
+  const current = armed
+  const pending = current?.pauseSync
+  if (!current || !pending) return true
+  if (syncingPause) return false
+  syncingPause = true
+  try {
+    const response = await postJson(`${current.backendUrl}/api/v1/screen-watch/recorder/pause`, current.key, pending)
+    if (response.status === 401 || response.status === 404) {
+      status.error = KEY_REVOKED
+      await disarm()
+      return true
+    }
+    // Наблюдение уже закончилось — пауза больше не нужна, сверка дня его снимет.
+    if (!response.ok && response.status !== 400) return false
+    if (armed === current && current.pauseSync === pending) {
+      current.pauseSync = null
+      saveArmed(current)
+    }
+    return true
+  } catch {
+    return false
+  } finally {
+    syncingPause = false
+  }
+}
+
+async function setUserPause(on: boolean): Promise<ScreenWatchStatus> {
+  if (!armed) return snapshot()
+  if (armed.paused !== on) {
+    const now = new Date()
+    armed.paused = on
+    armed.pausedAt = on ? now.getTime() : 0
+    armed.pauseSync = { paused: on, at: now.getTime(), day: localDay(now), time: localTime(now) }
+    saveArmed(armed)
+    if (on) await closeRecorder()
+    broadcast()
+  }
+  await evaluate()
+  return snapshot()
+}
+
+async function evaluate(): Promise<void> {
+  if (!armed || shuttingDown) return
+  const day = localDay()
+  status.day = day
+  const synced = await syncPause()
+  if (!armed) return
+  let recording: boolean
+  try {
+    if (!synced) throw new Error('offline')
+    const response = await postJson(`${armed.backendUrl}/api/v1/screen-watch/recorder/day`, armed.key, { day })
+    if (response.status === 401 || response.status === 404) {
+      status.error = KEY_REVOKED
+      await disarm()
+      return
+    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const data = (await response.json()) as ServerState
+    applyServer(data)
+    if (data.finished) {
+      status.error = ''
+      await disarm()
+      return
+    }
+    recording = Boolean(data.recording) && !armed.paused
+    status.error = ''
+  } catch {
+    // Без связи решаем по последнему ответу сервера: день уже засчитан или дни ещё остались.
+    recording = !armed.paused && (armed.days.includes(day) || armed.days.length < armed.daysTotal)
+    status.error = 'Нет связи с сервером — запись идёт, фрагменты ждут отправки'
+  }
+  if (recording) openRecorder()
+  else await closeRecorder()
+  broadcast()
+}
+
+async function stopFromTray(): Promise<void> {
+  const current = armed
+  if (!current) return
+  const answer = await dialog.showMessageBox({
+    type: 'question',
+    title: 'Видео экрана',
+    message: 'Остановить наблюдение?',
+    detail: 'Запись экрана прекратится, автозапуск снимется. Уже записанное останется на сервере и будет разобрано.',
+    buttons: ['Остановить', 'Отмена'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true
+  })
+  if (answer.response !== 0 || armed !== current) return
+  try {
+    const response = await postJson(`${current.backendUrl}/api/v1/screen-watch/recorder/stop`, current.key, {})
+    if (!response.ok && response.status !== 401 && response.status !== 404) throw new Error(`HTTP ${response.status}`)
+  } catch {
+    // Без связи остановку не зафиксировать — запись продолжается, чтобы сервер и компьютер не разошлись.
+    await dialog.showMessageBox({
+      type: 'warning',
+      title: 'Видео экрана',
+      message: 'Нет связи с сервером',
+      detail: 'Остановка должна дойти до сервера. Поставьте запись на паузу — пауза отправится, когда связь появится.',
+      buttons: ['Понятно'],
+      noLink: true
+    })
+    return
+  }
+  status.error = ''
+  await disarm()
+}
+
+async function disarm(): Promise<void> {
+  armed = null
+  saveArmed(null)
+  setAutostart(false)
+  await closeRecorder()
+  destroyTray()
+  broadcast()
+}
+
+function startTimers(): void {
+  if (!dayTimer) {
+    dayTimer = setInterval(() => {
+      // Раз в минуту: новый день, неотправленная пауза или пауза, снятая со страницы на другом компьютере.
+      if (armed) void evaluate()
+    }, DAY_CHECK_MS)
+  }
+  if (!uploadTimer) uploadTimer = setInterval(() => void uploadQueue(), UPLOAD_MS)
+}
+
+// ---------- очередь фрагментов ----------
+
+function queueFiles(): string[] {
+  try {
+    return readdirSync(queueDir())
+      .filter((name) => name.endsWith('.json'))
+      .sort()
+  } catch {
+    return []
+  }
+}
+
+function dropItem(base: string): void {
+  rmSync(join(queueDir(), `${base}.json`), { force: true })
+  rmSync(join(queueDir(), `${base}.webm`), { force: true })
+}
+
+function trimQueue(): void {
+  const names = queueFiles()
+  let total = 0
+  const sizes = names.map((name) => {
+    const base = name.slice(0, -5)
+    let size = 0
+    try {
+      size = statSync(join(queueDir(), `${base}.webm`)).size
+    } catch {
+      size = 0
+    }
+    total += size
+    return { base, size }
+  })
+  for (const item of sizes) {
+    if (total <= QUEUE_LIMIT_BYTES) break
+    dropItem(item.base)
+    total -= item.size
+  }
+}
+
+function enqueue(data: ArrayBuffer, meta: { startedAt: number; durationMs: number; mime: string }): void {
+  if (!armed) return
+  const durationMs = Math.max(0, Number(meta.durationMs) || 0)
+  if (durationMs < 1000 || powerMonitor.getSystemIdleTime() >= IDLE_SKIP_S) return
+  const startedAt = Number(meta.startedAt) || Date.now() - durationMs
+  const at = new Date(startedAt)
+  const base = `${startedAt}-${Math.random().toString(36).slice(2, 8)}`
+  const sealed = seal(armed.key)
+  const item: QueueMeta = {
+    campaignId: armed.campaignId,
+    key: sealed.key,
+    encrypted: sealed.encrypted,
+    backendUrl: armed.backendUrl,
+    day: localDay(at),
+    time: localTime(at),
+    startedAt,
+    durationMs,
+    mime: String(meta.mime || 'video/webm'),
+    events: takeEvents(startedAt, startedAt + durationMs)
+  }
+  writeFileSync(join(queueDir(), `${base}.webm`), Buffer.from(data))
+  writeFileSync(join(queueDir(), `${base}.json`), JSON.stringify(item), 'utf-8')
+  trimQueue()
+  retryAt = 0
+  void uploadQueue()
+}
+
+async function uploadOne(base: string): Promise<'ok' | 'drop' | 'retry'> {
+  let meta: QueueMeta
+  let video: Buffer
+  try {
+    meta = JSON.parse(readFileSync(join(queueDir(), `${base}.json`), 'utf-8')) as QueueMeta
+    video = readFileSync(join(queueDir(), `${base}.webm`))
+  } catch {
+    return 'drop'
+  }
+  const key = unseal(meta.key, meta.encrypted)
+  if (!key) return 'drop'
+  const form = new FormData()
+  form.append(
+    'meta',
+    JSON.stringify({
+      day: meta.day,
+      time: meta.time,
+      startedAt: meta.startedAt,
+      durationMs: meta.durationMs,
+      mime: meta.mime,
+      events: meta.events
+    })
+  )
+  form.append('video', new Blob([new Uint8Array(video)], { type: meta.mime.split(';')[0] }), `${base}.webm`)
+  let response: Response
+  try {
+    response = await fetch(`${meta.backendUrl}/api/v1/screen-watch/recorder/fragments`, {
+      method: 'POST',
+      headers: { 'X-Screen-Watch-Key': key },
+      body: form,
+      signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS)
+    })
+  } catch {
+    return 'retry'
+  }
+  // Ключ отозван, наблюдение удалено или фрагмент не подходит — повтор ничего не даст.
+  if ([400, 401, 404, 413, 422].includes(response.status)) return 'drop'
+  if (!response.ok) return 'retry'
+  const data = (await response.json().catch(() => ({}))) as ServerState & { accepted?: boolean }
+  if (armed && meta.campaignId === armed.campaignId) {
+    applyServer(data)
+    if (data.finished) void disarm()
+    else if (armed.paused || (data.recording === false && meta.day === localDay())) void closeRecorder()
+  }
+  return 'ok'
+}
+
+async function uploadQueue(): Promise<void> {
+  if (uploading || Date.now() < retryAt) return
+  uploading = true
+  try {
+    for (const name of queueFiles()) {
+      const base = name.slice(0, -5)
+      const result = await uploadOne(base)
+      if (result === 'retry') {
+        retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS)
+        retryAt = Date.now() + retryDelay
+        status.error = 'Нет связи с сервером — фрагменты ждут отправки'
+        break
+      }
+      dropItem(base)
+      if (result === 'ok') {
+        status.uploaded += 1
+        status.lastUploadAt = Date.now()
+        if (status.error.startsWith('Нет связи')) status.error = ''
+      }
+      retryDelay = UPLOAD_MS
+    }
+  } finally {
+    uploading = false
+    broadcast()
+  }
+}
+
+// ---------- точки входа ----------
+
+export function initScreenWatch(value: Hooks): void {
+  hooks = value
+}
+
+export async function bootScreenWatch(): Promise<void> {
+  armed = loadArmed()
+  startTimers()
+  powerMonitor.on('lock-screen', () => setLocked(true))
+  powerMonitor.on('suspend', () => setLocked(true))
+  powerMonitor.on('unlock-screen', () => setLocked(false))
+  powerMonitor.on('resume', () => setLocked(false))
+  hookBadge()
+  void uploadQueue()
+  if (!armed) {
+    setAutostart(false)
+    return
+  }
+  setAutostart(true)
+  ensureTray()
+  startWatchdog()
+  await evaluate()
+}
+
+function setLocked(on: boolean): void {
+  if (locked === on) return
+  locked = on
+  if (on) void closeRecorder()
+  else void evaluate()
+  broadcast()
+}
+
+/**
+ * Если Конструктор сняли из диспетчера задач или он упал, сторож через пару секунд поднимает его
+ * в фоне (--screen-watch). Обычный выход (обновление, выключение компьютера) отмечается в файле, и
+ * сторож его не трогает; закончилось наблюдение — файла состояния нет, перезапуска тоже.
+ */
+// Сам Electron в режиме Node: PowerShell без консоли (detached) на этих машинах завершается, ничего не сделав.
+const WATCHDOG_SOURCE = `const fs = require('fs')
+const { spawn } = require('child_process')
+const pid = Number(process.env.SW_PID)
+function alive() {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error.code === 'EPERM'
+  }
+}
+function relaunch() {
+  if (!fs.existsSync(process.env.SW_STATE)) return
+  let clean = ''
+  try {
+    clean = fs.readFileSync(process.env.SW_CLEAN, 'utf8').trim()
+  } catch {}
+  if (clean === String(pid)) return
+  const env = { ...process.env }
+  for (const name of ['ELECTRON_RUN_AS_NODE', 'SW_PID', 'SW_EXE', 'SW_ARG', 'SW_STATE', 'SW_CLEAN']) delete env[name]
+  spawn(process.env.SW_EXE, [process.env.SW_ARG], { detached: true, stdio: 'ignore', env }).unref()
+}
+const timer = setInterval(() => {
+  if (alive()) return
+  clearInterval(timer)
+  setTimeout(relaunch, 3000)
+}, 2000)
+`
+
+function startWatchdog(): void {
+  if (watchdogStarted || process.platform !== 'win32' || !app.isPackaged) return
+  watchdogStarted = true
+  rmSync(cleanExitFile(), { force: true })
+  try {
+    const script = join(app.getPath('userData'), 'screen-watch-watchdog.js')
+    writeFileSync(script, WATCHDOG_SOURCE, 'utf-8')
+    const child = spawn(process.execPath, [script], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: '1',
+        SW_PID: String(process.pid),
+        SW_EXE: process.execPath,
+        SW_ARG: AUTOSTART_ARG,
+        SW_STATE: stateFile(),
+        SW_CLEAN: cleanExitFile()
+      }
+    })
+    child.on('error', () => undefined)
+    child.unref()
+  } catch {
+    watchdogStarted = false
+  }
+}
+
+function cleanExitFile(): string {
+  return join(app.getPath('userData'), 'screen-watch.clean')
+}
+
+export function shutdownScreenWatch(): void {
+  if (watchdogStarted) {
+    try {
+      writeFileSync(cleanExitFile(), String(process.pid), 'utf-8')
+    } catch {
+      /* сторож перезапустит — запись продолжится, это безопасно */
+    }
+  }
+  shuttingDown = true
+  if (dayTimer) clearInterval(dayTimer)
+  if (uploadTimer) clearInterval(uploadTimer)
+  dayTimer = uploadTimer = null
+  if (restartTimer) clearTimeout(restartTimer)
+  restartTimer = null
+  stopEvents()
+  if (recorder && !recorder.isDestroyed()) recorder.destroy()
+  recorder = null
+  destroyBadge()
+  destroyTray()
+}
+
+export function registerScreenWatchIpc(handle: Handle): void {
+  handle('screenWatch:arm', async (_evt: IpcMainInvokeEvent, raw: Partial<Armed>) => {
+    const body = raw || {}
+    if (!body.campaignId || !body.key || !body.backendUrl) return { ...snapshot(), error: 'Нет данных наблюдения' }
+    if (!existsSync(app.getPath('userData'))) mkdirSync(app.getPath('userData'), { recursive: true })
+    if (armed && armed.campaignId !== body.campaignId) await closeRecorder()
+    armed = {
+      campaignId: String(body.campaignId),
+      key: String(body.key),
+      backendUrl: String(body.backendUrl).replace(/\/+$/, ''),
+      daysTotal: Number(body.daysTotal) || 1,
+      days: Array.isArray(body.days) ? body.days.map(String) : [],
+      paused: false,
+      pausedAt: 0,
+      pauseSync: null
+    }
+    saveArmed(armed)
+    setAutostart(true)
+    ensureTray()
+    startWatchdog()
+    status.error = ''
+    await evaluate()
+    return snapshot()
+  })
+  handle('screenWatch:pause', async (_evt: IpcMainInvokeEvent, on: boolean) => setUserPause(Boolean(on)))
+  handle('screenWatch:stop', async () => {
+    await stopFromTray()
+    return snapshot()
+  })
+  handle('screenWatch:openMain', () => {
+    hooks?.showMain()
+    return { ok: true }
+  })
+  handle('screenWatch:disarm', async (_evt: IpcMainInvokeEvent, campaignId?: string) => {
+    if (armed && (!campaignId || armed.campaignId === campaignId)) await disarm()
+    return snapshot()
+  })
+  handle('screenWatch:status', () => snapshot())
+  handle('screenWatch:recorderInit', async (evt: IpcMainInvokeEvent) => {
+    if (!recorder || evt.sender !== recorder.webContents) return null
+    return {
+      sourceId: await primarySource(),
+      fps: RECORD_FPS,
+      bitrate: BITRATE,
+      fragmentMs: FRAGMENT_MS,
+      maxWidth: MAX_WIDTH,
+      maxHeight: MAX_HEIGHT
+    }
+  })
+  handle(
+    'screenWatch:fragment',
+    (evt: IpcMainInvokeEvent, data: ArrayBuffer, meta: { startedAt: number; durationMs: number; mime: string }) => {
+      if (!recorder || evt.sender !== recorder.webContents || !(data instanceof ArrayBuffer || ArrayBuffer.isView(data))) {
+        return { ok: false }
+      }
+      const buffer = data instanceof ArrayBuffer ? data : (data as ArrayBufferView).buffer
+      enqueue(buffer as ArrayBuffer, meta || { startedAt: 0, durationMs: 0, mime: '' })
+      return { ok: true }
+    }
+  )
+  handle(
+    'screenWatch:recorderState',
+    (evt: IpcMainInvokeEvent, state: { recording?: boolean; error?: string; restart?: boolean }) => {
+      if (!recorder || evt.sender !== recorder.webContents) return { ok: false }
+      const value = state || {}
+      if (value.restart) {
+        restartRecorder(value.error || 'Запись экрана прервалась')
+        return { ok: true }
+      }
+      status.recording = Boolean(value.recording)
+      if (value.error) status.error = value.error
+      else if (value.recording && !status.error.startsWith('Нет связи')) status.error = ''
+      if (!value.recording) {
+        for (const done of [...stoppedWaiters]) {
+          stoppedWaiters.delete(done)
+          done()
+        }
+      }
+      broadcast()
+      return { ok: true }
+    }
+  )
+}

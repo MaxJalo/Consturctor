@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+    />
+    <title>Запись экрана</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: transparent;
+        overflow: hidden;
+        font-family: ui-sans-serif, -apple-system, system-ui, 'Segoe UI', Roboto, Arial, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        user-select: none;
+      }
+      .badge {
+        box-sizing: border-box;
+        position: absolute;
+        inset: 4px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 8px 0 12px;
+        border-radius: 14px;
+        background: #0f1f1b;
+        color: #fff;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .dot {
+        flex: none;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: #ef4444;
+        animation: pulse 1.2s ease-in-out infinite;
+      }
+      .badge.paused .dot {
+        background: #f59e0b;
+        animation: none;
+      }
+      .badge.idle .dot {
+        background: #9ca3af;
+        animation: none;
+      }
+      @keyframes pulse {
+        50% {
+          opacity: 0.35;
+        }
+      }
+      .text {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        line-height: 1.25;
+        cursor: pointer;
+      }
+      .title {
+        font-size: 13px;
+        font-weight: 600;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .hint {
+        font-size: 11px;
+        color: rgba(255, 255, 255, 0.6);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .actions {
+        flex: none;
+        display: flex;
+        gap: 4px;
+      }
+      button {
+        width: 32px;
+        height: 32px;
+        display: grid;
+        place-items: center;
+        padding: 0;
+        border: none;
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.1);
+        color: #fff;
+        cursor: pointer;
+      }
+      button:hover:not(:disabled) {
+        background: rgba(255, 255, 255, 0.2);
+      }
+      button.stop:hover:not(:disabled) {
+        background: #dc2626;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      button svg {
+        width: 14px;
+        height: 14px;
+        fill: currentColor;
+      }
+      .resume-icon,
+      .badge.paused .pause-icon {
+        display: none;
+      }
+      .badge.paused .resume-icon {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="badge idle" id="badge">
+      <span class="dot"></span>
+      <div class="text" id="open" title="Открыть Конструктор">
+        <span class="title" id="title">Видео экрана</span>
+        <span class="hint" id="hint">Конструктор</span>
+      </div>
+      <div class="actions">
+        <button type="button" id="pause" title="Пауза">
+          <svg class="pause-icon" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
+          <svg class="resume-icon" viewBox="0 0 24 24"><path d="M7 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 7 5.5z" /></svg>
+        </button>
+        <button type="button" class="stop" id="stop" title="Остановить наблюдение">
+          <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" /></svg>
+        </button>
+      </div>
+    </div>
+    <script type="module" src="/screenwatch/badge.js"></script>
+  </body>
+</html>

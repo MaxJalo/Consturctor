@@ -1,3 +1,69 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+backend/tmp_onec_users_*.tsv
+backend/tmp_load_status.txt
+
+# Python
 __pycache__/
 *.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+.venv/
+venv/
+*.egg
+installer/
+
+# Build / packaging outputs (any depth)
+build/
 dist/
+**/build/
+**/dist/
+
+# Tooling / caches
+node_modules/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.tox/
+.cache/
+turbo-tester/
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Exports with password hashes
+backend/scripts/exports/*.txt
+!backend/scripts/exports/.gitkeep
+
+# Local runtime
+*.log
+*.log.*
+logs/
+celerybeat-schedule*
+backend/storage/
+backend/var/
+backend/voice/
+desktop/data/outputs/
+
+# Desktop packaging artifacts
+desktop/installer/payload/
+*.exe
+
+# Electron desktop (rebuild via npm run build)
+desktop-electron/.installer-runtime/
+desktop-electron/out/
+desktop-electron/release/
+*.tsbuildinfo
+
+# GPU speech-to-text weights (server only, not shipped with desktop installers)
+asr-server/models/
