@@ -1,7 +1,21 @@
 from __future__ import annotations
 
 from app.core.jwt import create_access_token
+from app.db.session import get_db
 from app.services import sessions
+
+
+class _EmptyDb:
+    """Сессия без строк: у пользователя нет прогонов, и сводка остаётся справочной."""
+
+    def execute(self, *_args, **_kwargs):
+        return self
+
+    def scalars(self):
+        return self
+
+    def all(self):
+        return []
 
 
 def test_workplace_kpi_requires_auth():
@@ -20,6 +34,7 @@ def test_workplace_kpi_returns_reference_dashboard(monkeypatch):
     from app.main import app
 
     monkeypatch.setattr(sessions, "is_current_session", lambda *_a, **_k: True)
+    monkeypatch.setitem(app.dependency_overrides, get_db, lambda: _EmptyDb())
 
     token = create_access_token(
         user_id="user-kpi-1",

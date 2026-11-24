@@ -70,9 +70,13 @@ class OpenAgentListScenario(unittest.TestCase):
         return response.json()
 
     def test_01_backend_health(self):
-        """Экран входа проверяет /health."""
+        """Экран входа проверяет /health. ERP на стенде нет, поэтому degraded здесь — норма."""
         data = self.call("GET", "/health")
-        self.assertEqual(data["status"], "ok")
+        if data["erp_reachable"]:
+            self.assertEqual(data["status"], "ok")
+        else:
+            self.assertEqual(data["status"], "degraded")
+        self.assertEqual(data["llm_provider"], "stub")
 
     def test_02_login_returns_profile(self):
         user = self.login["user"]
