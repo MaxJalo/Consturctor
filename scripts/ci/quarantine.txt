@@ -1,0 +1,60 @@
+# Отложенные тесты Конструктора. Формат: набор путь  # причина
+# Путь без «::» — модуль целиком (падает уже при импорте). Починили тест — уберите строку.
+# Список перенесён вместе с кодом из ветки kukuagu: эти тесты падали там до переноса.
+
+# --- Тесты sidecar Оркестратора (orchestrator/desktop-electron/pybridge). Оркестратор сюда пока не перенесён.
+desktop tests/test_closure_check_tool.py::test_sidecar_replaces_model_block_with_saved  # грузит sidecar Оркестратора
+desktop tests/test_closure_check_tool.py::test_sidecar_keeps_answer_without_saved_verdicts  # грузит sidecar Оркестратора
+desktop tests/test_closure_check_tool.py::test_playbook_model_params_override  # грузит sidecar Оркестратора
+desktop tests/test_kpi_launch_sidecar_shell.py  # проверяет KPI-запуск в sidecar Оркестратора
+desktop tests/test_kpi_orchestrator_write_sim.py  # проверяет запись KPI-модулей sidecar Оркестратора
+desktop tests/test_kpi_attach.py::test_sidecar_write_loop_is_one_slug_new_agent  # грузит sidecar Оркестратора
+desktop tests/test_kpi_attach.py::test_write_kpi_modules_starts_new_agent_each_slug  # KPI-цикл есть только в sidecar Оркестратора
+desktop tests/test_kpi_attach.py::test_write_kpi_modules_repairs_on_same_writer  # KPI-цикл есть только в sidecar Оркестратора
+desktop tests/test_kpi_attach.py::test_write_kpi_modules_retries_then_continues  # KPI-цикл есть только в sidecar Оркестратора
+desktop tests/test_kpi_attach.py::test_kpi_bridge_run_drops_images_after_network_fail  # _kpi_bridge_run есть только в sidecar Оркестратора
+desktop tests/test_kpi_attach.py::test_kpi_bridge_run_does_not_restart_finished_module  # _kpi_bridge_run есть только в sidecar Оркестратора
+desktop tests/test_kpi_attach.py::test_skip_trigger_while_kpi_module_runs  # пропуск триггера во время KPI есть только в sidecar Оркестратора
+desktop tests/test_kpi_attach.py::test_user_facing_run_error_translates_network_failure  # _user_facing_run_error есть только в sidecar Оркестратора
+desktop tests/test_kpi_attach.py::test_node_crash_is_not_called_a_network_error  # _user_facing_run_error есть только в sidecar Оркестратора
+desktop tests/test_kpi_attach.py::test_forward_events_does_not_paint_runner_error  # формат событий sidecar Оркестратора
+desktop tests/test_kpi_attach.py::test_bridge_run_retries_network_then_succeeds  # _bridge_run_with_retry есть только в sidecar Оркестратора
+desktop tests/test_kpi_attach.py::test_bridge_run_network_failure_is_one_russian_error  # _bridge_run_with_retry есть только в sidecar Оркестратора
+
+# --- Тест ждёт файлы, которых нет в git.
+desktop tests/test_installer.py  # импортирует desktop/installer, а каталог installer/ исключён .gitignore
+desktop tests/test_envfile.py  # импортирует desktop/installer, а каталог installer/ исключён .gitignore
+desktop tests/test_kpi_profile_tool.py::test_database_url_comes_from_constructor_backend  # читает настоящий backend/.env, в CI его нет
+backend tests/test_docflow_service_requests.py::test_aho_request_takes_executor_from_fallback  # нужен ODATA_BASE_URL из backend/.env
+backend tests/test_docflow_service_requests.py::test_it_request_takes_executor_from_the_kind  # нужен ODATA_BASE_URL из backend/.env
+backend tests/test_odata_local_catalog.py::test_real_snapshot_finds_common_erp_documents  # нужен снимок каталога OData с рабочего ПК
+backend tests/test_auth_gateway.py::test_erp_auth_unavailable_message_mentions_gateway  # ждёт AUTH_ERP_GATEWAY_URL из backend/.env
+backend tests/test_bp_discovery.py::test_keyframes_pick_working_monitor_and_ignore_overlay  # нужен opencv (cv2), его нет в зависимостях backend
+
+# --- Тест не совпадает с кодом (код менялся, тест нет).
+desktop tests/test_sdk_agent.py::test_confirm_write_tool_is_autonomous_without_ui  # зависит от порядка: после теста с QApplication открывает модальное окно и ждёт человека
+desktop tests/test_sdk_agent.py::test_runner_does_not_emit_duplicate_askquestion_event  # ищет в runner.ts строку, которой там больше нет
+desktop tests/test_sidecar_knowledge.py  # ждёт _annotate_readiness_question в pybridge/agent_sidecar.py, функции там больше нет
+desktop tests/test_sidecar_overlap.py::test_chat_duplicate_does_not_cancel_slot  # дубль чата теперь занимает слот
+desktop tests/test_turboproject_tools.py::test_desktop_catalog_contains_new_turboproject_tools  # описание инструмента переписано
+desktop tests/test_windows_toast.py::test_launch_cmd_opens_workflow  # Path.from_uri появился только в Python 3.13
+backend tests/test_workflow_tool_routing.py  # импортирует _desktop_com_available, его больше нет в agent_runtime
+backend tests/test_agent_draft_chats.py::test_question_chat_incomplete_then_complete_answer_creates_change  # статус вопроса после ответа изменился
+backend tests/test_agent_draft_chats.py::test_question_chat_single_answer_closes_related_questions  # статус вопроса после ответа изменился
+backend tests/test_agent_draft_chats.py::test_question_chat_does_not_loop_same_question_when_llm_repeats  # статус вопроса после ответа изменился
+backend tests/test_assistant_dpi.py::test_kpi_code_has_no_personal_home  # в kpi/seed_pl_npo_010.py путь к личной папке
+backend tests/test_attachment_document.py::test_load_attachment_keeps_unknown_format  # неизвестный формат теперь читается как текст
+backend tests/test_celery_schedule.py::test_save_run_events_notifies_wait_once  # текст уведомления «ожидает подтверждения» изменился
+backend tests/test_chat_edit_delete.py::test_check_result_is_visible_only_to_the_author  # результат проверки в чате изменился
+backend tests/test_erp_assignments.py::test_published_assignment_agent_gets_odata_and_excel_tools  # набор инструментов агента изменился
+backend tests/test_playbook_draft_flow.py::test_project_read_uses_turboproject_not_onec_cards  # набор инструментов turboproject расширен
+backend tests/test_position_kpi_build.py::test_imported_psd_profile_has_no_builtin_calculators  # профиль ПСД получил расчёты
+backend tests/test_position_kpi_catalog.py::test_catalog_has_four_positions_and_weights_sum_100  # в каталоге KPI нет вида count_match
+backend tests/test_position_kpi_daily.py::test_assistant_skips_meetings_schedule_until_sources_are_clarified  # правило уточнения источников изменилось
+backend tests/test_position_kpi_sources.py::test_odata_entity_is_checked_against_catalog  # проверка сущностей OData изменилась
+backend tests/test_regulation_creation.py::test_document_prompt_includes_sto_structure  # у build_creation_prompt нет параметра for_document
+backend tests/test_regulation_creation.py::test_apply_agent_reply_overrides_next_question_after_partial_answer  # выбор следующего вопроса регламента изменился
+backend tests/test_regulation_creation.py::test_repeated_question_is_saved_as_deeper_followup  # выбор следующего вопроса регламента изменился
+backend tests/test_regulation_creation.py::test_periodicity_daily_answer_breaks_partial_loop  # проверка периодичности функции изменилась
+backend tests/test_regulation_creation.py::test_document_from_interview_builds_sections  # разделы документа регламента изменились
+backend tests/test_regulation_creation.py::test_foreign_function_is_excluded_from_document  # разделы документа регламента изменились

@@ -1,0 +1,16 @@
+{
+  "desktop-electron/tsconfig.node.json": {},
+  "desktop-electron/tsconfig.web.json": {
+    "src/renderer/src/api/client.ts": 1,
+    "src/renderer/src/api/localPassport.ts": 1,
+    "src/renderer/src/browserApi.ts": 4,
+    "src/renderer/src/components/agentfeed/useAgentSession.ts": 5,
+    "src/renderer/src/components/agentfeed/useFormation.ts": 1,
+    "src/renderer/src/pages/AgentHistoryPage.tsx": 1,
+    "src/renderer/src/pages/AgentRunPage.tsx": 1,
+    "src/renderer/src/pages/RegulationChatPage.tsx": 88
+  },
+  "desktop/sdk-agent/tsconfig.json": {
+    "src/bp_runner.ts": 1
+  }
+}

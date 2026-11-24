@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; connect-src 'self' http: https: ws: wss:; media-src 'self' blob: mediastream:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'"
+    />
+    <title>Наблюдение за процессом</title>
+    <link rel="stylesheet" href="/overlay/overlay.css" />
+  </head>
+  <body>
+    <div class="stack" id="stack">
+      <div class="pop error hidden" id="error"></div>
+      <div class="pop finish hidden" id="finish"><span class="spin"></span><span id="finish-text"></span><button type="button" id="finish-now" class="finish-now hidden">Собрать сейчас</button></div>
+
+      <section class="pop chat hidden" id="chat">
+        <div class="chat-head">
+          <b id="proc">Наблюдение…</b>
+          <span class="counters" id="counters"></span>
+          <div class="seen" id="seen"></div>
+        </div>
+        <div class="log" id="log"></div>
+      </section>
+
+      <section class="pop demo hidden" id="demo">
+        <span class="dot"></span>
+        <div class="demo-text">
+          <div class="demo-title">Идёт показ · <span id="demo-time">0 с</span></div>
+          <div id="demo-question" class="demo-question"></div>
+        </div>
+        <button class="chip ok" id="demo-end">Готово</button>
+      </section>
+
+      <section class="pop ask hidden" id="ask">
+        <div class="ask-meta" id="ask-meta"></div>
+        <div class="ask-text" id="ask-text"></div>
+        <div class="ask-reason hidden" id="ask-reason"></div>
+        <div class="ask-replies" id="ask-replies"></div>
+        <div class="ask-actions" id="ask-actions"></div>
+      </section>
+
+      <section class="pop options hidden" id="options">
+        <div class="options-head">Выберите ответ или напишите свой</div>
+        <div class="options-list" id="options-list" role="radiogroup"></div>
+      </section>
+
+      <div class="composer hidden" id="composer">
+        <textarea id="answer" rows="1" placeholder="Напишите ответ…"></textarea>
+        <button class="send" id="send" title="Отправить" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6M6.5 11.5 12 6l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="bar" id="bar">
+      <span class="rec" id="rec" title="Идёт запись экрана"><span class="dot"></span><span id="rec-time">00:00</span></span>
+      <span class="live" id="live" title="Состояние Gemini"></span>
+      <span class="spacer"></span>
+
+      <button class="icon badge hidden" id="reopen" title="Показать вопрос">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 9a2.5 2.5 0 1 1 3.2 2.4c-.8.3-1.2.8-1.2 1.6v.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="11.5" cy="17" r="1.2"/></svg>
+      </button>
+
+      <button class="icon" id="mic" title="Микрофон">
+        <svg class="i-mic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><line x1="12" y1="17.5" x2="12" y2="21" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+        <svg class="i-mic-off hidden" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><line x1="12" y1="17.5" x2="12" y2="21" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><line x1="4" y1="4" x2="20" y2="20" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+      </button>
+
+      <button class="icon" id="pause" title="Пауза">
+        <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="5.5" width="3.4" height="13" rx="1.2"/><rect x="13.6" y="5.5" width="3.4" height="13" rx="1.2"/></svg>
+        <svg class="i-play hidden" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
+      </button>
+
+      <button class="icon" id="chat-toggle" title="Сообщения">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v6a2.5 2.5 0 0 1-2.5 2.5H10l-4 3.5V15h0A2.5 2.5 0 0 1 5 12.5z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg>
+        <span class="unread hidden" id="unread"></span>
+      </button>
+
+      <button class="icon" id="voice" title="Озвучка">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.2L12 18.5v-13L7.2 9.5z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path class="i-wave hidden" d="M15.5 9.5a3.5 3.5 0 0 1 0 5M18 7a7 7 0 0 1 0 10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+      </button>
+
+      <button class="icon" id="show-main" title="Открыть приложение">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.9"/><line x1="4" y1="9.5" x2="20" y2="9.5" stroke="currentColor" stroke-width="1.9"/></svg>
+      </button>
+
+      <span class="sep"></span>
+
+      <button class="icon stop" id="stop" title="Завершить">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7.5" y="7.5" width="9" height="9" rx="1.8"/></svg>
+      </button>
+    </div>
+
+    <video id="screen" muted playsinline></video>
+    <canvas id="frame" class="hidden"></canvas>
+    <canvas id="probe" width="48" height="27" class="hidden"></canvas>
+    <script type="module" src="/overlay/overlay.js"></script>
+  </body>
+</html>

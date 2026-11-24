@@ -1,0 +1,47 @@
+[project]
+name = "constructor-backend"
+version = "0.1.0"
+description = "Backend конструктора ИИ-агентов: auth 1С, LLM/VLM"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.6.0",
+    "pyjwt>=2.10.0",
+    "pyodbc>=5.2.0",
+    "python-dotenv>=1.0.0",
+    "httpx>=0.28.0",
+    "sqlalchemy>=2.0.0",
+    "psycopg[binary]>=3.2.0",
+    "python-multipart>=0.0.9",
+    "python-docx>=1.1.2",
+    "openpyxl>=3.1.5",
+    "pdfplumber>=0.11.5",
+    "pymupdf>=1.24.14",
+    "imapclient>=3.0.1",
+    "exchangelib>=5.4",
+    "celery[redis]>=5.4.0",
+    "redis>=5.2.0",
+    "pika>=1.3.2",
+    "cryptography>=42.0.0",
+    "faster-whisper>=1.0.0",
+    "pywin32>=308; platform_system == 'Windows'",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app", "tools", "kpi"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
