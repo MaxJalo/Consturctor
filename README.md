@@ -15,7 +15,7 @@
 | `orchestrator/agent-platform/` | Платформа агентов (кнопка «+» на «Создать», чат 1С). Путь сохранён: его читают backend, Electron и установщик |
 | `tools/` | CLI-инструменты агентов: веб-поиск, браузер сайтов, тендеры roseltorg |
 | `asr-server/` | Серверное распознавание речи на видеокарте для backend |
-| `docker-compose.yml` | Redis, RabbitMQ, Celery worker/beat для backend |
+| `docker-compose.yml` | Серверная часть целиком: PostgreSQL, Redis, RabbitMQ, API на 7812, воркер чата, Celery worker/beat |
 | `scripts/` | Обслуживание сервера и маршрутов до 1С; `scripts/ci/` — проверки CI и выпуск |
 
 Секреты (`.env`) в git не хранятся: `backend/.env` и `desktop/.env` создаются из `*.env.example` на машине.
@@ -34,6 +34,26 @@ npm run dev                 # BACKEND_URL берётся из desktop-electron/.
 ```
 
 Агентам на компьютере нужны `npm ci` в `desktop/sdk-agent` и `python -m pip install -r desktop/requirements.txt`. Установщик собирает `desktop-electron/scripts/build_installer.py`.
+
+## Запуск сервера в Docker
+
+```
+copy .env.example .env      # ERP: SQL-логин для erp_pm
+docker compose up -d --build
+```
+
+| Сервис | Порт на машине |
+|---|---|
+| API (`constructor-api`) | 7812 |
+| PostgreSQL | 5435, база и пользователь `constructor` |
+| Redis | 6382 |
+| RabbitMQ | 5672, панель 15672 |
+
+Схему PostgreSQL backend создаёт сам при старте. Данные базы, Redis, RabbitMQ и файлы backend лежат в томах Docker и переживают перезапуск. `ii1` внутри контейнеров указывает на 192.168.1.157.
+
+Windows-аутентификация к erp_pm (`ERP_SQL_TRUSTED_CONNECTION=yes`) из контейнера не работает без Kerberos и доменной учётной записи. Для Docker нужен SQL-логин в `.env`. Без него `/health` отвечает `degraded`, а вход и данные из 1С недоступны.
+
+Десктоп и платформа агентов в Docker не входят: они работают на компьютере пользователя. Десктопу укажите `BACKEND_URL=http://<адрес этой машины>:7812`.
 
 ## TEST и PROD
 
