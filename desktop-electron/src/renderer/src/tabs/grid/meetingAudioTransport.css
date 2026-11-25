@@ -1,0 +1,76 @@
+.mat {
+  display: flex;
+  flex: 0 0 auto;
+  margin-left: 4px;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+}
+
+.mat-btn {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid rgba(16, 20, 26, 0.12);
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 120ms ease, background 120ms ease, box-shadow 120ms ease;
+}
+
+.mat-btn svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+  fill: currentColor;
+}
+
+.mat-btn.is-play svg {
+  width: 15px;
+  height: 15px;
+  margin-left: 2px;
+}
+
+.mat-btn.is-stop svg {
+  width: 13px;
+  height: 13px;
+}
+
+.mat-btn:hover:not(:disabled) {
+  background: #f7f7f8;
+}
+
+.mat-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+  transform: none;
+}
+
+.mat-card .mat-btn,
+.mat-dock .mat-btn {
+  background: #fff;
+  color: #10141a;
+}
+
+.mat-card .mat-btn:hover:not(:disabled),
+.mat-dock .mat-btn:hover:not(:disabled) {
+  background: #f5f9fe;
+}
+
+.mat-card .mat-btn.is-stop,
+.mat-dock .mat-btn.is-stop {
+  background: #ef3b2f;
+  color: #fff;
+  border-color: transparent;
+}
+
+.mat-card .mat-btn.is-stop:hover:not(:disabled),
+.mat-dock .mat-btn.is-stop:hover:not(:disabled) {
+  background: #c62828;
+}
+
+.mat-dock {
+  margin-left: 0;
+}
