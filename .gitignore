@@ -1,0 +1,34 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Node / Electron
+node_modules/
+desktop-electron/out/
+desktop-electron/release/
+*.tsbuildinfo
+
+# Build outputs
+build/
+dist/
+*.exe
+
+# Local runtime
+*.log
+logs/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
