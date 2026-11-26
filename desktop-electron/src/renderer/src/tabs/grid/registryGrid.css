@@ -1,0 +1,305 @@
+.orch-grid.orch-grid-registry {
+  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  grid-template-rows: minmax(48px, max-content) minmax(0, 1fr);
+}
+
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tile {
+  --registry-tile-fill: #1565c0;
+  background: #fff;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tile.tone-blue {
+  --registry-tile-fill: #1565c0;
+}
+
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tile.tone-green {
+  --registry-tile-fill: #2e9a6f;
+}
+
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tile.tone-red {
+  --registry-tile-fill: #c62828;
+}
+
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tile.tone-orange {
+  --registry-tile-fill: #e67e22;
+}
+
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tile.tone-purple {
+  --registry-tile-fill: #7b4fd6;
+}
+
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tile::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--registry-tile-fill);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tile > * {
+  position: relative;
+  z-index: 1;
+}
+
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tile:focus,
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tile:focus-visible {
+  outline: none;
+}
+
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tiles-rich.spec-v04-tile-solo .spec-v04-tile.is-active {
+  outline: none;
+  box-shadow: none;
+  transform: none;
+  background: #fff;
+}
+
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tiles-rich.spec-v04-tile-solo .spec-v04-tile.is-active::before {
+  transform: scaleX(1);
+}
+
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tile .spec-v04-tile-label,
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tile .spec-v04-tile-value,
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tile .spec-v04-tile-hint,
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tile .spec-v04-tile-note {
+  transition: color 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tile.is-active .spec-v04-tile-label,
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tile.is-active .spec-v04-tile-value,
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tile.is-active .spec-v04-tile-hint,
+.orch-grid-registry .tab-chrome-tiles-bar .spec-v04-tile.is-active .spec-v04-tile-note {
+  color: #fff;
+}
+
+.orch-grid-registry .orch-slot-tab-canvas {
+  grid-column: 1 / 9;
+  grid-row: 2 / -1;
+  min-height: 0;
+  grid-template-rows: auto 40px minmax(0, 1fr);
+}
+
+.orch-grid-registry .tab-chrome-filters-bar {
+  height: 40px;
+  max-height: 40px;
+  min-height: 40px;
+  overflow: hidden;
+}
+
+.orch-grid-registry .tab-chrome-filters-wrap {
+  height: 40px;
+  max-height: 40px;
+  flex-wrap: nowrap;
+  align-items: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0 8px;
+  gap: 8px;
+  box-sizing: border-box;
+}
+
+.orch-grid-registry .tab-chrome-filters-wrap > .registry-filter-panel {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  order: 0;
+}
+
+.orch-grid-registry .tab-chrome-filters-wrap > .tab-chrome-filters-extra {
+  order: 1;
+  flex: 0 0 auto;
+  margin-left: 0;
+}
+
+.orch-grid-registry .tab-chrome-filters-wrap > .tab-chrome-toolbar {
+  order: 2;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.orch-grid-registry .tab-chrome-shell[data-widget-id='filters'] {
+  min-height: 40px;
+}
+
+.orch-grid-registry .tab-chrome-filters-bar .registry-filter-panel {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: row;
+  align-items: center;
+  min-width: max-content;
+  width: auto;
+  height: 40px;
+}
+
+.orch-grid-registry .tab-chrome-filters-bar .registry-filter-strip,
+.orch-grid-registry .tab-chrome-filters-bar .registry-filter-one-row {
+  flex: 1 0 auto;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-width: max-content;
+  width: auto;
+  height: auto;
+  min-height: 32px;
+  margin: 0;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.orch-grid-registry .tab-chrome-filters-bar .registry-column-filters-inline {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.orch-grid-registry .tab-chrome-filters-bar .registry-column-filter {
+  flex: 1 1 0;
+  min-width: 96px;
+  max-width: 168px;
+  height: 28px;
+  font-size: 11px;
+  padding-left: 6px;
+  padding-right: 4px;
+}
+
+.orch-grid-registry .tab-chrome-filters-bar .registry-filter-strip .registry-date-filters {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.orch-grid-registry .tab-chrome-filters-bar .registry-filter-strip .registry-filter-row-count {
+  flex: 0 0 auto;
+  margin-left: 0;
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+.orch-grid-registry .tab-chrome-filters-bar .registry-filter-strip-spacer {
+  flex: 1 1 8px;
+  min-width: 4px;
+}
+
+.orch-grid-registry .tab-chrome-filters-bar .registry-filter-strip .spec-filter-reset {
+  flex: 0 0 auto;
+  margin-left: 0;
+}
+
+.orch-grid-registry .tab-chrome-filters-bar .registry-date-field {
+  height: 28px;
+}
+
+.orch-grid-registry .tab-chrome-filters-bar .kpi-day-picker-btn {
+  min-width: 82px;
+  font-size: 11px;
+}
+
+.orch-grid-registry .tab-chrome-filters-bar .registry-date-filters .today-link-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.orch-grid-registry .tab-chrome-filters-bar .registry-create-open-btn,
+.orch-grid-registry .tab-chrome-filters-bar .registry-report-filter-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.orch-grid-registry .tab-chrome-filters-bar .spec-filter-reset {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.orch-grid-registry .tab-chrome-filters-bar .registry-filter-toolbar-actions {
+  flex-shrink: 0;
+}
+
+.orch-grid-registry .tab-chrome-canvas[data-grid-cols='8'] {
+  --kpi-grid-cols: 8;
+  --kpi-grid-rows: 6;
+}
+
+.orch-grid-registry .tab-chrome-canvas--snap {
+  flex: 1 1 auto;
+  border-radius: 14px;
+  background-color: #e8edf4;
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.22) 0,
+      rgba(255, 255, 255, 0.22) 1px,
+      transparent 1px,
+      transparent calc(var(--kpi-rgl-col-width, 0px) + var(--kpi-rgl-margin-x, 5px))
+    ),
+    repeating-linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.22) 0,
+      rgba(255, 255, 255, 0.22) 1px,
+      transparent 1px,
+      transparent calc(var(--kpi-rgl-row-height, 44px) + var(--kpi-rgl-margin-y, 5px))
+    );
+  background-size: 100% 100%;
+}
+
+.orch-grid-registry .tab-chrome-canvas--snap.tab-chrome-canvas--edit {
+  background-color: #dfe6f0;
+}
+
+.orch-grid-registry .tab-chrome-shell[data-widget-id='main'] .tab-chrome-content,
+.orch-grid-registry .tab-chrome-shell[data-widget-id='side'] .tab-chrome-content {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.orch-grid-registry .registry-widget-fill {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.orch-grid-registry .registry-side-card {
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+  box-shadow: none;
+}
+
+.orch-grid-registry .registry-detail-panel {
+  flex: 1;
+  min-height: 0;
+  border-radius: inherit;
+}
+
+.registry-detail-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.registry-th--check,
+.registry-td--check {
+  width: 36px;
+  text-align: center;
+  padding-left: 8px;
+  padding-right: 4px;
+}

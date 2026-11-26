@@ -1,0 +1,161 @@
+/* Голосовой разговор с Настей: на вкладке «1С Чат-бот» — кнопка-волна на месте стрелки отправки и субтитры
+   над полем, на остальных вкладках — тот же разговор рядом с кнопкой «Чат». */
+.tt-root .onec-voice-slot {
+  display: contents;
+}
+.tt-root .onec-voice {
+  position: relative;
+  flex: none;
+}
+
+.tt-root.onec-voice-float {
+  height: auto;
+  overflow: visible;
+  background: transparent;
+}
+.tt-root.onec-voice-float .onec-voice-call {
+  height: 44px;
+  padding: 0 6px 0 14px;
+  background: var(--bg);
+  box-shadow: 0 8px 24px rgba(13, 59, 115, 0.22);
+}
+.tt-root.onec-voice-float .onec-voice-captions {
+  right: -78px;
+}
+.tt-root .send.onec-voice-start {
+  background: var(--text);
+  color: var(--bg);
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease;
+}
+.tt-root .send.onec-voice-start:hover {
+  opacity: 0.85;
+}
+.tt-root .send.onec-voice-start:active {
+  transform: scale(0.94);
+}
+.tt-root .send.onec-voice-start .onec-wave {
+  height: 15px;
+  gap: 2px;
+}
+.tt-root .send.onec-voice-start .onec-wave > span {
+  width: 2.5px;
+}
+
+.tt-root .onec-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  height: 18px;
+}
+.tt-root .onec-wave > span {
+  display: block;
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: currentColor;
+  transform-origin: center;
+  transition: transform 0.08s linear;
+}
+.tt-root .onec-wave:not(.live) > span:nth-child(1),
+.tt-root .onec-wave:not(.live) > span:nth-child(5) {
+  transform: scaleY(0.35);
+}
+.tt-root .onec-wave:not(.live) > span:nth-child(2),
+.tt-root .onec-wave:not(.live) > span:nth-child(4) {
+  transform: scaleY(0.7);
+}
+
+.tt-root .onec-voice-call {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  max-width: 300px;
+  padding: 0 4px 0 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg));
+  color: var(--accent);
+}
+.tt-root .onec-voice-call.connecting .onec-wave {
+  animation: tt-session-pulse 1.1s ease-in-out infinite;
+}
+.tt-root .onec-voice-call.error {
+  border-color: color-mix(in srgb, var(--danger, #d92d20) 45%, var(--border));
+  background: color-mix(in srgb, var(--danger, #d92d20) 7%, var(--bg));
+  color: var(--danger, #d92d20);
+}
+.tt-root .onec-voice-state {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tt-root .onec-voice-call.error .onec-voice-state {
+  color: inherit;
+}
+.tt-root .onec-voice-btn {
+  display: grid;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.tt-root .onec-voice-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.tt-root .onec-voice-btn.on {
+  color: var(--danger, #d92d20);
+}
+.tt-root .onec-voice-btn.end {
+  background: var(--danger, #d92d20);
+  color: #fff;
+}
+.tt-root .onec-voice-btn.end:hover {
+  background: color-mix(in srgb, var(--danger, #d92d20) 85%, #000);
+  color: #fff;
+}
+
+.tt-root .onec-voice-captions {
+  position: absolute;
+  z-index: 20;
+  right: -8px;
+  bottom: calc(100% + 14px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(380px, 70vw);
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.08);
+}
+.tt-root .onec-voice-captions p {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.tt-root .onec-voice-captions p.user {
+  color: var(--text-muted);
+}
+.tt-root .onec-voice-captions b {
+  margin-right: 6px;
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}

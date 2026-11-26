@@ -17,10 +17,12 @@ desktop-electron/out/
 desktop-electron/release/
 *.tsbuildinfo
 
-# Build outputs
-build/
+# Build outputs. desktop-electron/build — иконки и скрипты установщика, это исходники.
+/build/
 dist/
 *.exe
+desktop-electron/.installer-runtime/
+desktop-electron/src/temp/
 
 # Local runtime
 *.log
@@ -32,3 +34,6 @@ logs/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+desktop/data/outputs/
+

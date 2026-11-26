@@ -1,8 +1,10 @@
 """Сборка десктопа Оркестратора. Это обязательная проверка «сборка десктопа».
 
 Части включаются сами, когда появляются в репозитории:
-  desktop-electron/package.json — Electron: npm ci, npm run typecheck (если есть), npm run build;
-  desktop/                      — Python-часть на компьютере пользователя: компиляция.
+  desktop-electron/package.json — Electron: npm ci, типы TypeScript, npm run build;
+  desktop/                      — Python-часть на компьютере пользователя: компиляция;
+  desktop/sdk-agent/            — раннер Cursor SDK: типы TypeScript.
+Старые ошибки типов записаны по файлам в typecheck_baseline.json. Новых быть не должно.
 Итог — dist/OrchestratorDesktop.zip: собранный Electron (app/out), Python-часть
 (resources/desktop) и VERSION. Пока кода нет, в архиве только VERSION.
 """
@@ -11,6 +13,7 @@ import compileall
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,7 +23,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 ELECTRON = ROOT / "desktop-electron"
 DESKTOP = ROOT / "desktop"
+SDK_AGENT = DESKTOP / "sdk-agent"
 ARCHIVE_NAME = "OrchestratorDesktop.zip"
+TYPECHECK_BASELINE = Path(__file__).resolve().parent / "typecheck_baseline.json"
+TSC_ERROR = re.compile(r"^(?P<file>[^(\s][^(]*)\(\d+,\d+\): error TS\d+")
 
 PAYLOAD_SKIP_PARTS = {"__pycache__", "tests", "node_modules", ".pytest_cache"}
 PAYLOAD_SKIP_NAMES = {".env"}
@@ -49,12 +55,56 @@ def _npm() -> str:
     return found
 
 
-def _run(args, cwd: Path):
+def _run(args, cwd: Path, *, capture=False):
     env = dict(os.environ)
     # Бинарник Electron нужен только для запуска окна, не для сборки.
     env["ELECTRON_SKIP_BINARY_DOWNLOAD"] = "1"
     print("+ " + " ".join(str(a) for a in args), flush=True)
-    subprocess.run([str(a) for a in args], cwd=cwd, env=env, check=True)
+    return subprocess.run(
+        [str(a) for a in args],
+        cwd=cwd,
+        env=env,
+        check=not capture,
+        capture_output=capture,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+
+
+def _npm_install(cwd: Path):
+    if (cwd / "node_modules").is_dir():
+        return
+    install = "ci" if (cwd / "package-lock.json").is_file() else "install"
+    _run([_npm(), install, "--no-audit", "--no-fund"], cwd)
+
+
+def tsc_errors(cwd: Path, project: str) -> dict[str, int]:
+    result = _run([_npm(), "exec", "--", "tsc", "--noEmit", "-p", project], cwd, capture=True)
+    counts: dict[str, int] = {}
+    for line in (result.stdout + result.stderr).splitlines():
+        match = TSC_ERROR.match(line.strip())
+        if match:
+            name = match.group("file").replace("\\", "/")
+            counts[name] = counts.get(name, 0) + 1
+    if result.returncode != 0 and not counts:
+        raise SystemExit(f"tsc -p {project} упал без списка ошибок:\n{result.stdout}\n{result.stderr}")
+    return counts
+
+
+def typecheck_ratchet(cwd: Path, project: str) -> None:
+    key = (cwd / project).relative_to(ROOT).as_posix()
+    baseline = json.loads(TYPECHECK_BASELINE.read_text(encoding="utf-8"))
+    found = tsc_errors(cwd, project)
+    allowed = baseline.get(key, {})
+    worse = {name: count for name, count in found.items() if count > allowed.get(name, 0)}
+    if worse:
+        lines = [f"  {name}: {count} (было {allowed.get(name, 0)})" for name, count in sorted(worse.items())]
+        raise SystemExit(f"Новые ошибки TypeScript в {key}:\n" + "\n".join(lines))
+    total, was = sum(found.values()), sum(allowed.values())
+    if total < was:
+        print(f"{key}: ошибок типов стало меньше ({was} → {total}). Уменьшите typecheck_baseline.json.", flush=True)
+    print(f"Типы {key}: {total} старых ошибок, новых нет.", flush=True)
 
 
 def has_electron() -> bool:
@@ -88,11 +138,10 @@ def build_electron() -> Path:
     scripts = package.get("scripts") or {}
     if "build" not in scripts:
         raise SystemExit("В desktop-electron/package.json нет скрипта build.")
-    if not (ELECTRON / "node_modules").is_dir():
-        if (ELECTRON / "package-lock.json").is_file():
-            _run([_npm(), "ci", "--no-audit", "--no-fund"], ELECTRON)
-        else:
-            _run([_npm(), "install", "--no-audit", "--no-fund"], ELECTRON)
+    _npm_install(ELECTRON)
+    for project in ("tsconfig.node.json", "tsconfig.web.json"):
+        if (ELECTRON / project).is_file():
+            typecheck_ratchet(ELECTRON, project)
     if "typecheck" in scripts:
         _run([_npm(), "run", "typecheck"], ELECTRON)
     _run([_npm(), "run", "build"], ELECTRON)
@@ -143,6 +192,9 @@ def build_desktop() -> Path:
     version = check_version()
     if has_desktop():
         compile_desktop()
+    if (SDK_AGENT / "tsconfig.json").is_file():
+        _npm_install(SDK_AGENT)
+        typecheck_ratchet(SDK_AGENT, "tsconfig.json")
     if has_electron():
         build_electron()
     if not has_desktop() and not has_electron():

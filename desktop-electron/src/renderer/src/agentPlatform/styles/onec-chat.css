@@ -1,0 +1,166 @@
+/* Вкладка «1С Чат-бот»: лента и поле ввода — колонкой по центру, как в чате. */
+.tt-root.onec-chat .sess-chat .agent-stage-bar,
+.tt-root.onec-chat .sess-chat .sess-split.solo .sess-main {
+  width: 100%;
+  max-width: 880px;
+  margin-right: auto;
+  margin-left: auto;
+}
+.tt-root.onec-chat .sess-chat .sess-split.solo .sess-main {
+  justify-self: center;
+}
+.tt-root.onec-chat .sess-chat .sess-composer {
+  margin-bottom: 4px;
+}
+
+.tt-root .onec-intro {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 640px;
+  margin: auto;
+  padding: 24px 12px;
+  text-align: center;
+}
+.tt-root .onec-intro > strong {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.tt-root .onec-intro > p {
+  margin: 0;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+.tt-root .onec-intro-icon {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  place-items: center;
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+}
+.tt-root .onec-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.tt-root .onec-examples {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.tt-root .onec-examples li {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.tt-root .onec-recent {
+  width: 100%;
+  margin-top: 14px;
+  text-align: left;
+}
+.tt-root .onec-recent h4 {
+  margin: 0 0 6px 4px;
+  color: var(--text-faint);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.tt-root .onec-recent ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tt-root .onec-recent button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.tt-root .onec-recent button:hover {
+  background: var(--surface);
+}
+.tt-root .onec-recent-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tt-root .onec-recent-time {
+  flex: none;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.tt-root .onec-files {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.tt-root .onec-files-label {
+  color: var(--text-faint);
+  font-size: 12px;
+}
+.tt-root .onec-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  font-size: 13px;
+  cursor: pointer;
+}
+.tt-root .onec-file span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tt-root .onec-file:hover {
+  background: var(--surface);
+}
+.tt-root .onec-file.subtle {
+  border-style: dashed;
+  color: var(--text-muted);
+}
+
+@media (max-width: 720px) {
+  .tt-root .onec-examples {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

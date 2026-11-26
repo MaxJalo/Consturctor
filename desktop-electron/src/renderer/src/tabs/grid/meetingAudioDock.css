@@ -1,0 +1,168 @@
+html.meeting-audio-dock,
+html.meeting-audio-dock body,
+html.meeting-audio-dock #root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent !important;
+}
+
+html.meeting-audio-dock body {
+  user-select: none;
+}
+
+html.meeting-audio-dock .mad-shell {
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  align-items: stretch;
+  padding: 12px 14px 24px;
+}
+
+html.meeting-audio-dock .mad-card {
+  box-sizing: border-box;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 12px 12px 16px;
+  border-radius: 20px;
+  background: #fff;
+  color: #10141a;
+  border: 1px solid rgba(16, 20, 26, 0.08);
+  box-shadow:
+    0 1px 2px rgba(16, 20, 26, 0.06),
+    0 10px 24px rgba(16, 20, 26, 0.16);
+  cursor: grab;
+  touch-action: none;
+}
+
+html.meeting-audio-dock .mad-card.is-dragging,
+html.meeting-audio-dock .mad-card.is-dragging * {
+  cursor: grabbing;
+}
+
+html.meeting-audio-dock .mad-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  padding-right: 2px;
+}
+
+html.meeting-audio-dock .mad-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+html.meeting-audio-dock .mad-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #ff5252;
+  box-shadow: 0 0 0 0 rgba(255, 82, 82, 0.7);
+  animation: mad-pulse 1.4s ease-out infinite;
+}
+
+html.meeting-audio-dock .mad-dot.is-paused {
+  background: #ffca28;
+  animation: none;
+}
+
+@keyframes mad-pulse {
+  70% {
+    box-shadow: 0 0 0 6px rgba(255, 82, 82, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 82, 82, 0);
+  }
+}
+
+html.meeting-audio-dock .mad-time {
+  flex: 0 0 auto;
+  min-width: 4.2em;
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #10141a;
+}
+
+html.meeting-audio-dock .mad-subject {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #1c2430;
+}
+
+html.meeting-audio-dock .mad-status {
+  flex: 0 0 auto;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: #9a6b00;
+}
+
+html.meeting-audio-dock .mad-status.is-error {
+  color: #c62828;
+}
+
+html.meeting-audio-dock .mad-transcribe {
+  flex: 0 0 auto;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: #1565c0;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+html.meeting-audio-dock .mad-transcribe:hover:not(:disabled) {
+  background: #0d47a1;
+}
+
+html.meeting-audio-dock .mad-transcribe:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+html.meeting-audio-dock .mad-bars {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 1 1 0;
+  gap: 2px;
+  min-width: 0;
+  height: 28px;
+  overflow: hidden;
+  background: none;
+  border: 0;
+  box-sizing: border-box;
+}
+
+html.meeting-audio-dock .mad-bars span {
+  flex: 0 0 3px;
+  width: 3px;
+  border-radius: 99px;
+  background: linear-gradient(180deg, #8fd4ae 0%, #2f9d62 100%);
+  transition: height 80ms linear;
+}
+
+html.meeting-audio-dock .mad-card.is-paused .mad-bars span {
+  opacity: 0.4;
+}

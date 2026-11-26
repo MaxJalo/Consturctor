@@ -1,0 +1,311 @@
+.spec-detail-actions.meeting-protocol-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  /* Floating «Чат» button (.chat-dock: fixed, bottom 24px, height 48px) sits over the card's bottom-right corner. */
+  margin-bottom: 56px;
+}
+.meeting-protocol-actions .cal-btn {
+  width: 100%;
+  min-height: 36px;
+  height: auto;
+  padding: 7px 12px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: normal;
+}
+.meeting-report-toolbar {
+  flex-wrap: nowrap;
+}
+.meeting-report-toolbar .modal-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.meeting-report-toolbar .meeting-report-toolbar-actions {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.meeting-report-toolbar-actions .cal-btn {
+  width: auto;
+  height: 36px;
+  padding: 0 16px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.meeting-protocol-actions .cal-btn:disabled,
+.meeting-report-toolbar-actions .cal-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.meeting-protocol-actions .cal-btn:not(.primary):disabled:hover,
+.meeting-report-toolbar-actions .cal-btn:not(.primary):disabled:hover {
+  background: #fff;
+}
+.meeting-protocol-actions .cal-btn.primary:disabled:hover,
+.meeting-report-toolbar-actions .cal-btn.primary:disabled:hover {
+  background: #1565c0;
+}
+.meeting-protocol-actions .cal-btn.is-danger {
+  color: #c62828;
+  border-color: rgba(198, 40, 40, 0.35);
+}
+.meeting-protocol-actions .cal-btn.is-danger:hover {
+  background: #fdecea;
+}
+
+.meeting-audio-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.meeting-audio-start {
+  width: 100%;
+  min-height: 36px;
+  height: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-weight: 700;
+}
+
+.meeting-audio-live {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 64px;
+  padding: 10px 12px 10px 16px;
+  border-radius: 20px;
+  background: #fff;
+  border: 1px solid rgba(16, 20, 26, 0.08);
+  box-shadow: 0 1px 2px rgba(16, 20, 26, 0.05);
+  overflow: hidden;
+}
+
+.meeting-audio-live-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  width: 100%;
+}
+
+.meeting-audio-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #e53935;
+  box-shadow: 0 0 0 0 rgba(229, 57, 53, 0.55);
+  animation: meeting-audio-pulse 1.4s ease-out infinite;
+}
+
+.meeting-audio-dot.is-paused {
+  background: #f9a825;
+  animation: none;
+}
+
+@keyframes meeting-audio-pulse {
+  70% {
+    box-shadow: 0 0 0 6px rgba(229, 57, 53, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(229, 57, 53, 0);
+  }
+}
+
+.meeting-audio-time {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: #10141a;
+  font-size: 15px;
+}
+
+.meeting-audio-phase {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #8b919a;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.meeting-audio-bars {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 36px;
+  padding: 0 4px;
+  overflow: hidden;
+  background: none;
+  border: 0;
+  box-sizing: border-box;
+}
+
+.meeting-audio-bars span {
+  flex: 0 0 3px;
+  width: 3px;
+  border-radius: 99px;
+  background: linear-gradient(180deg, #9ed7b4 0%, #3caf78 100%);
+  transition: height 80ms linear;
+}
+
+.meeting-audio-saved-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.meeting-audio-saved {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  color: #3d4a5c;
+}
+
+.meeting-audio-transcribe {
+  flex: 0 0 auto;
+  min-height: 32px;
+}
+
+.meeting-audio-saved button {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: #1565c0;
+  font-weight: 700;
+}
+
+.meeting-audio-saved button:hover {
+  text-decoration: underline;
+}
+
+.meeting-audio-saved-dir {
+  display: block;
+  margin-top: 2px;
+  color: #6b7380;
+  font-size: 12px;
+}
+
+.meeting-protocol-file-row {
+  align-items: center;
+  min-width: 0;
+  padding-right: 20px;
+}
+
+.meeting-protocol-file {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.meeting-voice-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.meeting-voice {
+  border: 1px solid rgba(16, 20, 26, 0.08);
+  border-radius: 12px;
+  background: #f6f8fb;
+  padding: 10px 12px;
+}
+
+.meeting-voice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.meeting-voice-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0d3b73;
+}
+
+.meeting-voice-source {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fff;
+  color: #6b7380;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.meeting-voice-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.meeting-voice-field > span {
+  font-size: 11px;
+  font-weight: 600;
+  color: #6b7380;
+}
+
+.meeting-voice .onec-reconnect-input {
+  background: #fff;
+  min-height: 40px;
+}
+
+.meeting-voice-said {
+  max-height: 148px;
+  margin-top: 8px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #fff;
+  color: #3d4654;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.meeting-protocol-card--review .meeting-voice-said p {
+  margin: 0 0 6px;
+  color: #3d4654;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.meeting-protocol-card--review .meeting-voice-said p:last-child {
+  margin-bottom: 0;
+}
+
+.meeting-protocol-card--review .meeting-protocol-actions {
+  grid-template-columns: 1fr;
+  margin-top: 0;
+  margin-bottom: 0;
+  padding-top: 10px;
+  border-top: 1px solid rgba(16, 20, 26, 0.08);
+  background: #fff;
+}
+
+.meeting-protocol-continue {
+  min-height: 40px;
+}
