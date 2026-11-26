@@ -129,6 +129,8 @@ export interface SpecTaskRow {
   importance?: string
   docflowKind?: DocflowTaskKind
   targetId?: string
+  /** Название документа-основания: протокол, служебная записка и т.п. */
+  documentTitle?: string
   projectId?: string
   taskUid?: string
 }

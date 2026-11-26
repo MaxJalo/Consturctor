@@ -53,11 +53,13 @@ export function DocflowFileOpenButton({
 export function DocflowAttachments({
   user,
   entity,
-  ownerId
+  ownerId,
+  title = 'Вложения'
 }: {
   user: UserProfile | null
   entity: string
   ownerId: string
+  title?: string
 }): React.JSX.Element {
   const [files, setFiles] = useState<DocflowAttachment[]>([])
   const [loading, setLoading] = useState(true)
@@ -86,7 +88,7 @@ export function DocflowAttachments({
   return (
     <section className="docflow-card-block">
       <h4>
-        <Paperclip size={14} aria-hidden /> Вложения
+        <Paperclip size={14} aria-hidden /> {title}
         {files.length ? <span>{files.length}</span> : null}
       </h4>
       {loading ? <p className="docflow-muted">Загружаем вложения из 1С…</p> : null}

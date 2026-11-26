@@ -50,6 +50,7 @@ import {
 import { isPlatformTaskMine, needsPlatformReview } from '../../workplace/platformTasks'
 import { acceptPlatformTask, completePlatformTask, PlatformTaskDetail } from './PlatformTaskDetail'
 import { ClosedOneCTasksModal } from './ClosedOneCTasksModal'
+import { TaskDocumentPane } from './TaskDocumentPane'
 import { onecRowImportance } from '../../workplace/onecTaskImportance'
 import { usePageSearch } from '../../layout/pageSearchContext'
 import { useRegisterGlobalSearch, type GlobalSearchEntry } from '../../layout/globalSearch'
@@ -580,6 +581,7 @@ export function TasksGridTab({
                   <h2>{selected.title}</h2>
                   <SpecPill tone={selected.statusTone}>{selected.status}</SpecPill>
                   <p className="spec-v04-muted">{selected.process}</p>
+                  <TaskDocumentPane user={user} row={selected} />
                   <dl className="spec-detail-meta">
                     <div>
                       <dt>Автор</dt>

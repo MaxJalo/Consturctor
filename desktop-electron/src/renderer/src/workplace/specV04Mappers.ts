@@ -112,7 +112,8 @@ export function erpTaskToRow(task: Record<string, unknown>, actorFio: string): S
     taskName: taskName || undefined,
     importance: parseOnecImportance(String(task.importance || task.importance_name || '')) || undefined,
     docflowKind: isDocflow ? docflowTaskKind(step, taskName, String(task.kind || '')) : undefined,
-    targetId: String(task.target_id || task.targetId || '').trim() || undefined
+    targetId: String(task.target_id || task.targetId || '').trim() || undefined,
+    documentTitle: String(task.target_name || task.target || task.documentTitle || '').trim() || undefined
   }
 }
 

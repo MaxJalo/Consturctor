@@ -7,6 +7,7 @@ import { KpiRangePicker, type KpiRangeShortcut } from '../../pages/KpiRangePicke
 import { rollingKpiRange } from '../../workplace/kpiPeriod'
 import { peekAssignmentFocus } from '../../workplace/assignmentFocus'
 import { peekProtocolFocus } from '../../workplace/protocolFocus'
+import { clearDocumentOpen, journalForDocument, peekDocumentOpen } from '../../workplace/documentOpen'
 import {
   correspondenceInPeriod,
   forgetDocflowCorrespondenceSession,
@@ -219,6 +220,7 @@ function CorrespondenceCard({
 export function DocflowGridTab({ user }: { user: UserProfile }): React.JSX.Element {
   const openedAssignment = peekAssignmentFocus()
   const openedProtocol = peekProtocolFocus()
+  const openedDocument = peekDocumentOpen()
   const initial = rollingKpiRange(openedAssignment ? '90' : '7')
   const protocolDay = (openedProtocol?.date || '').slice(0, 10)
   const periodFrom = protocolDay && protocolDay < initial.from ? protocolDay : initial.from
@@ -227,6 +229,7 @@ export function DocflowGridTab({ user }: { user: UserProfile }): React.JSX.Eleme
   useEffect(() => {
     if (openedAssignment) setJournal('assignments')
     else if (openedProtocol) setJournal('protocols')
+    else if (openedDocument) setJournal(journalForDocument(openedDocument.kind))
     // Только вход на вкладку: очистка фокуса не должна сбрасывать журнал.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -304,6 +307,15 @@ export function DocflowGridTab({ user }: { user: UserProfile }): React.JSX.Eleme
   const openDocument = (docKind: DocflowKindId, refKey: string): void => {
     if (refKey) openForm({ mode: 'edit', kind: docKind, refKey })
   }
+
+  useEffect(() => {
+    if (!openedDocument) return
+    if (openedDocument.kind === 'incoming' || openedDocument.kind === 'outgoing') setKind(openedDocument.kind)
+    openDocument(openedDocument.kind, openedDocument.refKey)
+    clearDocumentOpen()
+    // Карточка запрашивается один раз при входе на вкладку.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const refreshJournal = useCallback((): void => {
     forgetDocflowCorrespondenceSession(user, 'incoming')

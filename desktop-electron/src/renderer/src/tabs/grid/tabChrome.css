@@ -268,6 +268,43 @@
   padding-right: 32px;
 }
 
+.task-document-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-document-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.task-document-pane .docflow-files li,
+.task-document-pane .docflow-file-open-wrap {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.task-document-pane .docflow-file-open {
+  display: inline;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.task-document-pane .docflow-file-open > svg {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 4px;
+}
+
 .tasks-detail-close {
   position: absolute;
   top: 8px;
