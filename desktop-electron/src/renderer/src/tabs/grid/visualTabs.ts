@@ -35,7 +35,7 @@ export type VisualTab = {
 
 /** Вкладки с настраиваемой раскладкой виджетов — те же id, что у рабочих вкладок. */
 export const VISUAL_TABS: VisualTab[] = [
-  { id: 'tasks', label: 'Задачи', defaults: DEFAULT_STANDARD_LAYOUT, labels: TAB_WIDGET_LABELS },
+  { id: 'tasks', label: 'Задачи', defaults: DEFAULT_WIDE_MAIN_LAYOUT, labels: TAB_WIDGET_LABELS },
   { id: 'mail', label: 'Почта', defaults: DEFAULT_STANDARD_LAYOUT, labels: TAB_WIDGET_LABELS },
   { id: 'docflow', label: 'Документооборот', defaults: DEFAULT_STANDARD_LAYOUT, labels: TAB_WIDGET_LABELS },
   { id: 'meetings', label: 'Совещания', defaults: DEFAULT_MEETINGS_LAYOUT, labels: TAB_WIDGET_LABELS },
@@ -83,6 +83,7 @@ export function visualStorageKey(tabId: string, userId: string): string {
   if (tabId === 'agent_library') return `orch-tab-chrome-v11:agent_library-v2:${uid}`
   if (tabId === 'meetings') return `orch-tab-chrome-v11:meetings-v3:${uid}`
   if (tabId === 'kpi') return `orch-tab-chrome-v11:kpi-v5:${uid}`
+  if (tabId === 'tasks') return `orch-tab-chrome-v11:tasks-v2:${uid}`
   return `orch-tab-chrome-v11:${tabId}:${uid}`
 }
 

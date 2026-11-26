@@ -137,6 +137,9 @@ function storageKey(tabId: string, userId: string): string {
   if (tabId === 'kpi') {
     return `${TAB_CHROME_STORAGE_KEY}:kpi-v5:${uid}`
   }
+  if (tabId === 'tasks') {
+    return `${TAB_CHROME_STORAGE_KEY}:tasks-v2:${uid}`
+  }
   return `${TAB_CHROME_STORAGE_KEY}:${tabId}:${uid}`
 }
 

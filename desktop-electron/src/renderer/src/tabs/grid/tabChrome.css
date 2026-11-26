@@ -237,6 +237,70 @@
   margin: 0;
 }
 
+.tasks-detail-drawer {
+  grid-area: board;
+  justify-self: end;
+  align-self: stretch;
+  width: min(420px, 38%);
+  z-index: 5;
+  min-height: 0;
+  max-height: 100%;
+  margin: 8px;
+  position: relative;
+  pointer-events: none;
+  animation: tasks-detail-in 160ms ease-out;
+}
+
+.tasks-detail-drawer > * {
+  pointer-events: auto;
+}
+
+.tasks-detail-drawer .spec-detail-card,
+.tasks-detail-drawer > .wp-card {
+  height: 100%;
+  max-height: 100%;
+  overflow: auto;
+  margin: 0;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+}
+
+.tasks-detail-drawer .spec-detail-card h2 {
+  padding-right: 32px;
+}
+
+.tasks-detail-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: #fff;
+  color: #475569;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
+}
+
+.tasks-detail-close:hover {
+  background: #f1f5f9;
+}
+
+@keyframes tasks-detail-in {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .tab-chrome-shell[data-widget-id='side'] .spec-v04-panel {
   padding: 10px 12px;
 }
