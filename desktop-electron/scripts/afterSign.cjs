@@ -9,10 +9,14 @@ function removeIfExists(target) {
   fs.rmSync(target, { recursive: true, force: true })
 }
 
-function copyTree(from, to, filter) {
-  if (!fs.existsSync(from)) {
-    throw new Error(`Missing installer resource: ${from}`)
+function requireResource(target) {
+  if (!fs.existsSync(target)) {
+    throw new Error(`Missing installer resource: ${target}`)
   }
+}
+
+function copyTree(from, to, filter) {
+  requireResource(from)
   removeIfExists(to)
   fs.cpSync(from, to, {
     recursive: true,
@@ -63,16 +67,23 @@ function copyOptionalTree(from, to, filter) {
 
 exports.default = async function afterSign(context) {
   const resources = path.join(context.appOutDir, 'resources')
+  const runtime = context.runtimeRoot ? path.resolve(context.runtimeRoot) : runtimeRoot
   fs.mkdirSync(resources, { recursive: true })
 
   copyTree(path.join(electronRoot, 'pybridge'), path.join(resources, 'pybridge'), skipCommon)
   copyTree(path.join(repoRoot, 'desktop'), path.join(resources, 'desktop'), skipCommon)
   copyOptionalTree(path.join(repoRoot, 'tools'), path.join(resources, 'tools'), skipTools)
   copyOptionalTree(path.join(repoRoot, 'agent-platform'), path.join(resources, 'agent-platform'), skipAgentPlatform)
-  copyTree(path.join(runtimeRoot, 'python'), path.join(resources, 'python'))
-  copyTree(path.join(runtimeRoot, 'node'), path.join(resources, 'node'))
+  // Каталога мало: пустые python/ и node/ тоже нельзя класть в поставку.
+  // Оба файла готовит build_installer.py до запуска electron-builder.
+  const pythonDir = path.join(runtime, 'python')
+  const nodeDir = path.join(runtime, 'node')
+  requireResource(path.join(pythonDir, 'python.exe'))
+  requireResource(path.join(nodeDir, 'node.exe'))
+  copyTree(pythonDir, path.join(resources, 'python'))
+  copyTree(nodeDir, path.join(resources, 'node'))
 
-  const playwrightSource = path.join(runtimeRoot, 'ms-playwright')
+  const playwrightSource = path.join(runtime, 'ms-playwright')
   if (fs.existsSync(playwrightSource)) {
     copyTree(playwrightSource, path.join(resources, 'desktop', 'ms-playwright'))
   }
