@@ -13,6 +13,7 @@ export interface ScreenWatchStatus {
   recording: boolean
   paused: boolean
   pausedAt: number
+  pausedComment: string
   locked: boolean
   day: string
   daysTotal: number
@@ -276,7 +277,17 @@ const api = {
     }): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:arm', payload),
     disarm: (campaignId?: string): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:disarm', campaignId),
     status: (): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:status'),
-    pause: (on: boolean): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:pause', on),
+    pause: (on: boolean, comment = ''): Promise<ScreenWatchStatus> =>
+      ipcRenderer.invoke('screenWatch:pause', on, comment),
+    /** Развернуть плашку, чтобы написать, куда сотрудник отлучается. */
+    pausePrompt: (open: boolean): Promise<{ ok: boolean }> => ipcRenderer.invoke('screenWatch:pausePrompt', open),
+    onAskPause: (callback: () => void): (() => void) => {
+      const listener = (): void => callback()
+      ipcRenderer.on('screenWatch:askPause', listener)
+      return () => {
+        ipcRenderer.removeListener('screenWatch:askPause', listener)
+      }
+    },
     /** Остановить наблюдение с подтверждением — из плашки записи. */
     stop: (): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:stop'),
     openMain: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('screenWatch:openMain'),

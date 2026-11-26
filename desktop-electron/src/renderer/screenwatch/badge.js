@@ -6,9 +6,13 @@ const title = document.getElementById('title')
 const hint = document.getElementById('hint')
 const pauseButton = document.getElementById('pause')
 const stopButton = document.getElementById('stop')
+const away = document.getElementById('away')
+const awayText = document.getElementById('away-text')
+const awayCancel = document.getElementById('away-cancel')
 
 let current = null
 let busy = false
+let asking = false
 
 function clock(ms) {
   if (!ms) return ''
@@ -21,8 +25,30 @@ function dayText(status) {
   return `день ${number} из ${status.daysTotal}`
 }
 
+function openAsk() {
+  if (asking) {
+    awayText.focus()
+    return
+  }
+  asking = true
+  badge.classList.add('asking')
+  away.hidden = false
+  awayText.value = ''
+  void bridge.pausePrompt(true).then(() => awayText.focus())
+}
+
+function closeAsk() {
+  if (!asking) return
+  asking = false
+  badge.classList.remove('asking')
+  away.hidden = true
+  awayText.value = ''
+  void bridge.pausePrompt(false)
+}
+
 function render(status) {
   current = status
+  if (status?.paused && asking) closeAsk()
   if (!status || !status.armed) return
   let tone = 'idle'
   let text = 'Наблюдение включено'
@@ -37,9 +63,14 @@ function render(status) {
   } else if (status.error) {
     text = 'Запись готовится…'
   }
-  badge.className = `badge ${tone}`
+  badge.className = `badge ${tone}${asking ? ' asking' : ''}`
   title.textContent = text
-  hint.textContent = status.error && !status.paused ? status.error : `Конструктор · ${dayText(status)}`
+  hint.textContent =
+    status.paused && status.pausedComment
+      ? status.pausedComment
+      : status.error && !status.paused
+        ? status.error
+        : `Конструктор · ${dayText(status)}`
   hint.title = hint.textContent
   pauseButton.title = status.paused ? 'Продолжить запись' : 'Поставить на паузу'
   pauseButton.disabled = busy
@@ -61,12 +92,34 @@ async function act(action) {
   }
 }
 
-pauseButton.addEventListener('click', () => act(() => bridge.pause(!current?.paused)))
+pauseButton.addEventListener('click', () => {
+  if (current?.paused) act(() => bridge.pause(false))
+  else openAsk()
+})
 stopButton.addEventListener('click', () => act(() => bridge.stop()))
+awayCancel.addEventListener('click', () => closeAsk())
+away.addEventListener('submit', (event) => {
+  event.preventDefault()
+  const note = awayText.value.trim()
+  if (busy) return
+  act(async () => {
+    const next = await bridge.pause(true, note)
+    closeAsk()
+    return next
+  })
+})
+awayText.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    closeAsk()
+  }
+})
+bridge.onAskPause(() => openAsk())
 
 // A short press on the caption opens Constructor. A drag moves the plaque and stays there.
 badge.addEventListener('pointerdown', (event) => {
-  if (event.button !== 0 || (event.target instanceof Element && event.target.closest('button'))) return
+  if (asking) return
+  if (event.button !== 0 || (event.target instanceof Element && event.target.closest('button, form'))) return
   const start = { sx: event.screenX, sy: event.screenY }
   let origin = null
   let queued = null

@@ -69,17 +69,32 @@ function clock(value: string | number): string {
 }
 
 /** На записывающем компьютере пауза видна сразу, даже если нажатие ещё не дошло до сервера. */
-function pauseOf(campaign: ScreenWatchCampaign, local: ScreenWatchStatus | null): { paused: boolean; since: string } {
+function pauseOf(
+  campaign: ScreenWatchCampaign,
+  local: ScreenWatchStatus | null
+): { paused: boolean; since: string; comment: string } {
   if (local && local.campaignId === campaign.id) {
-    return { paused: local.paused, since: local.paused ? clock(local.pausedAt) : '' }
+    return {
+      paused: local.paused,
+      since: local.paused ? clock(local.pausedAt) : '',
+      comment: local.paused ? local.pausedComment || '' : ''
+    }
   }
-  return { paused: campaign.paused, since: campaign.paused ? clock(campaign.pausedAt) : '' }
+  const open = campaign.pauses.find((pause) => !pause.to)
+  return {
+    paused: campaign.paused,
+    since: campaign.paused ? clock(campaign.pausedAt) : '',
+    comment: campaign.paused ? open?.comment || '' : ''
+  }
 }
 
 function recorderLine(campaign: ScreenWatchCampaign, local: ScreenWatchStatus | null): { text: string; tone: string } {
   if (campaign.status !== 'active') return { text: 'Наблюдение завершено', tone: 'idle' }
   const pause = pauseOf(campaign, local)
-  if (pause.paused) return { text: `Запись на паузе${pause.since ? ` с ${pause.since}` : ''}`, tone: 'pause' }
+  if (pause.paused) {
+    const note = pause.comment ? ` — ${pause.comment}` : ''
+    return { text: `Запись на паузе${pause.since ? ` с ${pause.since}` : ''}${note}`, tone: 'pause' }
+  }
   if (!local || local.campaignId !== campaign.id) return { text: 'На этом компьютере запись не включена', tone: 'warn' }
   if (local.recording) return { text: 'Идёт запись экрана', tone: 'live' }
   if (local.locked) return { text: 'Пауза — компьютер заблокирован', tone: 'idle' }
@@ -184,12 +199,13 @@ export function ScreenWatchPage({ onBack }: ScreenWatchPageProps): React.JSX.Ele
     )
   }
 
-  const setPaused = (campaign: ScreenWatchCampaign, on: boolean): Promise<void> =>
+  const setPaused = (campaign: ScreenWatchCampaign, on: boolean, comment = ''): Promise<void> =>
     run(
       'pause',
       async () => {
-        if (local?.campaignId === campaign.id) setLocal(await window.api.screenWatch.pause(on))
-        else await api.screenWatchPause(campaign.id, on)
+        const note = comment.trim()
+        if (local?.campaignId === campaign.id) setLocal(await window.api.screenWatch.pause(on, note))
+        else await api.screenWatchPause(campaign.id, on, note)
       },
       on ? 'Не удалось поставить запись на паузу' : 'Не удалось продолжить запись'
     )
@@ -413,7 +429,7 @@ export function ScreenWatchPage({ onBack }: ScreenWatchPageProps): React.JSX.Ele
             line={recorderLine(campaign, local)}
             paused={pauseOf(campaign, local).paused}
             busy={busy}
-            onPause={(on) => void setPaused(campaign, on)}
+            onPause={(on, comment) => void setPaused(campaign, on, comment)}
             onStop={() => void stop(campaign)}
           />
         )}
@@ -557,11 +573,71 @@ interface ControlBarProps {
   line: { text: string; tone: string }
   paused: boolean
   busy: string
-  onPause: (on: boolean) => void
+  onPause: (on: boolean, comment?: string) => void
   onStop: () => void
 }
 
 function ControlBar({ line, paused, busy, onPause, onStop }: ControlBarProps): React.JSX.Element {
+  const [asking, setAsking] = useState(false)
+  const [comment, setComment] = useState('')
+  const field = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (paused) {
+      setAsking(false)
+      setComment('')
+    }
+  }, [paused])
+
+  useEffect(() => {
+    if (asking) field.current?.focus()
+  }, [asking])
+
+  if (asking && !paused) {
+    return (
+      <form
+        className="sw-controls sw-away"
+        onSubmit={(event) => {
+          event.preventDefault()
+          onPause(true, comment.trim())
+        }}
+      >
+        <label className="sw-away-label">
+          Куда отлучаетесь?
+          <input
+            ref={field}
+            value={comment}
+            maxLength={300}
+            placeholder="На обед, к коллеге, в другой кабинет"
+            autoComplete="off"
+            disabled={busy !== ''}
+            onChange={(event) => setComment(event.target.value)}
+          />
+        </label>
+        <div className="sw-actions">
+          <button
+            className="bp-btn secondary"
+            type="button"
+            disabled={busy !== ''}
+            onClick={() => {
+              setAsking(false)
+              setComment('')
+            }}
+          >
+            Отмена
+          </button>
+          <button className="bp-btn" type="submit" disabled={busy !== ''}>
+            {busy === 'pause' ? 'Ставим на паузу…' : 'На паузу'}
+          </button>
+          <button className="bp-btn secondary sw-stop" type="button" disabled={busy !== ''} onClick={onStop}>
+            <StopIcon />
+            {busy === 'stop' ? 'Останавливаем…' : 'Остановить'}
+          </button>
+        </div>
+      </form>
+    )
+  }
+
   return (
     <div className="sw-controls" role="toolbar" aria-label="Управление записью">
       <span className={`sw-state ${line.tone}`}>
@@ -576,7 +652,7 @@ function ControlBar({ line, paused, busy, onPause, onStop }: ControlBarProps): R
             {busy === 'pause' ? 'Продолжаем…' : 'Продолжить запись'}
           </button>
         ) : (
-          <button className="bp-btn secondary" type="button" disabled={busy !== ''} onClick={() => onPause(true)}>
+          <button className="bp-btn secondary" type="button" disabled={busy !== ''} onClick={() => setAsking(true)}>
             <PauseIcon />
             {busy === 'pause' ? 'Ставим на паузу…' : 'Пауза'}
           </button>
@@ -716,9 +792,12 @@ function CampaignPanel({
                   {dayLabel(pause.day)}, {(pause.timeFrom || clock(pause.from)).slice(0, 5)}–
                   {pause.to ? (pause.timeTo || clock(pause.to)).slice(0, 5) : 'сейчас'}
                 </span>
-                <span>
-                  {minutesLabel(pause.minutes)}
-                  {pause.endedBy === 'stop' ? ' · наблюдение остановлено на паузе' : ''}
+                <span className="sw-pause-text">
+                  {pause.comment ? <span className="sw-pause-note">{pause.comment}</span> : null}
+                  <span>
+                    {minutesLabel(pause.minutes)}
+                    {pause.endedBy === 'stop' ? ' · наблюдение остановлено на паузе' : ''}
+                  </span>
                 </span>
               </li>
             ))}

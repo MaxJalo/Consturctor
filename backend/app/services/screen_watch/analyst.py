@@ -282,7 +282,12 @@ def _pauses(campaign_id: str) -> list[dict[str, str]]:
             .order_by(ScreenWatchPause.started_at.asc())
         ).all()
         return [
-            {"day": row.day, "from": (row.time_from or "")[:5], "to": (row.time_to or "")[:5] or "ещё на паузе"}
+            {
+                "day": row.day,
+                "from": (row.time_from or "")[:5],
+                "to": (row.time_to or "")[:5] or "ещё на паузе",
+                "comment": row.comment or "",
+            }
             for row in rows
         ]
     finally:
@@ -302,8 +307,8 @@ def _prompt(workspace: Path, campaign: ScreenWatchCampaign, timeline: list[dict[
 - processes.json — бизнес-процессы этого сотрудника, найденные в прошлые запуски (может быть пустым);
 - timeline.json — новые расшифровки по порядку: id, day, from, to (часы сотрудника), active (был ли за работой),
   apps, summary, steps, objects, process_hint;
-- pauses.json — паузы, которые сотрудник ставил сам (day, from, to). В паузу записи нет: не продлевай
-  интервал через паузу и не придумывай, что он делал в это время.
+- pauses.json — паузы, которые сотрудник ставил сам (day, from, to, comment — куда отлучился).
+  В паузу записи нет: не продлевай интервал через паузу и не придумывай, что он делал в это время.
 
 Задача: отнести каждый новый фрагмент к бизнес-процессу и обновить processes.json.
 

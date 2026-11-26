@@ -42,6 +42,8 @@ class PauseBody(BaseModel):
     at: int | None = None
     day: str = ""
     time: str = ""
+    # Куда отлучается. Можно не заполнять.
+    comment: str = ""
 
 
 def _fail(exc: Exception) -> HTTPException:
@@ -117,7 +119,9 @@ def pause_campaign(
     """Пауза со страницы, когда запись идёт на другом компьютере: тот подхватит её при следующей сверке."""
     try:
         row = campaigns.owned(db, auth.user_id, campaign_id)
-        campaigns.set_paused(db, row, body.paused, source="page", day=body.day, local_time=body.time)
+        campaigns.set_paused(
+            db, row, body.paused, source="page", day=body.day, local_time=body.time, comment=body.comment
+        )
     except Exception as exc:
         raise _fail(exc) from None
     return {"campaign": _out(db, row)}
@@ -191,7 +195,14 @@ def recorder_pause(
     try:
         row = campaigns.by_key(db, key)
         return campaigns.set_paused(
-            db, row, body.paused, source="recorder", at_ms=body.at, day=body.day, local_time=body.time
+            db,
+            row,
+            body.paused,
+            source="recorder",
+            at_ms=body.at,
+            day=body.day,
+            local_time=body.time,
+            comment=body.comment,
         )
     except Exception as exc:
         raise _fail(exc) from None

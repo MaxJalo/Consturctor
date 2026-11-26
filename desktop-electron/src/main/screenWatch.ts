@@ -50,6 +50,7 @@ interface PauseSync {
   at: number
   day: string
   time: string
+  comment: string
 }
 
 interface Armed {
@@ -61,6 +62,8 @@ interface Armed {
   /** Пауза, которую поставил сотрудник. Переживает перезагрузку, пока он сам не продолжит. */
   paused: boolean
   pausedAt: number
+  /** Куда сотрудник отлучился. Пусто, пока запись идёт. */
+  pausedComment: string
   /** Нажатие паузы, которое ещё не дошло до сервера. */
   pauseSync: PauseSync | null
 }
@@ -90,6 +93,8 @@ export interface ScreenWatchStatus {
   /** Сотрудник поставил запись на паузу. */
   paused: boolean
   pausedAt: number
+  /** Куда сотрудник отлучился. */
+  pausedComment: string
   /** Экран заблокирован или компьютер спит. */
   locked: boolean
   day: string
@@ -137,6 +142,7 @@ const status: ScreenWatchStatus = {
   recording: false,
   paused: false,
   pausedAt: 0,
+  pausedComment: '',
   locked: false,
   day: '',
   daysTotal: 0,
@@ -188,9 +194,16 @@ function loadArmed(): Armed | null {
       days: Array.isArray(raw.days) ? raw.days.map(String) : [],
       paused: Boolean(raw.paused),
       pausedAt: Number(raw.pausedAt) || 0,
+      pausedComment: String(raw.pausedComment || ''),
       pauseSync:
         sync && typeof sync === 'object'
-          ? { paused: Boolean(sync.paused), at: Number(sync.at) || 0, day: String(sync.day || ''), time: String(sync.time || '') }
+          ? {
+              paused: Boolean(sync.paused),
+              at: Number(sync.at) || 0,
+              day: String(sync.day || ''),
+              time: String(sync.time || ''),
+              comment: String(sync.comment || '')
+            }
           : null
     }
   } catch {
@@ -249,6 +262,7 @@ function snapshot(): ScreenWatchStatus {
   status.days = armed?.days || []
   status.paused = Boolean(armed?.paused)
   status.pausedAt = armed?.paused ? armed.pausedAt : 0
+  status.pausedComment = armed?.paused ? armed.pausedComment : ''
   status.locked = locked
   status.queued = queueFiles().length
   return { ...status, days: [...status.days] }
@@ -267,11 +281,18 @@ function broadcast(): void {
 
 const BADGE_WIDTH = 300
 const BADGE_HEIGHT = 60
+const BADGE_PROMPT_WIDTH = 420
+const BADGE_PROMPT_HEIGHT = 168
 const BADGE_MARGIN = 12
+const COMMENT_LIMIT = 300
 
 let badge: BrowserWindow | null = null
 let badgeTimer: NodeJS.Timeout | null = null
 let badgeHooked = false
+let badgeFocusable = false
+/** Плашка развёрнута: сотрудник пишет, куда отлучается. */
+let pausePrompt = false
+let pausePromptFocused = false
 // Where the user left the plaque. Null until the first show, then kept across hide/show.
 let badgePos: { x: number; y: number } | null = null
 
@@ -300,7 +321,7 @@ function badgeVisible(x: number, y: number): boolean {
   })
 }
 
-function badgeBounds(): Electron.Rectangle {
+function compactOrigin(): { x: number; y: number } {
   const area = screen.getPrimaryDisplay().workArea
   const fallback = {
     x: area.x + BADGE_MARGIN,
@@ -308,11 +329,30 @@ function badgeBounds(): Electron.Rectangle {
   }
   const pos = badgePos && badgeVisible(badgePos.x, badgePos.y) ? badgePos : fallback
   badgePos = { x: Math.round(pos.x), y: Math.round(pos.y) }
-  return { ...badgePos, width: BADGE_WIDTH, height: BADGE_HEIGHT }
+  return badgePos
+}
+
+function badgeBounds(): Electron.Rectangle {
+  const origin = compactOrigin()
+  const width = pausePrompt ? BADGE_PROMPT_WIDTH : BADGE_WIDTH
+  const height = pausePrompt ? BADGE_PROMPT_HEIGHT : BADGE_HEIGHT
+  const area = screen.getDisplayNearestPoint(origin).workArea
+  const x = Math.min(Math.max(origin.x, area.x), Math.max(area.x, area.x + area.width - width))
+  const rawY = pausePrompt ? origin.y + BADGE_HEIGHT - height : origin.y
+  const y = Math.min(Math.max(rawY, area.y), Math.max(area.y, area.y + area.height - height))
+  return { x: Math.round(x), y: Math.round(y), width, height }
+}
+
+function setBadgeFocusable(win: BrowserWindow, on: boolean): void {
+  if (badgeFocusable === on) return
+  badgeFocusable = on
+  if (win.isVisible()) win.hide()
+  win.setFocusable(on)
 }
 
 function ensureBadge(): BrowserWindow {
   if (badge && !badge.isDestroyed()) return badge
+  badgeFocusable = false
   const win = new BrowserWindow({
     ...badgeBounds(),
     show: false,
@@ -349,12 +389,16 @@ function ensureBadge(): BrowserWindow {
 
 function updateBadge(): void {
   if (!armed || shuttingDown) {
+    pausePrompt = false
+    pausePromptFocused = false
     destroyBadge()
     return
   }
   const win = ensureBadge()
   if (win.webContents.isLoading()) return
-  if (constructorInFront()) {
+  if (constructorInFront() && !pausePrompt) {
+    pausePromptFocused = false
+    setBadgeFocusable(win, false)
     if (win.isVisible()) win.hide()
     return
   }
@@ -369,8 +413,35 @@ function updateBadge(): void {
   ) {
     win.setBounds(next)
   }
+  if (pausePrompt) {
+    setBadgeFocusable(win, true)
+    if (!win.isVisible()) win.show()
+    win.moveTop()
+    if (!pausePromptFocused) {
+      pausePromptFocused = true
+      win.focus()
+      win.webContents.focus()
+    }
+    return
+  }
+  pausePromptFocused = false
+  setBadgeFocusable(win, false)
   if (!win.isVisible()) win.showInactive()
   win.moveTop()
+}
+
+/** Трей и плашка спрашивают, куда сотрудник отлучается, и только потом ставят паузу. */
+function showPausePrompt(): void {
+  if (!armed || armed.paused) return
+  pausePrompt = true
+  pausePromptFocused = false
+  const win = ensureBadge()
+  const send = (): void => {
+    if (!win.isDestroyed()) win.webContents.send('screenWatch:askPause')
+  }
+  if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send)
+  else send()
+  updateBadge()
 }
 
 function destroyBadge(): void {
@@ -379,6 +450,7 @@ function destroyBadge(): void {
   if (badge && !badge.isDestroyed()) badge.destroy()
   badge = null
   badgePos = null
+  badgeFocusable = false
 }
 
 function hookBadge(): void {
@@ -414,7 +486,7 @@ function updateTray(): void {
       { type: 'separator' },
       armed?.paused
         ? { label: 'Продолжить запись', click: () => void setUserPause(false) }
-        : { label: 'Поставить запись на паузу', click: () => void setUserPause(true) },
+        : { label: 'Поставить запись на паузу', click: () => showPausePrompt() },
       { label: 'Остановить наблюдение…', click: () => void stopFromTray() },
       { type: 'separator' },
       { label: 'Открыть Конструктор', click: () => hooks?.showMain() }
@@ -610,6 +682,7 @@ interface ServerState {
   recording?: boolean
   paused?: boolean
   pausedAt?: number
+  pausedComment?: string
   finished?: boolean
   daysTotal?: number
   days?: string[]
@@ -625,6 +698,7 @@ function applyServer(data: ServerState): void {
   if (!armed.pauseSync && typeof data.paused === 'boolean') {
     armed.paused = data.paused
     armed.pausedAt = data.paused ? Number(data.pausedAt) || armed.pausedAt || Date.now() : 0
+    armed.pausedComment = data.paused ? String(data.pausedComment || '') : ''
   }
   saveArmed(armed)
 }
@@ -657,14 +731,27 @@ async function syncPause(): Promise<boolean> {
   }
 }
 
-async function setUserPause(on: boolean): Promise<ScreenWatchStatus> {
+function cleanComment(raw: string): string {
+  return raw.replace(/\s+/g, ' ').trim().slice(0, COMMENT_LIMIT)
+}
+
+async function setUserPause(on: boolean, comment = ''): Promise<ScreenWatchStatus> {
   if (!armed) return snapshot()
+  const note = cleanComment(comment)
   if (armed.paused !== on) {
     const now = new Date()
     armed.paused = on
     armed.pausedAt = on ? now.getTime() : 0
-    armed.pauseSync = { paused: on, at: now.getTime(), day: localDay(now), time: localTime(now) }
+    armed.pausedComment = on ? note : ''
+    armed.pauseSync = {
+      paused: on,
+      at: now.getTime(),
+      day: localDay(now),
+      time: localTime(now),
+      comment: on ? note : ''
+    }
     saveArmed(armed)
+    pausePrompt = false
     if (on) await closeRecorder()
     broadcast()
   }
@@ -1033,6 +1120,7 @@ export function registerScreenWatchIpc(handle: Handle): void {
       days: Array.isArray(body.days) ? body.days.map(String) : [],
       paused: false,
       pausedAt: 0,
+      pausedComment: '',
       pauseSync: null
     }
     saveArmed(armed)
@@ -1043,7 +1131,18 @@ export function registerScreenWatchIpc(handle: Handle): void {
     await evaluate()
     return snapshot()
   })
-  handle('screenWatch:pause', async (_evt: IpcMainInvokeEvent, on: boolean) => setUserPause(Boolean(on)))
+  handle('screenWatch:pause', async (_evt: IpcMainInvokeEvent, on: boolean, comment?: string) =>
+    setUserPause(Boolean(on), String(comment || ''))
+  )
+  handle('screenWatch:pausePrompt', (_evt: IpcMainInvokeEvent, open: boolean) => {
+    if (!armed || armed.paused || !open) pausePrompt = false
+    else {
+      pausePrompt = true
+      pausePromptFocused = false
+    }
+    updateBadge()
+    return { ok: true }
+  })
   handle('screenWatch:stop', async () => {
     await stopFromTray()
     return snapshot()

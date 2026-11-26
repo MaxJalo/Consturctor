@@ -55,6 +55,8 @@ class ScreenWatchPause(Base):
     time_to: Mapped[str] = mapped_column(String(8), nullable=False, default="")
     # Где нажали: recorder — трей или страница на записывающем компьютере, page — страница без записи.
     source: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    # Куда сотрудник отлучился. Можно оставить пустым.
+    comment: Mapped[str] = mapped_column(Text, nullable=False, default="")
     # Чем закончилась: resume — сотрудник продолжил, stop — наблюдение остановили на паузе.
     ended_by: Mapped[str] = mapped_column(String(16), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

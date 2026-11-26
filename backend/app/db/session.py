@@ -575,6 +575,22 @@ def _ensure_columns() -> None:
                     "ADD COLUMN interview_json JSON NOT NULL DEFAULT '{}'"
                 )
             )
+        pause_cols = {
+            str(r[0])
+            for r in conn.execute(
+                text(
+                    """
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'screen_watch_pauses'
+                    """
+                )
+            ).fetchall()
+        }
+        if pause_cols and "comment" not in pause_cols:
+            conn.execute(
+                text("ALTER TABLE screen_watch_pauses ADD COLUMN comment TEXT NOT NULL DEFAULT ''")
+            )
         _ensure_external_order_columns(conn)
         key_rows = conn.execute(
             text(

@@ -951,6 +951,7 @@ export interface ScreenWatchPause {
   timeTo: string
   minutes: number
   endedBy: string
+  comment: string
 }
 
 export interface ScreenWatchDocument {

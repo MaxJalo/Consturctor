@@ -1241,9 +1241,13 @@ export class ApiClient {
     })
   }
 
-  async screenWatchPause(campaignId: string, paused: boolean): Promise<{ campaign: ScreenWatchCampaign }> {
+  async screenWatchPause(
+    campaignId: string,
+    paused: boolean,
+    comment = ''
+  ): Promise<{ campaign: ScreenWatchCampaign }> {
     return this.request('POST', `/api/v1/screen-watch/campaigns/${encodeURIComponent(campaignId)}/pause`, {
-      body: { paused },
+      body: { paused, comment },
       timeoutMs: 20_000
     })
   }
