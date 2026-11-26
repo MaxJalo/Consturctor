@@ -60,6 +60,10 @@ from app.services.docflow_incentive_orders import (
     handle_docflow_incentive_order_card as _docflow_incentive_order_card,
     handle_docflow_incentive_orders as _docflow_incentive_orders,
 )
+from app.services.docflow_target_card import (
+    handle_docflow_target_card as _docflow_target_card,
+    stub_docflow_target_card as _stub_docflow_target_card,
+)
 from app.services.erp_assignments import (
     ASSIGNMENT_ENTITY,
     ASSIGNMENT_FILES_ENTITY,
@@ -231,6 +235,7 @@ ONEC_TOOLS = frozenset(
         "onec.docflow_service_requests",
         "onec.docflow_incentive_orders",
         "onec.docflow_incentive_order_card",
+        "onec.docflow_target_card",
         "onec.meeting_protocols",
         "onec.meeting_protocol_write",
         "onec.position_holders",
@@ -391,6 +396,7 @@ def invoke_onec(
             "onec.docflow_task_action": REAL_HANDLERS["onec.docflow_task_action"],
             "onec.docflow_rework": REAL_HANDLERS["onec.docflow_rework"],
             "onec.docflow_create": REAL_HANDLERS["onec.docflow_create"],
+            "onec.docflow_target_card": REAL_HANDLERS["onec.docflow_target_card"],
         }
     handler = handlers.get(tool)
     if handler is None:
@@ -1719,6 +1725,7 @@ STUB_HANDLERS = {
     "onec.docflow_service_requests": _docflow_service_requests,
     "onec.docflow_incentive_orders": _docflow_incentive_orders,
     "onec.docflow_incentive_order_card": _docflow_incentive_order_card,
+    "onec.docflow_target_card": _stub_docflow_target_card,
     "onec.meeting_protocols": _stub_meeting_protocols,
     "onec.meeting_protocol_write": _stub_meeting_protocol_write,
     "onec.position_holders": _stub_position_holders,
@@ -1760,6 +1767,7 @@ REAL_HANDLERS = {
     "onec.docflow_service_requests": _docflow_service_requests,
     "onec.docflow_incentive_orders": _docflow_incentive_orders,
     "onec.docflow_incentive_order_card": _docflow_incentive_order_card,
+    "onec.docflow_target_card": _docflow_target_card,
     "onec.meeting_protocols": _list_meeting_protocols,
     "onec.meeting_protocol_write": _meeting_protocol_write,
     "onec.position_holders": _position_holders,

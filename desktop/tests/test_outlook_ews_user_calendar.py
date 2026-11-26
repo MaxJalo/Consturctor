@@ -21,6 +21,7 @@ from app.tools.ac.workers.outlook_ews_user import (
     read_user_calendar,
     search_directory,
     search_user_mail,
+    update_user_event,
 )
 from app.tools.hitl import needs_confirmation
 
@@ -500,6 +501,155 @@ def test_hidden_calendar_folder_falls_back_to_availability(monkeypatch: pytest.M
 def test_office_sspi_target_names_the_domain_account() -> None:
     assert _sspi_user_from_target("MicrosoftOffice15_Data:SSPI:contoso\\user") == "contoso\\user"
     assert _sspi_user_from_target("MicrosoftOffice15_Data:live:cid=1") == ""
+
+
+def _meeting_item(
+    *,
+    item_id: str = "occ-1",
+    change_key: str = "ck-1",
+    item_type: str = "Single",
+    state: str = "1",
+    uid: str = "uid-series",
+    start: str = "2026-11-27T08:00:00Z",
+    subject: str = "Рассмотрение концепции",
+    organizer_name: str = "Лапина Арина",
+    organizer_email: str = "lapina@turbo-don.ru",
+) -> str:
+    return (
+        f'<t:CalendarItem><t:ItemId Id="{item_id}" ChangeKey="{change_key}"/>'
+        f"<t:Subject>{subject}</t:Subject><t:Start>{start}</t:Start>"
+        f"<t:CalendarItemType>{item_type}</t:CalendarItemType>"
+        f"<t:AppointmentState>{state}</t:AppointmentState><t:UID>{uid}</t:UID>"
+        "<t:Organizer><t:Mailbox>"
+        f"<t:Name>{organizer_name}</t:Name>"
+        f"<t:EmailAddress>{organizer_email}</t:EmailAddress>"
+        "</t:Mailbox></t:Organizer></t:CalendarItem>"
+    )
+
+
+def _get_meeting(**kwargs: str) -> str:
+    return _envelope(
+        "<m:GetItemResponse><m:ResponseMessages>"
+        '<m:GetItemResponseMessage ResponseClass="Success">'
+        "<m:ResponseCode>NoError</m:ResponseCode><m:Items>"
+        f"{_meeting_item(**kwargs)}</m:Items>"
+        "</m:GetItemResponseMessage></m:ResponseMessages></m:GetItemResponse>"
+    )
+
+
+UPDATED = _envelope(
+    """
+    <m:UpdateItemResponse><m:ResponseMessages>
+      <m:UpdateItemResponseMessage ResponseClass="Success">
+        <m:ResponseCode>NoError</m:ResponseCode>
+        <m:Items><t:CalendarItem><t:ItemId Id="saved-1" ChangeKey="ck-2"/></t:CalendarItem></m:Items>
+      </m:UpdateItemResponseMessage>
+    </m:ResponseMessages></m:UpdateItemResponse>
+    """
+)
+
+
+def _edit_payload() -> dict:
+    return {
+        "item_id": "occ-1",
+        "subject": "Рассмотрение концепции цифровизации КБ",
+        "start": "2026-11-27T11:00:00",
+        "end": "2026-11-27T12:00:00",
+        "location": "кабинет зам директора",
+        "body": "Участники",
+        "attendees": ["petr.mitrovic@yandex.ru"],
+        "send_invites": True,
+    }
+
+
+def test_update_single_meeting_keeps_timezone_and_sends_wall_time() -> None:
+    seen: list[str] = []
+
+    def post(xml: str) -> str:
+        seen.append(xml)
+        if "<m:GetItem>" in xml:
+            return _get_meeting()
+        return UPDATED
+
+    result = update_user_event(_edit_payload(), post=post)
+    assert result["updated"] is True
+    update = seen[-1]
+    assert "Russian Standard Time" in update
+    assert "<t:Start>2026-11-27T11:00:00</t:Start>" in update
+    assert "<t:End>2026-11-27T12:00:00</t:End>" in update
+    assert "+03:00" not in update
+    assert "RequiredAttendees" in update
+    assert 'Id="occ-1"' in update
+
+
+def test_update_occurrence_writes_attendees_on_the_series() -> None:
+    seen: list[str] = []
+
+    def post(xml: str) -> str:
+        seen.append(xml)
+        if "RecurringMasterItemId" in xml:
+            return _get_meeting(item_id="master-1", change_key="mck-1", item_type="RecurringMaster")
+        if "<m:GetItem>" in xml:
+            return _get_meeting(item_type="Occurrence")
+        return UPDATED
+
+    update_user_event(_edit_payload(), post=post)
+    updates = [xml for xml in seen if "<m:UpdateItem " in xml]
+    assert len(updates) == 2
+    occurrence = next(xml for xml in updates if 'Id="occ-1"' in xml)
+    master = next(xml for xml in updates if 'Id="master-1"' in xml)
+    assert "calendar:Start" in occurrence
+    assert "RequiredAttendees" not in occurrence
+    assert "RequiredAttendees" in master
+    assert "calendar:Start" not in master
+    assert "petr.mitrovic@yandex.ru" in master
+
+
+def test_update_received_copy_targets_the_organizer_meeting() -> None:
+    seen: list[str] = []
+
+    def post(xml: str) -> str:
+        seen.append(xml)
+        if "<m:FindItem" in xml:
+            return _envelope(
+                "<m:FindItemResponse><m:ResponseMessages>"
+                '<m:FindItemResponseMessage ResponseClass="Success">'
+                "<m:ResponseCode>NoError</m:ResponseCode><m:RootFolder><t:Items>"
+                f"{_meeting_item(item_id='org-1', change_key='ock-1', state='1')}"
+                "</t:Items></m:RootFolder></m:FindItemResponseMessage>"
+                "</m:ResponseMessages></m:FindItemResponse>"
+            )
+        if "<m:GetItem>" in xml:
+            return _get_meeting(item_id="copy-1", state="3")
+        return UPDATED
+
+    payload = _edit_payload()
+    payload["item_id"] = "copy-1"
+    update_user_event(payload, post=post)
+    update = next(xml for xml in seen if "<m:UpdateItem " in xml)
+    assert 'Id="org-1"' in update
+    assert 'Id="copy-1"' not in update
+    assert "lapina@turbo-don.ru" in next(xml for xml in seen if "<m:FindItem" in xml)
+
+
+def test_update_error_names_the_rejected_property() -> None:
+    def post(xml: str) -> str:
+        if "<m:GetItem>" in xml:
+            return _get_meeting()
+        return _envelope(
+            """
+            <m:UpdateItemResponse><m:ResponseMessages>
+              <m:UpdateItemResponseMessage ResponseClass="Error">
+                <m:MessageText>Операция Set недоступна для свойства.</m:MessageText>
+                <m:ResponseCode>ErrorInvalidPropertySet</m:ResponseCode>
+                <m:MessageXml><t:FieldURI FieldURI="calendar:RequiredAttendees"/></m:MessageXml>
+              </m:UpdateItemResponseMessage>
+            </m:ResponseMessages></m:UpdateItemResponse>
+            """
+        )
+
+    with pytest.raises(OutlookEwsUserError, match=r"calendar:RequiredAttendees"):
+        update_user_event(_edit_payload(), post=post)
 
 
 def test_com_tools_stay_registered_as_classes() -> None:
