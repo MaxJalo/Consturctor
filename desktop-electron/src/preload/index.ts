@@ -261,6 +261,9 @@ const api = {
     failed: (reason: string): Promise<{ ok: boolean }> => ipcRenderer.invoke('observe:failed', reason),
     close: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('observe:close'),
     resize: (height: number): Promise<{ ok: boolean }> => ipcRenderer.invoke('observe:resize', height),
+    bounds: (): Promise<{ x: number; y: number; width: number; height: number } | null> =>
+      ipcRenderer.invoke('observe:bounds'),
+    moveTo: (x: number, y: number): Promise<{ ok: boolean }> => ipcRenderer.invoke('observe:moveTo', x, y),
     showMain: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('observe:showMain')
   },
   screenWatch: {
@@ -277,6 +280,9 @@ const api = {
     /** Остановить наблюдение с подтверждением — из плашки записи. */
     stop: (): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:stop'),
     openMain: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('screenWatch:openMain'),
+    bounds: (): Promise<{ x: number; y: number; width: number; height: number } | null> =>
+      ipcRenderer.invoke('screenWatch:bounds'),
+    moveTo: (x: number, y: number): Promise<{ ok: boolean }> => ipcRenderer.invoke('screenWatch:moveTo', x, y),
     onStatus: (callback: (payload: ScreenWatchStatus) => void): (() => void) => {
       const listener = (_event: unknown, payload: ScreenWatchStatus): void => callback(payload)
       ipcRenderer.on('screenWatch:status', listener)

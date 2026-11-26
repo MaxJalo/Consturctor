@@ -63,7 +63,43 @@ async function act(action) {
 
 pauseButton.addEventListener('click', () => act(() => bridge.pause(!current?.paused)))
 stopButton.addEventListener('click', () => act(() => bridge.stop()))
-document.getElementById('open').addEventListener('click', () => void bridge.openMain())
+
+// A short press on the caption opens Constructor. A drag moves the plaque and stays there.
+badge.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0 || (event.target instanceof Element && event.target.closest('button'))) return
+  const start = { sx: event.screenX, sy: event.screenY }
+  let origin = null
+  let queued = null
+  let frame = 0
+  let dragged = false
+  badge.classList.add('dragging')
+  badge.setPointerCapture(event.pointerId)
+  const flush = () => {
+    frame = 0
+    if (!origin || !queued) return
+    bridge.moveTo(origin.x + queued.x - start.sx, origin.y + queued.y - start.sy)
+  }
+  const onMove = (ev) => {
+    if (Math.abs(ev.screenX - start.sx) + Math.abs(ev.screenY - start.sy) > 4) dragged = true
+    queued = { x: ev.screenX, y: ev.screenY }
+    if (!frame) frame = requestAnimationFrame(flush)
+  }
+  const onUp = () => {
+    badge.classList.remove('dragging')
+    badge.removeEventListener('pointermove', onMove)
+    badge.removeEventListener('pointerup', onUp)
+    badge.removeEventListener('pointercancel', onUp)
+    if (frame) cancelAnimationFrame(frame)
+    flush()
+    if (!dragged) void bridge.openMain()
+  }
+  badge.addEventListener('pointermove', onMove)
+  badge.addEventListener('pointerup', onUp)
+  badge.addEventListener('pointercancel', onUp)
+  bridge.bounds().then((box) => {
+    if (box) origin = { x: box.x, y: box.y }
+  })
+})
 
 bridge.onStatus(render)
 bridge.status().then(render)

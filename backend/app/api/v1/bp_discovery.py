@@ -188,6 +188,8 @@ def _process_view(user_id: str, process_id: str) -> dict[str, Any]:
     instruction = dict(disc.get("instruction") or {})
     instruction.pop("md", None)
     instruction.pop("docx", None)
+    if instruction:
+        instruction["approved"] = bool(instruction["approved"]) if "approved" in instruction else bool(instruction.get("markdown"))
     return {
         "version": svc.bus.version(user_id),
         "card": _process_card(
@@ -214,6 +216,14 @@ def _process_view(user_id: str, process_id: str) -> dict[str, Any]:
             "instruction": instruction or None,
             "instructionStatus": disc.get("instruction_status") or "",
             "instructionError": disc.get("instruction_error") or "",
+            "cardStatus": disc.get("card_status") or "from_regulation",
+            "documented": disc.get("documented") or [],
+            "actual": disc.get("actual") or [],
+            "proposed": disc.get("proposed") or [],
+            "branches": disc.get("branches") or [],
+            "proposals": disc.get("proposals") or [],
+            "compliance": disc.get("compliance") or [],
+            "journal": (disc.get("journal") or [])[-40:],
             "agent": (
                 {"sessionId": agent.get("session_id") or "", "agentId": agent.get("agent_id") or "", "created": agent.get("created") or ""}
                 if (agent := disc.get("agent"))
@@ -399,6 +409,19 @@ async def build_instruction(process_id: str, auth: AuthContext = Depends(get_cur
     return await _call(_process_view, user_id, process_id)
 
 
+class ProposalDecision(BaseModel):
+    action: str
+
+
+@router.post("/processes/{process_id}/proposals/{proposal_id}")
+async def decide_proposal(
+    process_id: str, proposal_id: str, body: ProposalDecision, auth: AuthContext = Depends(get_current_user)
+) -> dict[str, Any]:
+    user_id = await _call(_user, auth)
+    await _call(_svc().discovery.decide_proposal, user_id, process_id, proposal_id, body.action)
+    return await _call(_process_view, user_id, process_id)
+
+
 @router.get("/processes/{process_id}/agent-task")
 async def agent_task(process_id: str, auth: AuthContext = Depends(get_current_user)) -> dict[str, Any]:
     user_id = await _call(_user, auth)
@@ -460,8 +483,8 @@ async def instruction_docx(process_id: str, auth: AuthContext = Depends(get_curr
     process = await _call(svc.discovery._process, auth.user_id, process_id)
     info = (process.get("discovery") or {}).get("instruction") or {}
     path = Path(str(info.get("docx") or ""))
-    if not info.get("docx") or not path.is_file():
-        raise HTTPException(status_code=404, detail="Инструкция ещё не собрана")
+    if info.get("approved") is False or not info.get("docx") or not path.is_file():
+        raise HTTPException(status_code=404, detail="Утверждённой версии регламента ещё нет")
     return FileResponse(
         path,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -818,7 +841,15 @@ async def live_proxy(websocket: WebSocket, token: str = "") -> None:
     )
 
     try:
-        async with websockets.connect(f"{GOOGLE_LIVE}?key={key}", max_size=None, ping_interval=20) as upstream:
+        # Прямое соединение: системный socks://127.0.0.1:10808 websockets не понимает,
+        # а до Google 443 с этой машины доходит. 10 с не хватает, пока сервер пишет видео.
+        async with websockets.connect(
+            f"{GOOGLE_LIVE}?key={key}",
+            max_size=None,
+            ping_interval=20,
+            open_timeout=30,
+            proxy=None,
+        ) as upstream:
 
             async def client_to_google() -> None:
                 while True:
@@ -854,7 +885,7 @@ async def live_proxy(websocket: WebSocket, token: str = "") -> None:
         await _close_live(websocket, 4502, f"Gemini отказал серверу: HTTP {status} {detail}")
         return
     except (OSError, asyncio.TimeoutError) as exc:
-        logger.warning("Gemini Live unreachable from server: %s", type(exc).__name__)
+        logger.warning("Gemini Live unreachable from server: %s", exc)
         await _close_live(websocket, 4503, "Сервер не достучался до Gemini (сеть)")
         return
     except Exception as exc:  # noqa: BLE001

@@ -795,6 +795,53 @@ export interface BpGap {
   observe: string
   status: string
   resolution: string
+  discrepancy?: string
+}
+
+export interface BpLayerStep {
+  id: string
+  n: string
+  title: string
+  actor: string
+  source?: string
+  status?: string
+}
+
+export interface BpBranch {
+  id: string
+  gateway: string
+  question: string
+  condition: string
+  /** shown | told | unexplored */
+  coverage: string
+}
+
+export interface BpProposal {
+  id: string
+  process: string
+  kind: string
+  current: string
+  proposed: string
+  reason: string
+  evidence: string[]
+  session: string
+  timecode: string
+  /** pending | approved | rework | rejected */
+  status: string
+}
+
+export interface BpCompliance {
+  time: string
+  proposal_id: string
+  text: string
+}
+
+export interface BpJournalEntry {
+  session: string
+  ts: number
+  offset_s: number
+  text: string
+  step: string
 }
 
 export interface BpQuestion {
@@ -853,9 +900,17 @@ export interface BpProcessView {
     modelStatus: string
     modelError: string
     modelApplied: string
-    instruction: { title: string; markdown: string; chars: number; updated: string } | null
+    instruction: { title: string; markdown: string; chars: number; updated: string; approved?: boolean } | null
     instructionStatus: string
     instructionError: string
+    cardStatus: string
+    documented: BpLayerStep[]
+    actual: BpLayerStep[]
+    proposed: BpLayerStep[]
+    branches: BpBranch[]
+    proposals: BpProposal[]
+    compliance: BpCompliance[]
+    journal: BpJournalEntry[]
     agent: { sessionId: string; agentId: string; created: string } | null
   }
   recordings: BpRecording[]

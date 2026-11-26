@@ -23,7 +23,9 @@ def load() -> dict[str, Any]:
 
 
 def api_key() -> str:
-    return (settings.cursor_api_key or "").strip() or os.environ.get("CURSOR_API_KEY", "").strip()
+    from app.config import effective_cursor_api_key
+
+    return effective_cursor_api_key() or os.environ.get("CURSOR_API_KEY", "").strip()
 
 
 def gemini_key() -> str:

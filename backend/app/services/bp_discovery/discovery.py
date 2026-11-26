@@ -27,19 +27,34 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
 
-from . import config, keyframes, knowledge
+from . import config, gemini_text, keyframes, knowledge
 from .cursor_runner import CursorRunError, RunCancelled, check_ready
 from .discovery_prompts import (
     agent_task_prompt,
     gaps_prompt,
-    instruction_prompt,
     live_gaps_update,
     live_instruction,
     live_tools,
     passport_review_prompt,
+    STANDING_SYSTEM,
+    standing_prompt,
     synthesis_prompt,
 )
-from .interviewer import CONFIRMED, DEMO, DROPPED, FINISH_BUDGET, OPEN, POOL, READY, SKIPPED, Interviewer, similar
+from .interviewer import CONFIRMED, DEMO, DROPPED, OPEN, POOL, READY, SKIPPED, Interviewer, similar
+from .layers import (
+    compose_regulation,
+    documented_steps,
+    regulation_markdown,
+    accept_standing,
+    remember_regulation,
+    stages_from_model,
+    infer_discrepancies,
+    journal_row,
+    normalize_discrepancy,
+    proposals_from_discrepancies,
+    stages_text,
+    sync_layers,
+)
 from .observer import ActionLog, describe_event
 from .pipeline import Pipeline, PipelineError, _sync_process_meta, _text
 from .schema import FIELD_KEYS, GAP_KINDS, MISSING_VALUE
@@ -71,6 +86,12 @@ def _video_bytes(live: LiveSession) -> int:
         return 0
 
 
+def _proposal_seq(row: dict[str, Any]) -> int:
+    raw = str(row.get("id") or "")
+    digits = raw[1:] if raw.startswith("P") else ""
+    return int(digits) if digits.isdigit() else 0
+
+
 def empty_discovery() -> dict[str, Any]:
     return {
         "summary": "",
@@ -94,7 +115,15 @@ def empty_discovery() -> dict[str, Any]:
         "instruction_error": "",
         "instruction_updated": "",
         "agent": None,
-        "seq": {"Q": 0, "I": 0},
+        "documented": [],
+        "actual": [],
+        "proposed": [],
+        "card_status": "from_regulation",
+        "branches": [],
+        "proposals": [],
+        "compliance": [],
+        "journal": [],
+        "seq": {"Q": 0, "I": 0, "P": 0},
     }
 
 
@@ -360,12 +389,15 @@ class Discovery:
             gaps = [_normalize_gap(item, index) for index, item in enumerate(data["gaps"], start=1)]
             gaps = [gap for gap in gaps if gap["question"]]
             steps = [_normalize_step(item, index) for index, item in enumerate(data.get("steps") or [], start=1)]
-            with self._edit(project_id, process_id) as (_, disc):
+            with self._edit(project_id, process_id) as (process, disc):
                 disc["gaps"] = gaps
                 disc["steps"] = [step for step in steps if step["title"]]
                 disc["summary"] = _text(data.get("summary"))
                 disc["gaps_status"] = "done"
                 disc["gaps_updated"] = now_iso()
+                if disc.get("card_status") in {"", "from_regulation"}:
+                    disc["card_status"] = "awaiting_demo"
+                sync_layers(process)
                 live = next((s for s in self._live.values() if s.project_id == project_id and s.process_id == process_id), None)
                 added = self.interviewer.seed(disc, live)
                 snapshot = json.loads(json.dumps(disc, ensure_ascii=False))
@@ -427,7 +459,7 @@ class Discovery:
         live = LiveSession(session_id, project_id, process_id, folder, remote=remote)
         live.library = knowledge.inline(knowledge.enabled(project_id), knowledge.LIVE_LIMIT)
         author = self.store.author(project_id)
-        with self._edit(project_id, process_id) as (_, disc):
+        with self._edit(project_id, process_id) as (process, disc):
             find_gaps = find_gaps and not disc["gaps"] and disc["gaps_status"] != "running"
             if find_gaps:
                 disc["gaps_status"] = "running"
@@ -450,6 +482,8 @@ class Discovery:
                     "gemini": bool(config.gemini_key()),
                 }
             )
+            disc["card_status"] = "observing"
+            sync_layers(process)
             snapshot = json.loads(json.dumps(disc, ensure_ascii=False))
         # Клики и клавиши снимает настольное приложение и присылает их в accept_actions.
         # ignore_exe применяется там: действия в самом окне Constructor в журнал не попадают.
@@ -551,6 +585,7 @@ class Discovery:
         )
         if batch:
             self._on_events(live, batch)
+            self._append_journal(live, batch)
         mode = log.changed_mode()
         if mode:
             with self._edit(live.project_id, live.process_id) as (_, disc):
@@ -570,8 +605,8 @@ class Discovery:
             pool = self.interviewer.finish_pool(disc["questions"])
             open_now = [q for q in disc["questions"] if q["status"] in OPEN and q.get("session") == session_id]
             known = bool(self.interviewer.knowledge(disc))
-        remaining = min(len(pool), FINISH_BUDGET) + len(open_now)
-        live.finish_left = FINISH_BUDGET
+        remaining = len(pool) + len(open_now)
+        live.finish_left = remaining
         live.finishing = True
         live.finalized = remaining == 0
         self._emit({"event": "finishing", "sessionId": session_id, "remaining": remaining})
@@ -639,6 +674,23 @@ class Discovery:
     def stop_all(self) -> None:
         for session_id in list(self._live):
             self.stop_session(session_id, 1)
+
+    def _append_journal(self, live: LiveSession, batch: list[dict[str, Any]]) -> None:
+        """Семантический журнал: событие экрана, таймкод сеанса и этап, к которому оно отнесено."""
+        stage = live.stage if isinstance(live.stage, dict) else {}
+        step = str(stage.get("step") or stage.get("stage") or "")
+        started = live.video_started_ms or live.started_ms
+        rows = [
+            journal_row(event, session_id=live.id, started_ms=started, step=step, text=describe_event(event))
+            for event in batch
+            if event.get("action") != "type" or event.get("chars")
+        ]
+        if not rows:
+            return
+        with self._edit(live.project_id, live.process_id) as (_, disc):
+            journal = disc.setdefault("journal", [])
+            journal.extend(rows)
+            del journal[:-400]
 
     def _on_events(self, live: LiveSession, batch: list[dict[str, Any]]) -> None:
         with live.events_lock:
@@ -1038,17 +1090,28 @@ class Discovery:
                 local_sdk=False,
             )
             model = _normalize_model(data)
-            with self._edit(project_id, process_id) as (_, current):
+            with self._edit(project_id, process_id) as (process, current):
+                if not model["discrepancies"]:
+                    baseline = str(current.get("regulation_stages") or "").strip() or stages_text(process.get("passport"))
+                    model["discrepancies"] = infer_discrepancies(documented_steps(baseline), model)
                 current["model"] = model
                 current["model_status"] = "done"
                 current["model_updated"] = now_iso()
                 current["model_applied"] = ""
+                by_gap = {row["gap_id"]: row["kind"] for row in model["discrepancies"] if row.get("gap_id")}
                 verdicts = {row["gap_id"]: row for row in model["gaps"]}
+                open_gap = False
                 for gap in current["gaps"]:
+                    if gap["id"] in by_gap:
+                        gap["discrepancy"] = by_gap[gap["id"]]
                     row = verdicts.get(gap["id"])
                     if row and row["status"] in {"open", "partial", "closed"}:
                         gap["status"] = row["status"] if row["status"] != "open" or gap["status"] != "answered" else "answered"
                         gap["resolution"] = row["resolution"]
+                    if gap.get("status") in {"open", "partial"}:
+                        open_gap = True
+                sync_layers(process)
+                current["card_status"] = "gaps_found" if open_gap or model["discrepancies"] else "reconstructed"
             self.pipeline._log(
                 project_id,
                 f"{label}: модель процесса — шагов {len(model['steps'])}, развилок {len(model['gateways'])}, "
@@ -1306,6 +1369,7 @@ class Discovery:
             "updated": now_iso(),
             "md": str(md_path),
             "docx": docx,
+            "approved": True,
         }
         with self._edit(project_id, process_id) as (_, disc):
             disc["instruction"] = info
@@ -1363,69 +1427,177 @@ class Discovery:
         return self.pipeline.snapshot(project_id)
 
     def _build_instruction(self, project_id: str, process_id: str) -> None:
-        """После завершения наблюдения или по кнопке: модель, инструкция, затем агент сверяет с ней паспорт."""
+        """После наблюдения: модель, затем порядок регламента по тому, что показали на записи."""
         try:
             process = self._process(project_id, process_id)
         except PipelineError:
             return
         label = f"{process['code']} {process['name']}"
-        self.pipeline._log(project_id, f"Наблюдение завершено — собираю инструкцию с регламентом: {label}")
+        self.pipeline._log(project_id, f"Наблюдение завершено — сверяю факт с регламентом: {label}")
+        with self._edit(project_id, process_id) as (_, disc):
+            if disc.get("card_status") == "observing":
+                disc["card_status"] = "checking"
         self._set_instruction_status(project_id, process_id, "running")
         self._publish(project_id)
-        # 1. Модель процесса по наблюдению (она же определяет, какие пробелы закрыты).
         try:
             self.synthesize(project_id, process_id)
         except RunCancelled:
             self._set_instruction_status(project_id, process_id, "")
-            self.pipeline._log(project_id, "Сборка инструкции остановлена", "warn")
+            self.pipeline._log(project_id, "Сборка предложений остановлена", "warn")
             self._publish(project_id)
             return
         except (CursorRunError, PipelineError) as exc:
-            self.pipeline._log(project_id, f"{label}: модель не собрана ({exc}) — пишу инструкцию по наблюдениям", "warn")
-        # 2. Написать инструкцию отдельным прогоном агента.
+            self.pipeline._log(project_id, f"{label}: модель не собрана ({exc}) — предложения по уже известным расхождениям", "warn")
         try:
-            process = self._process(project_id, process_id)
-            disc = process["discovery"]
-            project = self.store.snapshot(project_id)
-            position = str(project.get("position") or "").strip()
-            existing = self._existing_instruction(project, process)
-            data_file = self._write_observations(project_id, process)
-            images = self._screen_images(project_id, process)
-            stop = self._begin_task(project_id, process_id, local_sdk=False)
-            try:
-                self.pipeline._activity(project_id, "Агент пишет инструкцию с регламентом…", process_id)
-                self.store.write_index(project_id)
-                data = self.pipeline._ask_json(
-                    project_id,
-                    instruction_prompt(
-                        process, data_file, disc.get("model"), position=position, existing=existing, screens=len(images)
-                    ),
-                    lambda obj: bool(_text(obj.get("markdown"))),
-                    'Формат: {"title": "...", "markdown": "# Инструкция ..."}',
-                    stop,
-                    process_id,
-                    images=images,
-                    title=f"Инструкция с регламентом: {label}",
-                    local_sdk=False,
-                )
-            finally:
-                self._end_task(project_id, process_id)
-            markdown = _text(data.get("markdown"))
-            title = _text(data.get("title")) or f"Инструкция по процессу {label}"
-            self._save_instruction(project_id, process_id, title, markdown)
-            action = "дополнена" if existing else "создана"
-            self.pipeline._log(project_id, f"Инструкция {action}: {label} ({len(markdown)} символов). Файл в папке выгрузки.")
-            try:
-                self._review_passport(project_id, process_id, markdown)
-            except (CursorRunError, PipelineError) as exc:
-                self.pipeline._log(project_id, f"{label}: инструкция сохранена, паспорт не сверен: {exc}", "warn")
-        except RunCancelled:
-            self._set_instruction_status(project_id, process_id, "")
-            self.pipeline._log(project_id, "Написание инструкции остановлено", "warn")
+            self._publish_proposals(project_id, process_id)
         except (CursorRunError, PipelineError) as exc:
             self._set_instruction_status(project_id, process_id, "error", str(exc))
-            self.pipeline._log(project_id, f"{label}: не удалось написать инструкцию: {exc}", "error")
+            self.pipeline._log(project_id, f"{label}: не удалось собрать предложения: {exc}", "error")
         self._publish(project_id)
+
+    def _review_standing(self, draft: str, model: dict[str, Any] | None) -> str:
+        """Разовый пример этой записи заменяется ролью значения. Без ответа модели остаётся черновик."""
+        if not draft or not gemini_text.available():
+            return ""
+        notes = []
+        for step in (model or {}).get("steps") or []:
+            if not isinstance(step, dict):
+                continue
+            title = str(step.get("title") or "").strip()
+            note = str(step.get("note") or "").strip()
+            place = str(step.get("action") or "").strip()
+            if len(place) > 500:
+                place = place[:500].rsplit(" ", 1)[0]
+            if title:
+                line = f"{step.get('id') or ''} {title}"
+                if place:
+                    line += f". Где: {place}"
+                if note:
+                    line += f". Пометка: {note}"
+                notes.append(line)
+        try:
+            out = gemini_text.ask_json(STANDING_SYSTEM, standing_prompt(draft, "\n".join(notes)), temperature=0.1)
+        except gemini_text.GeminiError:
+            return ""
+        return accept_standing(draft, _text(out.get("stages")))
+
+    def _publish_proposals(self, project_id: str, process_id: str) -> None:
+        """Показанный порядок становится бизнес-процессом регламента. Вопросы задаются во время записи."""
+        snapshot = self._process(project_id, process_id)
+        model = (snapshot.get("discovery") or {}).get("model")
+        draft = stages_from_model(model)
+        reviewed = self._review_standing(draft, model if isinstance(model, dict) else None)
+        write: tuple[str, str] | None = None
+        with self._edit(project_id, process_id) as (process, disc):
+            sync_layers(process)
+            kept = [row for row in disc.get("proposals") or [] if row.get("status") in {"approved", "rejected", "applied"}]
+            start = 1 + max((_proposal_seq(row) for row in kept), default=0)
+            fresh = proposals_from_discrepancies(process.get("name") or "", (disc.get("model") or {}).get("discrepancies"), start=start)
+            known = {(str(row.get("current") or ""), str(row.get("proposed") or "")) for row in kept}
+            fresh = [row for row in fresh if (row["current"], row["proposed"]) not in known]
+            disc["proposals"] = kept + fresh
+            stages = reviewed or stages_from_model(disc.get("model"))
+            label = f"{process['code']} {process['name']}"
+            if stages:
+                remember_regulation(process)
+                disc["proposed_stages"] = stages
+                passport = process.setdefault("passport", {})
+                fields = passport.setdefault("fields", {})
+                if not isinstance(fields, dict):
+                    fields = passport["fields"] = {}
+                fields["stages"] = {"value": stages, "basis": "observed", "source": "Запись экрана"}
+                passport["status"] = "done"
+                passport["updated"] = now_iso()
+                _sync_process_meta(process)
+                for row in disc["proposals"]:
+                    if row.get("status") == "pending":
+                        row["status"] = "applied"
+                        row["decided"] = now_iso()
+                sync_layers(process)
+                write = regulation_markdown(process, stages)
+                disc["card_status"] = "updated"
+                disc["instruction_status"] = "done"
+                disc["instruction_error"] = ""
+            else:
+                disc["card_status"] = "awaiting_approval" if fresh else "checking"
+                disc["instruction_status"] = "done"
+                disc["instruction_error"] = ""
+                sync_layers(process)
+        if write:
+            self._save_instruction(project_id, process_id, write[0], write[1])
+            self.pipeline._log(project_id, f"{label}: бизнес-процесс в регламенте переписан по показанному порядку.")
+        else:
+            self.pipeline._log(project_id, f"{label}: в записи нет шагов, которые можно перенести в регламент.")
+
+    def decide_proposal(self, project_id: str, process_id: str, proposal_id: str, action: str) -> dict[str, Any]:
+        """Утвердить, вернуть на доработку или отклонить одно предложение. Живой регламент меняется только при утверждении."""
+        if action not in {"approve", "rework", "reject"}:
+            raise PipelineError("Неизвестное решение")
+        author = self.store.author(project_id)
+        with self._edit(project_id, process_id) as (process, disc):
+            proposal = next((row for row in disc.get("proposals") or [] if row.get("id") == proposal_id), None)
+            if proposal is None:
+                raise PipelineError("Предложение не найдено")
+            if action == "approve":
+                proposal["status"] = "approved"
+                proposal["decided"] = now_iso()
+                proposal["decided_by"] = author
+                text = str(proposal.get("proposed") or proposal.get("current") or "").strip()
+                if text:
+                    self._add_item(
+                        disc,
+                        "rule",
+                        text,
+                        status="confirmed",
+                        confirmed_by=author,
+                        confirmed=now_iso(),
+                        source=f"Утверждено: {proposal_id}",
+                    )
+            elif action == "rework":
+                proposal["status"] = "rework"
+                proposal["decided"] = now_iso()
+                proposal["decided_by"] = author
+                disc["card_status"] = "interview"
+            else:
+                proposal["status"] = "rejected"
+                proposal["decided"] = now_iso()
+                proposal["decided_by"] = author
+                current = proposal.get("current") or "действующий порядок"
+                disc.setdefault("compliance", []).append(
+                    {
+                        "time": now_iso(),
+                        "proposal_id": proposal_id,
+                        "text": (
+                            f"Действия сотрудника привести к действующему регламенту: {current}. "
+                            f"Предложение не принято."
+                        ),
+                    }
+                )
+            pending = [row for row in disc["proposals"] if row.get("status") in {"pending", "rework"}]
+            approved = [row for row in disc["proposals"] if row.get("status") == "approved"]
+            if action != "rework" and not pending and approved:
+                sync_layers(process)
+                title, markdown = compose_regulation(process, disc.get("proposed") or [], disc["proposals"])
+                write = (title, markdown)
+                disc["card_status"] = "updated"
+            elif action != "rework" and not pending:
+                disc["card_status"] = "rejected"
+                write = None
+            else:
+                sync_layers(process)
+                write = None
+            label = f"{process['code']} {process['name']}"
+        if write:
+            self._save_instruction(project_id, process_id, write[0], write[1])
+            self.pipeline._log(project_id, f"{label}: владелец утвердил изменения, записана новая версия регламента.")
+        elif action == "reject":
+            self.pipeline._log(project_id, f"{label}: предложение {proposal_id} отклонено, регламент без изменений.")
+        elif action == "rework":
+            self.pipeline._log(project_id, f"{label}: предложение {proposal_id} возвращено на доработку.")
+        else:
+            self.pipeline._log(project_id, f"{label}: предложение {proposal_id} утверждено.")
+        self._publish(project_id)
+        return self.pipeline.snapshot(project_id)
 
 
 def _normalize_gap(item: Any, index: int) -> dict[str, Any]:
@@ -1547,4 +1719,9 @@ def _normalize_model(data: dict[str, Any]) -> dict[str, Any]:
         "gaps": gaps,
         "untested_scenarios": [_text(row) for row in data.get("untested_scenarios") or [] if _text(row)],
         "passport_updates": updates,
+        "discrepancies": [
+            row
+            for index, item in enumerate(data.get("discrepancies") or [], start=1)
+            if (row := normalize_discrepancy(item, index)) is not None
+        ],
     }

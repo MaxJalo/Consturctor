@@ -104,6 +104,11 @@ function normalizeFioKey(value: string): string {
 
 const PROFILE_OVERRIDES: Array<{ needle: string; position: string; department: string }> = [
   {
+    needle: 'карташов',
+    position: 'Помощник руководителя управления делами',
+    department: 'Управление делами'
+  },
+  {
     needle: 'комарков',
     position: 'Офис-менеджер',
     department: 'Управление делами'
@@ -1336,6 +1341,10 @@ export class ApiClient {
 
   async bpBuildInstruction(processId: string): Promise<BpProcessView> {
     return this.bpProcessAction(processId, 'instruction')
+  }
+
+  async bpDecideProposal(processId: string, proposalId: string, action: 'approve' | 'rework' | 'reject'): Promise<BpProcessView> {
+    return this.bpProcessAction(processId, `proposals/${encodeURIComponent(proposalId)}`, { action })
   }
 
   /** Задача для платформы агентов по процессу: тот же запрос, что пишут в «+» «Создать ИИ-агента». */

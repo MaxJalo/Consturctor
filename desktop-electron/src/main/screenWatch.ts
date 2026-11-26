@@ -272,6 +272,8 @@ const BADGE_MARGIN = 12
 let badge: BrowserWindow | null = null
 let badgeTimer: NodeJS.Timeout | null = null
 let badgeHooked = false
+// Where the user left the plaque. Null until the first show, then kept across hide/show.
+let badgePos: { x: number; y: number } | null = null
 
 /** Пока сотрудник в самом Конструкторе, плашка не нужна: управление есть на странице, а угол занят меню. */
 function constructorInFront(): boolean {
@@ -287,14 +289,26 @@ function scheduleBadge(): void {
   }, 200)
 }
 
+function badgeVisible(x: number, y: number): boolean {
+  return screen.getAllDisplays().some((display) => {
+    const area = display.workArea
+    const left = Math.max(x, area.x)
+    const top = Math.max(y, area.y)
+    const right = Math.min(x + BADGE_WIDTH, area.x + area.width)
+    const bottom = Math.min(y + BADGE_HEIGHT, area.y + area.height)
+    return right - left >= 48 && bottom - top >= 24
+  })
+}
+
 function badgeBounds(): Electron.Rectangle {
   const area = screen.getPrimaryDisplay().workArea
-  return {
+  const fallback = {
     x: area.x + BADGE_MARGIN,
-    y: area.y + area.height - BADGE_HEIGHT - BADGE_MARGIN,
-    width: BADGE_WIDTH,
-    height: BADGE_HEIGHT
+    y: area.y + area.height - BADGE_HEIGHT - BADGE_MARGIN
   }
+  const pos = badgePos && badgeVisible(badgePos.x, badgePos.y) ? badgePos : fallback
+  badgePos = { x: Math.round(pos.x), y: Math.round(pos.y) }
+  return { ...badgePos, width: BADGE_WIDTH, height: BADGE_HEIGHT }
 }
 
 function ensureBadge(): BrowserWindow {
@@ -305,7 +319,7 @@ function ensureBadge(): BrowserWindow {
     frame: false,
     transparent: true,
     resizable: false,
-    movable: false,
+    movable: true,
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
@@ -344,7 +358,17 @@ function updateBadge(): void {
     if (win.isVisible()) win.hide()
     return
   }
-  win.setBounds(badgeBounds())
+  const next = badgeBounds()
+  const current = win.getBounds()
+  if (
+    !win.isVisible() ||
+    current.x !== next.x ||
+    current.y !== next.y ||
+    current.width !== next.width ||
+    current.height !== next.height
+  ) {
+    win.setBounds(next)
+  }
   if (!win.isVisible()) win.showInactive()
   win.moveTop()
 }
@@ -354,6 +378,7 @@ function destroyBadge(): void {
   badgeTimer = null
   if (badge && !badge.isDestroyed()) badge.destroy()
   badge = null
+  badgePos = null
 }
 
 function hookBadge(): void {
@@ -1025,6 +1050,18 @@ export function registerScreenWatchIpc(handle: Handle): void {
   })
   handle('screenWatch:openMain', () => {
     hooks?.showMain()
+    return { ok: true }
+  })
+  handle('screenWatch:bounds', (evt: IpcMainInvokeEvent) =>
+    badge && !badge.isDestroyed() && evt.sender === badge.webContents ? badge.getBounds() : null
+  )
+  handle('screenWatch:moveTo', (evt: IpcMainInvokeEvent, x: number, y: number) => {
+    if (!badge || badge.isDestroyed() || evt.sender !== badge.webContents) return { ok: false }
+    const nx = Math.round(Number(x))
+    const ny = Math.round(Number(y))
+    if (!badgeVisible(nx, ny)) return { ok: false }
+    badgePos = { x: nx, y: ny }
+    badge.setPosition(nx, ny)
     return { ok: true }
   })
   handle('screenWatch:disarm', async (_evt: IpcMainInvokeEvent, campaignId?: string) => {

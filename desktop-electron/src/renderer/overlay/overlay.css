@@ -206,9 +206,10 @@ button, textarea { font: inherit; color: inherit; }
   border-radius: 999px;
   background: var(--surface);
   box-shadow: var(--shadow);
-  -webkit-app-region: drag;
+  cursor: grab;
 }
-.bar button, .bar .rec { -webkit-app-region: no-drag; }
+.bar.dragging { cursor: grabbing; }
+.bar button { cursor: pointer; }
 
 .rec { display: inline-flex; align-items: center; gap: 7px; font-variant-numeric: tabular-nums; font-weight: 500; font-size: 13px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--rec); animation: blink 1.6s ease-in-out infinite; flex-shrink: 0; }

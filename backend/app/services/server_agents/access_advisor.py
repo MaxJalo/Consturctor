@@ -525,15 +525,12 @@ def _turn(request: dict[str, Any]) -> list[dict[str, Any]]:
             events.append(item)
     done = next((item for item in reversed(events) if item.get("type") == "done"), {})
     if str(done.get("status") or "") != "finished":
-        status_text = next(
-            (str(item.get("text") or "") for item in reversed(events) if item.get("type") == "status" and item.get("text")),
+        error_text = next(
+            (str(item.get("text") or "") for item in reversed(events) if item.get("type") == "error" and item.get("text")),
             "",
         )
-        detail = (
-            str(done.get("result") or "")
-            or err.decode("utf-8", errors="replace")[-1500:].strip()
-            or (status_text if done else "")
-        )
+        stderr = err.decode("utf-8", errors="replace")[-1500:].strip()
+        detail = str(done.get("result") or "") or error_text or stderr
         raise RuntimeError(detail or "ход конфигурации 2 не завершился")
     return events
 
@@ -966,7 +963,12 @@ def _env() -> dict[str, str]:
     env["TURBOTESTER_HEADLESS"] = "1"
     env.pop("TURBOTESTER_API_URL", None)
     env.pop("TURBOTESTER_SESSION_ID", None)
-    if not env.get("CURSOR_API_KEY") and settings.cursor_api_key:
+    from app.config import effective_cursor_api_key
+
+    key = effective_cursor_api_key()
+    if key:
+        env["CURSOR_API_KEY"] = key
+    elif not env.get("CURSOR_API_KEY") and settings.cursor_api_key:
         env["CURSOR_API_KEY"] = settings.cursor_api_key
     return env
 

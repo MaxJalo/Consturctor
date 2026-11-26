@@ -8,7 +8,7 @@ def test_kartashova_is_board_assistant() -> None:
         "Тендерный офис",
         "Офис-менеджер",
     )
-    assert position == "Помощник Председателя совета директоров"
+    assert position == "Помощник руководителя управления делами"
     assert department == "Управление делами"
     assert lookup_profile_overrides("Комарькова А.Э.")[1] == "Помощник Председателя совета директоров"
 

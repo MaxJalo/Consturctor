@@ -223,6 +223,44 @@ function fit() {
   })
 }
 
+// Drag the bar by anything except its buttons. The main process keeps this corner when the card grows.
+function enableDrag(node) {
+  node.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || (event.target instanceof Element && event.target.closest('button'))) return
+    event.preventDefault()
+    node.classList.add('dragging')
+    node.setPointerCapture(event.pointerId)
+    const start = { sx: event.screenX, sy: event.screenY }
+    let origin = null
+    let queued = null
+    let frame = 0
+    const flush = () => {
+      frame = 0
+      if (!origin || !queued) return
+      bridge.moveTo(origin.x + queued.x - start.sx, origin.y + queued.y - start.sy)
+    }
+    const onMove = (ev) => {
+      queued = { x: ev.screenX, y: ev.screenY }
+      if (!frame) frame = requestAnimationFrame(flush)
+    }
+    const onUp = () => {
+      node.classList.remove('dragging')
+      node.removeEventListener('pointermove', onMove)
+      node.removeEventListener('pointerup', onUp)
+      node.removeEventListener('pointercancel', onUp)
+      if (frame) cancelAnimationFrame(frame)
+      flush()
+    }
+    node.addEventListener('pointermove', onMove)
+    node.addEventListener('pointerup', onUp)
+    node.addEventListener('pointercancel', onUp)
+    bridge.bounds().then((box) => {
+      if (box) origin = { x: box.x, y: box.y }
+    })
+  })
+}
+enableDrag($('#bar'))
+
 // Popups slide/fade in above the bar and animate out before the window shrinks.
 // A card hidden and shown again in one tick (next question) must not be hidden by the stale fade-out.
 function showPop(node) {
@@ -352,8 +390,8 @@ class LiveClient {
       }
       this.retries += 1
       const reason = event.reason ? `: ${event.reason}` : ''
-      // 4xxx — сервер передал отказ Gemini (ключ, регион, модель): повтор его не исправит.
-      const refused = !wasReady && event.code >= 4000
+      // 4503 — сеть не успела: повтор имеет смысл. Остальные 4xxx — отказ Gemini (ключ, регион, модель).
+      const refused = !wasReady && event.code >= 4000 && event.code !== 4503
       if (refused || this.retries > 6) {
         this.handlers.status(`Gemini недоступен${reason}`, 'bad')
         this.handlers.fatal(`Gemini Live закрыл соединение (код ${event.code})${reason}. Запись продолжается; вопросы по очереди и диалог в окне работают.`)
@@ -1400,8 +1438,7 @@ $('#stop').addEventListener('click', finishFlow)
 
 // «Стоп» = завершить: система сначала дозадаёт оставшиеся вопросы, затем собирает регламент.
 async function finishFlow() {
-  if (state.stopping) return
-  if (state.finishing) { finalizeNow(); return }
+  if (state.stopping || state.finishing) return
   if (state.paused) togglePause()
   $('#stop').disabled = true
   $('#stop').title = 'Проверяю, всё ли выяснено…'
@@ -1425,11 +1462,11 @@ async function finishFlow() {
 function setFinishing(remaining) {
   state.finishing = true
   $('#bar').classList.add('finishing')
-  $('#stop').title = 'Завершить сейчас'
+  $('#stop').title = 'Дожидаюсь оставшихся вопросов'
   $('#finish-text').textContent = remaining
-    ? `Перед завершением спрошу самое важное (${remaining}). Ответьте текстом или «Сейчас покажу» — потом запись завершится и соберётся регламент.`
+    ? `Перед завершением задам оставшиеся вопросы (${remaining}). Ответьте текстом или «Сейчас покажу» — потом запись завершится и соберётся регламент.`
     : 'Собираю инструкцию с регламентом…'
-  $('#finish-now').classList.toggle('hidden', !remaining)
+  $('#finish-now').classList.add('hidden')
   showPop($('#finish'))
 }
 
@@ -1440,7 +1477,7 @@ function finalizeNow() {
   state.finishing = true
   $('#finish-now').classList.add('hidden')
   $('#bar').classList.add('finishing')
-  $('#finish-text').textContent = 'Сохраняю запись и собираю инструкцию с регламентом…'
+  $('#finish-text').textContent = 'Сохраняю запись. Итоговый вариант откроется в приложении…'
   showPop($('#finish'))
   stopAll()
 }

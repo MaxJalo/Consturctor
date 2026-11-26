@@ -31,6 +31,8 @@ let request: ObserveRequest | null = null
 let watchdog: NodeJS.Timeout | null = null
 // Chosen before the panel asks for the screen, so the capture handler can answer at once.
 let screenSource: Electron.DesktopCapturerSource | null = null
+// Bottom-left of the bar. Resize grows upward from here, so a drag is not snapped back.
+let overlayAnchor: { x: number; bottom: number } | null = null
 
 function restoreOwner(): void {
   if (!owner || owner.isDestroyed()) return
@@ -39,17 +41,48 @@ function restoreOwner(): void {
   owner.focus()
 }
 
-// The widget sits at the lower-left of the primary screen and grows upward as popups appear.
+// Keep a grip of the window on some monitor, but let it cross from one display to another.
+function clampPosition(x: number, y: number, width: number, height: number): { x: number; y: number } {
+  const nx = Math.round(x)
+  const ny = Math.round(y)
+  const visible = screen.getAllDisplays().some((display) => {
+    const area = display.workArea
+    const left = Math.max(nx, area.x)
+    const top = Math.max(ny, area.y)
+    const right = Math.min(nx + width, area.x + area.width)
+    const bottom = Math.min(ny + height, area.y + area.height)
+    return right - left >= 48 && bottom - top >= 24
+  })
+  if (visible) return { x: nx, y: ny }
+  const area = screen.getDisplayNearestPoint({ x: nx + width / 2, y: ny + height / 2 }).workArea
+  return {
+    x: Math.round(Math.min(Math.max(nx, area.x), area.x + area.width - Math.min(width, area.width))),
+    y: Math.round(Math.min(Math.max(ny, area.y), area.y + area.height - Math.min(height, area.height)))
+  }
+}
+
+// The widget starts at the lower-left and grows upward. After a drag, that corner stays put.
 function placeOverlay(height: number): void {
   if (!overlay || overlay.isDestroyed()) return
   const area = screen.getPrimaryDisplay().workArea
   const h = Math.max(OVERLAY_HEIGHT, Math.min(Math.round(height), area.height - 2 * OVERLAY_MARGIN))
-  overlay.setBounds({
-    x: Math.round(area.x + OVERLAY_MARGIN),
-    y: Math.round(area.y + area.height - OVERLAY_MARGIN - h),
-    width: OVERLAY_WIDTH,
-    height: h
-  })
+  if (!overlayAnchor) {
+    overlayAnchor = {
+      x: Math.round(area.x + OVERLAY_MARGIN),
+      bottom: Math.round(area.y + area.height - OVERLAY_MARGIN)
+    }
+  }
+  const pos = clampPosition(overlayAnchor.x, overlayAnchor.bottom - h, OVERLAY_WIDTH, h)
+  overlayAnchor = { x: pos.x, bottom: pos.y + h }
+  overlay.setBounds({ x: pos.x, y: pos.y, width: OVERLAY_WIDTH, height: h })
+}
+
+function moveOverlay(x: number, y: number): void {
+  if (!overlay || overlay.isDestroyed()) return
+  const bounds = overlay.getBounds()
+  const pos = clampPosition(x, y, bounds.width, bounds.height)
+  overlayAnchor = { x: pos.x, bottom: pos.y + bounds.height }
+  overlay.setPosition(pos.x, pos.y)
 }
 
 // Every display as a capture source plus its virtual-desktop bounds, so the panel
@@ -73,6 +106,7 @@ function closeOverlay(error = ''): void {
   watchdog = null
   const win = overlay
   overlay = null
+  overlayAnchor = null
   request = null
   if (win && !win.isDestroyed()) win.destroy()
   restoreOwner()
@@ -166,6 +200,14 @@ export function registerObserveIpc(handle: Handle): void {
   })
   handle('observe:resize', (_evt: IpcMainInvokeEvent, height: number) => {
     placeOverlay(Number(height) || OVERLAY_HEIGHT)
+    return { ok: true }
+  })
+  handle('observe:bounds', (evt: IpcMainInvokeEvent) =>
+    overlay && !overlay.isDestroyed() && evt.sender === overlay.webContents ? overlay.getBounds() : null
+  )
+  handle('observe:moveTo', (evt: IpcMainInvokeEvent, x: number, y: number) => {
+    if (!overlay || overlay.isDestroyed() || evt.sender !== overlay.webContents) return { ok: false }
+    moveOverlay(Number(x), Number(y))
     return { ok: true }
   })
   handle('observe:showMain', () => {

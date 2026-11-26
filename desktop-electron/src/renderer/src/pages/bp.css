@@ -966,6 +966,107 @@
   font-size: 18px;
   font-weight: 600;
 }
+.bp-outcome {
+  padding: 16px 18px;
+  border: 1px solid var(--bp-border);
+  border-radius: 16px;
+  background: #fff;
+}
+.bp-outcome h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.bp-outcome h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.bp-outcome p,
+.bp-outcome pre {
+  margin: 0;
+  white-space: pre-wrap;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.bp-card-status {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bp-hover);
+  color: var(--bp-text-2);
+  font-size: 12px;
+}
+.bp-layers {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.bp-layer,
+.bp-scheme,
+.bp-proposal {
+  padding: 12px;
+  border: 1px solid var(--bp-border);
+  border-radius: 12px;
+  background: #fff;
+}
+.bp-layer h3,
+.bp-scheme h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.bp-layer ol,
+.bp-scheme ol,
+.bp-journal {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.bp-layer p,
+.bp-branches,
+.bp-proposal p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--bp-text-2);
+}
+.bp-branches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+.bp-branches li {
+  display: flex;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--bp-hover);
+}
+.bp-proposals {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bp-proposal header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+.bp-proposal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.bp-compliance {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fff6e8;
+  font-size: 13px;
+}
 .bp-instruction-text pre {
   margin: 0;
   white-space: pre-wrap;
@@ -980,7 +1081,8 @@
     align-items: stretch;
   }
   .bp-field,
-  .bp-recordings {
+  .bp-recordings,
+  .bp-layers {
     grid-template-columns: minmax(0, 1fr);
   }
   .bp-field-meta {

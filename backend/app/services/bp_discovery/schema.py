@@ -146,6 +146,49 @@ GAP_STATUS = {
     "partial": "Частично",
 }
 
+# Чем фактическая работа отличается от регламента. Это не «пробел / нет пробела».
+DISCREPANCY_KINDS = {
+    "detail": "Детализация",
+    "new_step": "Новая операция",
+    "skip": "Пропуск",
+    "contradiction": "Противоречие",
+    "order": "Смена порядка",
+    "branch": "Ветвление",
+    "exception": "Исключение",
+    "new_process": "Новый процесс",
+    "responsibility": "Смена ответственности",
+    "uncertainty": "Неопределённость",
+}
+
+# Карточка процесса: регламент, наблюдение, сверка, предложение, решение владельца.
+CARD_STATUS = {
+    "from_regulation": "По регламенту",
+    "awaiting_demo": "Ждёт демонстрацию",
+    "observing": "Идёт наблюдение",
+    "reconstructed": "Факт собран",
+    "gaps_found": "Есть расхождения",
+    "interview": "Интервью",
+    "checking": "Проверка веток",
+    "awaiting_approval": "Ждёт утверждения",
+    "updated": "Регламент обновлён",
+    "rejected": "Предложение отклонено",
+}
+
+PROPOSAL_STATUS = {
+    "pending": "На согласовании",
+    "approved": "Утверждено",
+    "applied": "Внесено в регламент",
+    "rework": "На доработку",
+    "rejected": "Отклонено",
+}
+
+# Ветка: показана на записи, рассказана словами или ещё не исследована.
+BRANCH_COVERAGE = {
+    "shown": "Показана",
+    "told": "Рассказана",
+    "unexplored": "Не исследована",
+}
+
 # Четыре категории знаний о процессе: как получено и насколько ему можно верить.
 ITEM_CATEGORIES = {
     "fact": "Наблюдаемый факт",
@@ -182,6 +225,10 @@ def public_schema() -> dict:
         "docTypes": DOC_TYPES,
         "gapKinds": GAP_KINDS,
         "gapStatus": GAP_STATUS,
+        "discrepancyKinds": DISCREPANCY_KINDS,
+        "cardStatus": CARD_STATUS,
+        "proposalStatus": PROPOSAL_STATUS,
+        "branchCoverage": BRANCH_COVERAGE,
         "itemCategories": ITEM_CATEGORIES,
         "modelStatus": MODEL_STATUS,
     }
