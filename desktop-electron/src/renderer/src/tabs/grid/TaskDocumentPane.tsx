@@ -3,6 +3,7 @@ import { FileText, Paperclip } from 'lucide-react'
 import type { UserProfile } from '../../api/types'
 import { ATTACHED_FILES } from '../../workplace/docflowAttachments'
 import {
+  documentHasJournal,
   documentKindLabel,
   documentLabelFromTask,
   isDocumentRef,
@@ -14,6 +15,7 @@ import { loadMemoCard } from '../../workplace/fetchDocflowMemos'
 import { loadProtocolCard, type ProtocolFile } from '../../workplace/fetchDocflowProtocols'
 import type { SpecTaskRow } from '../../workplace/specV04DemoData'
 import { DocflowAttachments, DocflowFileOpenButton } from './DocflowAttachments'
+import { TaskDocumentPreviewModal } from './TaskDocumentPreviewModal'
 import './docflowGrid.css'
 
 function attachmentEntity(kind: TaskDocumentKind): string | null {
@@ -63,10 +65,16 @@ export function TaskDocumentPane({
   const label = documentLabelFromTask(row.documentTitle || '', row.taskName || '', row.title)
   const kind = taskDocumentKind(`${label} ${row.taskName || ''} ${row.title}`)
   const refKey = isDocumentRef(row.targetId) ? String(row.targetId) : ''
+  const inJournal = documentHasJournal(kind)
+  const [cardOpen, setCardOpen] = useState(false)
   const [content, setContent] = useState('')
   const [protocolFiles, setProtocolFiles] = useState<ProtocolFile[]>([])
   const [loading, setLoading] = useState(Boolean(refKey && (kind === 'protocol' || kind === 'memo')))
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    setCardOpen(false)
+  }, [refKey])
 
   useEffect(() => {
     if (!refKey || (kind !== 'protocol' && kind !== 'memo')) {
@@ -106,9 +114,11 @@ export function TaskDocumentPane({
     }
   }, [user, refKey, kind])
 
-  if (!kind && !label) return null
-  const entity = kind && kind !== 'protocol' ? attachmentEntity(kind) : null
+  if (!kind && !label && !refKey) return null
+  const entity = inJournal && kind && kind !== 'protocol' ? attachmentEntity(kind) : null
   const shownContent = content.trim()
+  const openLabel =
+    kind === 'protocol' ? 'протокол' : kind === 'memo' ? 'служебную записку' : 'карточку документа'
 
   return (
     <div className="task-document-pane">
@@ -119,24 +129,44 @@ export function TaskDocumentPane({
           {label}
         </p>
       ) : null}
-      {refKey && kind ? (
+      {refKey ? (
         <button
           type="button"
           className="spec-btn-outline spec-btn-outline-block"
-          onClick={() => openTaskDocument(kind, refKey, label || row.title)}
+          onClick={() => {
+            if (inJournal && kind) {
+              openTaskDocument(kind, refKey, label || row.title)
+              return
+            }
+            setCardOpen(true)
+          }}
         >
-          Открыть {kind === 'protocol' ? 'протокол' : kind === 'memo' ? 'служебную записку' : 'карточку документа'}
+          Открыть {inJournal ? openLabel : 'карточку'}
         </button>
       ) : null}
-      <section className="docflow-card-block">
-        <h4>Содержание документа</h4>
-        {loading ? <p className="docflow-muted">Читаем документ из 1С…</p> : null}
-        {error ? <p className="docflow-muted">{error}</p> : null}
-        {!loading ? <p className="docflow-card-text">{shownContent || row.title}</p> : null}
-      </section>
+      {inJournal ? (
+        <section className="docflow-card-block">
+          <h4>Содержание документа</h4>
+          {loading ? <p className="docflow-muted">Читаем документ из 1С…</p> : null}
+          {error ? <p className="docflow-muted">{error}</p> : null}
+          {!loading ? <p className="docflow-card-text">{shownContent || row.title}</p> : null}
+        </section>
+      ) : refKey ? (
+        <p className="docflow-muted">Карточка и прикреплённые файлы открываются в окне задачи.</p>
+      ) : null}
       {kind === 'protocol' && refKey && !loading ? <ProtocolFiles files={protocolFiles} /> : null}
       {entity && refKey ? (
         <DocflowAttachments user={user} entity={entity} ownerId={refKey} title="Присоединенные файлы" />
+      ) : null}
+      {cardOpen && refKey ? (
+        <TaskDocumentPreviewModal
+          user={user}
+          kind={kind}
+          refKey={refKey}
+          title={label || row.title}
+          targetType={row.targetType || ''}
+          onClose={() => setCardOpen(false)}
+        />
       ) : null}
     </div>
   )

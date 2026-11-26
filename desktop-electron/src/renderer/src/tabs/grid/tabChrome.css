@@ -305,6 +305,37 @@
   margin-right: 4px;
 }
 
+.task-document-modal {
+  width: min(760px, 92vw);
+  max-height: min(820px, 88vh);
+  padding: 0;
+  overflow: hidden;
+}
+
+.task-document-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 8px;
+}
+
+.task-document-modal-head .modal-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+}
+
+.task-document-modal-body {
+  overflow: auto;
+  padding: 4px 20px 20px;
+}
+
+.task-document-modal .docflow-card-text {
+  white-space: pre-wrap;
+}
+
 .tasks-detail-close {
   position: absolute;
   top: 8px;

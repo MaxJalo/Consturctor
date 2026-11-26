@@ -58,6 +58,34 @@ export function documentKindLabel(kind: TaskDocumentKind): string {
   return 'Документ'
 }
 
+/**
+ * Виды, у которых на вкладке «Документооборот» есть свой журнал.
+ * Распоряжение и прочие виды без журнала открываются карточкой прямо из задачи.
+ */
+const JOURNAL_KINDS = new Set<TaskDocumentKind>([
+  'protocol',
+  'memo',
+  'incoming',
+  'outgoing',
+  'order',
+  'incentive',
+  'assignment',
+  'payment',
+  'forwarding',
+  'service_1c',
+  'service_it',
+  'service_exploitation',
+  'service_development',
+  'service_nomenclature',
+  'service_market',
+  'service_pr',
+  'service_aho'
+])
+
+export function documentHasJournal(kind: TaskDocumentKind | null): boolean {
+  return kind != null && JOURNAL_KINDS.has(kind)
+}
+
 /** Вид документа по названию предмета задачи. */
 export function taskDocumentKind(title: string): TaskDocumentKind | null {
   const text = title.toLowerCase().replace(/ё/g, 'е')
