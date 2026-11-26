@@ -14,6 +14,7 @@
     "dev:cursor": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning --experimental-strip-types --import ./scripts/test/resolve-ts.mjs --test \"src/**/*.test.mjs\" \"scripts/**/*.test.mjs\"",
     "test:news-bento": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/renderer/src/workplace/newsBento.test.mjs",
     "test:protocol-print": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test src/renderer/src/workplace/protocolPrintXlsx.test.mjs",
     "test:global-search": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/renderer/src/layout/globalSearchRanking.test.mjs",

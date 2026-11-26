@@ -31,11 +31,13 @@
 
 ## Проверки перед слиянием
 
-- `сборка десктопа` (Windows): компиляция Python-части, `npm run typecheck` и `npm run build` в `desktop-electron`, архив `OrchestratorDesktop.zip`. Пока кода нет, в архиве только `VERSION`.
-- `тесты десктопа` (Windows): тесты правил выпуска, `pytest` в `desktop/tests`, `npm test` в `desktop-electron`.
+- `сборка десктопа` (Windows): компиляция Python-части, типы TypeScript в `desktop-electron` и `desktop/sdk-agent`, `npm run build`, архив `OrchestratorDesktop.zip`.
+- `тесты десктопа` (Windows): тесты правил выпуска, `pytest` в `desktop/tests` (в том числе импорт каждого модуля `desktop/app`), `npm test` в `desktop-electron` (все `*.test.mjs`, включая ресурсы установщика).
 - `сценарий: открыть список агентов` (Linux): десктоп получает список агентов у поддельной копии API Конструктора. Пока нет `desktop/`, проверяется только сам стенд.
 
 Имена трёх заданий в `.github/workflows/ci.yml` менять нельзя: защита `main` ссылается на них дословно.
+
+Старые ошибки TypeScript записаны по файлам в `scripts/ci/typecheck_baseline.json`. Сборка падает, если в файле ошибок стало больше. Стало меньше — уменьшите число в файле.
 
 Локально те же проверки:
 
