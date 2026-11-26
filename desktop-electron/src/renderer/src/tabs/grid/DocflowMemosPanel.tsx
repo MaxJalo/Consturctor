@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CheckCircle2, Circle, Clock3, Lock, User, Users } from 'lucide-react'
+import { CheckCircle2, Circle, Clock3, Lock, User, Users, X } from 'lucide-react'
 import type { UserProfile } from '../../api/types'
 import { formatCorrespondenceDate } from '../../workplace/fetchDocflowCorrespondence'
-import { loadMemoCard, loadMemoPage, type MemoCard, type MemoRow } from '../../workplace/fetchDocflowMemos'
+import {
+  loadMemoCard,
+  loadMemoPage,
+  type MemoCard,
+  type MemoField,
+  type MemoRow,
+  type MemoSection,
+  type MemoTable
+} from '../../workplace/fetchDocflowMemos'
 import { ATTACHED_FILES } from '../../workplace/docflowAttachments'
 import type { DocflowKindId } from '../../workplace/docflowDocumentCreate'
 import { DocflowAttachments } from './DocflowAttachments'
@@ -62,9 +70,61 @@ function StatusPill({ approved, status }: { approved: boolean; status: string })
   )
 }
 
+function fieldText(field: MemoField): string {
+  if (field.type === 'day') return field.value
+  return /^(Date|Дата|Срок)/.test(field.key) ? formatCorrespondenceDate(field.value) : field.value
+}
+
+function FieldList({ fields }: { fields: MemoField[] }): React.JSX.Element {
+  return (
+    <dl className="docflow-detail-list">
+      {fields.map((field) => (
+        <div key={field.key}>
+          <dt>{field.label}</dt>
+          <dd>{fieldText(field)}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+function MemoTableView({ table }: { table: MemoTable }): React.JSX.Element {
+  return (
+    <section className="docflow-card-block">
+      <h4>
+        {table.title}
+        <span>
+          {table.rows.length}
+          {table.more ? ` + ${table.more}` : ''}
+        </span>
+      </h4>
+      <ol className="docflow-mini-rows">
+        {table.rows.map((line, index) => (
+          <li key={index}>
+            <FieldList
+              fields={table.columns.flatMap((column, cellIndex) => {
+                const value = line[cellIndex]
+                return value ? [{ key: `${column.key}-${index}`, label: column.label, value }] : []
+              })}
+            />
+          </li>
+        ))}
+      </ol>
+    </section>
+  )
+}
+
+function SectionBlock({ section }: { section: MemoSection }): React.JSX.Element {
+  return (
+    <section className="docflow-card-block">
+      {section.title ? <h4>{section.title}</h4> : null}
+      <FieldList fields={section.fields} />
+    </section>
+  )
+}
+
 function MemoCardView({ card, user }: { card: MemoCard; user: UserProfile }): React.JSX.Element {
   const { memo, tasks, route } = card
-  const hidden = new Set(['Number', 'Date', 'Статус', 'ТемаСлужебнойЗаписки', 'ТекстСлужебнойЗаписки'])
   return (
     <>
       <header className="docflow-detail-head">
@@ -109,27 +169,28 @@ function MemoCardView({ card, user }: { card: MemoCard; user: UserProfile }): Re
             <p className="docflow-muted">Показаны открытые задачи. Историю исполненных 1С отдаёт по паролю сессии.</p>
           ) : null}
         </section>
+        {memo.sections
+          .filter((section) => section.title !== 'Реквизиты')
+          .map((section) => (
+            <SectionBlock key={section.title} section={section} />
+          ))}
+        {memo.tables.map((table) => (
+          <MemoTableView key={table.key} table={table} />
+        ))}
         {memo.text ? (
           <section className="docflow-card-block">
             <h4>Текст</h4>
             <p className="docflow-card-text">{memo.text}</p>
           </section>
         ) : null}
-        <section className="docflow-card-block">
-          <h4>Реквизиты</h4>
-          <dl className="docflow-detail-list">
-            {memo.fields
-              .filter((field) => !hidden.has(field.key))
-              .map((field) => (
-                <div key={field.key}>
-                  <dt>{field.label}</dt>
-                  <dd>
-                    {/^(Date|Дата|Срок)/.test(field.key) ? formatCorrespondenceDate(field.value) : field.value}
-                  </dd>
-                </div>
-              ))}
-          </dl>
-        </section>
+        {(memo.sections.length
+          ? memo.sections.filter((section) => section.title === 'Реквизиты')
+          : memo.fields.length
+            ? [{ title: 'Реквизиты', fields: memo.fields }]
+            : []
+        ).map((section) => (
+          <SectionBlock key={section.title || 'fields'} section={section} />
+        ))}
       </div>
     </>
   )
@@ -280,7 +341,25 @@ export function DocflowMemosPanel({
 
   const selected = rows.find((row) => row.id === selectedId) || null
 
+  const closeCard = (): void => {
+    cardForRef.current = ''
+    setSelectedId('')
+    setCard(null)
+    setCardError('')
+    setCardLoading(false)
+  }
+
+  useEffect(() => {
+    if (!selected) return
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') closeCard()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selected])
+
   return (
+    <div className="docflow-memos">
     <div className="docflow-split">
       <div className="docflow-table-card wp-card">
         <div className="docflow-order-filters">
@@ -383,25 +462,27 @@ export function DocflowMemosPanel({
           {!loading && !hasMore && rows.length ? <p className="docflow-status docflow-end">Показаны все записки за период</p> : null}
         </div>
       </div>
-      <aside className="docflow-side wp-card" aria-label="Карточка служебной записки">
-        {selected ? (
+      {selected ? (
+        <aside className="docflow-side docflow-memo-drawer wp-card" aria-label="Карточка служебной записки">
+          <button type="button" className="tasks-detail-close" aria-label="Скрыть карточку" onClick={closeCard}>
+            <X size={16} aria-hidden />
+          </button>
           <DocflowOpenFormBar refKey={selected.id} onOpen={onOpenDocument && (() => onOpenDocument('memo', selected.id))} />
-        ) : null}
-        {!selected ? (
-          <p className="docflow-status">Выберите служебную записку, чтобы увидеть карточку</p>
-        ) : cardLoading ? (
-          <p className="docflow-status">Загружаем служебную записку № {selected.number} из 1С…</p>
-        ) : cardError ? (
-          <p className="docflow-status docflow-status-error">
-            {cardError}
-            <button type="button" className="docflow-retry" onClick={() => openCard(selected)}>
-              Повторить
-            </button>
-          </p>
-        ) : card ? (
-          <MemoCardView card={card} user={user} />
-        ) : null}
-      </aside>
+          {cardLoading ? (
+            <p className="docflow-status">Загружаем служебную записку № {selected.number} из 1С…</p>
+          ) : cardError ? (
+            <p className="docflow-status docflow-status-error">
+              {cardError}
+              <button type="button" className="docflow-retry" onClick={() => openCard(selected)}>
+                Повторить
+              </button>
+            </p>
+          ) : card ? (
+            <MemoCardView card={card} user={user} />
+          ) : null}
+        </aside>
+      ) : null}
+    </div>
     </div>
   )
 }
