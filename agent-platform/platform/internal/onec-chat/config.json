@@ -1,0 +1,13 @@
+{
+  "title": "1С Чат-бот",
+  "description": "Служебный агент вкладки «1С Чат-бот» Оркестратора: без плана сразу выполняет просьбу пользователя по данным базы 1С erp_pm — запросы через COM под учётной записью пользователя (только чтение), выгрузки в Excel и CSV, статистика и анализ. Задачи, не касающиеся 1С, не выполняет.",
+  "model": "grok-4.7",
+  "model_params": [
+    { "id": "reasoning_effort", "value": "xhigh" },
+    { "id": "fast", "value": "true" }
+  ],
+  "tags": ["cursor-sdk", "internal", "1c"],
+  "entry": ["node", "runner.mjs"],
+  "prompt_source": "instruction",
+  "attachments": true
+}

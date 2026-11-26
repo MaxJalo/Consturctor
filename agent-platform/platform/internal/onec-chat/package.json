@@ -1,0 +1,9 @@
+{
+  "name": "turbotester-internal-onec-chat",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@cursor/sdk": "~1.0.39",
+    "zod": "^4.6.7"
+  }
+}
