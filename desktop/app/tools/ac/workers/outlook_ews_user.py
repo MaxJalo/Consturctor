@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any, Callable
 from xml.etree import ElementTree
 
+from app.tools.ac.workers.outlook_signature import SIGNATURE_MEETING, append_outlook_signature
+
 EWS_HOST = "mail.turbo-don.ru"
 EWS_PATH = "/EWS/Exchange.asmx"
 COMPANY_CALENDAR = "calendar@turbo-don.ru"
@@ -106,7 +108,7 @@ def create_user_event(
     send_invites = _truthy(raw.get("send_invites")) and bool(attendees)
     send_mode = "SendToAllAndSaveCopy" if send_invites else "SendToNone"
     location = " ".join(str(raw.get("location") or "").split())
-    body = str(raw.get("body") or "").strip()
+    body = append_outlook_signature(str(raw.get("body") or "").strip(), SIGNATURE_MEETING)
     folder = "<t:DistinguishedFolderId Id=\"calendar\"/>"
     if mailbox:
         folder = (
@@ -201,7 +203,7 @@ def update_user_event(
     if "location" in raw:
         instance.append(_set_field("calendar:Location", "Location", " ".join(str(raw.get("location") or "").split())))
     if "body" in raw:
-        text = str(raw.get("body") or "").strip()
+        text = append_outlook_signature(str(raw.get("body") or "").strip(), SIGNATURE_MEETING)
         instance.append(
             "<t:SetItemField><t:FieldURI FieldURI=\"item:Body\"/>"
             f"<t:CalendarItem><t:Body BodyType=\"Text\">{html.escape(text)}</t:Body></t:CalendarItem>"
