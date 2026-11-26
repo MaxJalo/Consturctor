@@ -2,16 +2,8 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 const electronRoot = path.resolve(__dirname, '..')
-const repoRoot = path.resolve(electronRoot, '..', '..')
+const repoRoot = path.resolve(electronRoot, '..')
 const runtimeRoot = path.join(electronRoot, '.installer-runtime')
-
-function resolveRepoResource(name) {
-  const local = path.join(repoRoot, name)
-  if (fs.existsSync(local)) return local
-  const parent = path.resolve(repoRoot, '..', name)
-  if (fs.existsSync(parent)) return parent
-  return local
-}
 
 function removeIfExists(target) {
   fs.rmSync(target, { recursive: true, force: true })
@@ -60,29 +52,23 @@ function skipAgentPlatform(rel) {
   return rel !== 'backend/.env'
 }
 
-function skipBackend(rel) {
-  if (!rel) return true
-  if (!skipCommon(rel)) return false
-  const norm = rel.replace(/\\/g, '/')
-  if (norm === 'logs' || norm.startsWith('logs/')) return false
-  if (norm === 'storage' || norm.startsWith('storage/')) return false
-  if (norm === '.pytest_cache' || norm.startsWith('.pytest_cache/')) return false
-  if (norm === '.env.my' || norm.endsWith('/.env.my')) return false
-  const name = norm.split('/').pop() || ''
-  if (name.startsWith('tmp_') || name.startsWith('_tmp')) return false
-  if (name === '.env' || name === '.env.local' || name === '.env.my') return false
-  return true
+// tools и agent-platform необязательны: без них поставка собирается без веб-поиска и платформы агентов.
+function copyOptionalTree(from, to, filter) {
+  if (!fs.existsSync(from)) {
+    console.warn(`installer resource not in repository, skipped: ${path.relative(repoRoot, from)}`)
+    return
+  }
+  copyTree(from, to, filter)
 }
 
 exports.default = async function afterSign(context) {
   const resources = path.join(context.appOutDir, 'resources')
   fs.mkdirSync(resources, { recursive: true })
 
-  copyTree(resolveRepoResource('backend'), path.join(resources, 'backend'), skipBackend)
   copyTree(path.join(electronRoot, 'pybridge'), path.join(resources, 'pybridge'), skipCommon)
-  copyTree(resolveRepoResource('desktop'), path.join(resources, 'desktop'), skipCommon)
-  copyTree(resolveRepoResource('tools'), path.join(resources, 'tools'), skipTools)
-  copyTree(path.join(electronRoot, '..', 'agent-platform'), path.join(resources, 'agent-platform'), skipAgentPlatform)
+  copyTree(path.join(repoRoot, 'desktop'), path.join(resources, 'desktop'), skipCommon)
+  copyOptionalTree(path.join(repoRoot, 'tools'), path.join(resources, 'tools'), skipTools)
+  copyOptionalTree(path.join(repoRoot, 'agent-platform'), path.join(resources, 'agent-platform'), skipAgentPlatform)
   copyTree(path.join(runtimeRoot, 'python'), path.join(resources, 'python'))
   copyTree(path.join(runtimeRoot, 'node'), path.join(resources, 'node'))
 
