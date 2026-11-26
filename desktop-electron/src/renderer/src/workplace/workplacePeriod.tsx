@@ -7,8 +7,8 @@ import {
   useState,
   type ReactNode
 } from 'react'
-import { KpiRangePicker, type KpiRangeShortcut } from '../pages/KpiRangePicker'
-import { currentWeekRange, rollingKpiRange } from './kpiPeriod'
+import { dayKeyFromDate, KpiRangePicker, type KpiRangeShortcut } from '../pages/KpiRangePicker'
+import { alignStoredPeriod, currentWeekRange, rollingKpiRange } from './kpiPeriod'
 
 const STORAGE_KEY = 'orch-workplace-period-v1'
 
@@ -34,7 +34,7 @@ function readStoredPeriod(): StoredPeriod {
       parsed.shortcut === '7' || parsed.shortcut === '30' || parsed.shortcut === '90'
         ? parsed.shortcut
         : null
-    return { from, to, shortcut }
+    return alignStoredPeriod({ from, to, shortcut })
   } catch {
     return fallback
   }
@@ -52,6 +52,15 @@ const WorkplacePeriodContext = createContext<WorkplacePeriodContextValue | null>
 
 export function WorkplacePeriodProvider({ children }: { children: ReactNode }): React.JSX.Element {
   const [state, setState] = useState<StoredPeriod>(() => readStoredPeriod())
+
+  const todayKey = dayKeyFromDate(new Date())
+  useEffect(() => {
+    setState((prev) => {
+      const next = alignStoredPeriod(prev)
+      if (next.from === prev.from && next.to === prev.to && next.shortcut === prev.shortcut) return prev
+      return next
+    })
+  }, [todayKey])
 
   useEffect(() => {
     try {
