@@ -116,42 +116,40 @@ awayText.addEventListener('keydown', (event) => {
 })
 bridge.onAskPause(() => openAsk())
 
-// A short press on the caption opens Constructor. A drag moves the plaque and stays there.
+// A short press on the caption opens Constructor. A drag follows the OS cursor:
+// screenX in this window freezes while the screen is being recorded.
+let gesture = 0
+bridge.onDragEnded(() => badge.classList.remove('dragging'))
 badge.addEventListener('pointerdown', (event) => {
   if (asking) return
   if (event.button !== 0 || (event.target instanceof Element && event.target.closest('button, form'))) return
-  const start = { sx: event.screenX, sy: event.screenY }
-  let origin = null
-  let queued = null
-  let frame = 0
-  let dragged = false
+  const mine = ++gesture
   badge.classList.add('dragging')
-  badge.setPointerCapture(event.pointerId)
-  const flush = () => {
-    frame = 0
-    if (!origin || !queued) return
-    bridge.moveTo(origin.x + queued.x - start.sx, origin.y + queued.y - start.sy)
+  try {
+    badge.setPointerCapture(event.pointerId)
+  } catch {
+    /* the plaque does not take focus, so capture can fail; the main process still tracks the cursor */
   }
-  const onMove = (ev) => {
-    if (Math.abs(ev.screenX - start.sx) + Math.abs(ev.screenY - start.sy) > 4) dragged = true
-    queued = { x: ev.screenX, y: ev.screenY }
-    if (!frame) frame = requestAnimationFrame(flush)
-  }
-  const onUp = () => {
+  const started = bridge.dragStart()
+  const finish = () => {
+    badge.removeEventListener('pointerup', finish)
+    badge.removeEventListener('pointercancel', finish)
+    if (mine !== gesture) return
     badge.classList.remove('dragging')
-    badge.removeEventListener('pointermove', onMove)
-    badge.removeEventListener('pointerup', onUp)
-    badge.removeEventListener('pointercancel', onUp)
-    if (frame) cancelAnimationFrame(frame)
-    flush()
-    if (!dragged) void bridge.openMain()
+    void started
+      .then((res) => {
+        if (mine !== gesture) return null
+        if (!res?.ok) return { moved: false }
+        return bridge.dragEnd(res.id)
+      })
+      .then((result) => {
+        if (mine !== gesture || !result || result.moved) return
+        void bridge.openMain()
+      })
+      .catch(() => {})
   }
-  badge.addEventListener('pointermove', onMove)
-  badge.addEventListener('pointerup', onUp)
-  badge.addEventListener('pointercancel', onUp)
-  bridge.bounds().then((box) => {
-    if (box) origin = { x: box.x, y: box.y }
-  })
+  badge.addEventListener('pointerup', finish)
+  badge.addEventListener('pointercancel', finish)
 })
 
 bridge.onStatus(render)

@@ -1,6 +1,7 @@
 import { BrowserWindow, desktopCapturer, screen, session, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
 import { startInputWatcher, stopInputWatcher } from './inputWatcher'
+import { beginWindowDrag, endWindowDrag, isWindowDragging, prewarmWindowDrag } from './windowDrag'
 
 const OVERLAY_WIDTH = 384
 const OVERLAY_HEIGHT = 72
@@ -33,6 +34,8 @@ let watchdog: NodeJS.Timeout | null = null
 let screenSource: Electron.DesktopCapturerSource | null = null
 // Bottom-left of the bar. Resize grows upward from here, so a drag is not snapped back.
 let overlayAnchor: { x: number; bottom: number } | null = null
+// A card may ask to grow while the bar is being dragged. Apply it when the drag ends.
+let queuedHeight: number | null = null
 
 function restoreOwner(): void {
   if (!owner || owner.isDestroyed()) return
@@ -64,6 +67,11 @@ function clampPosition(x: number, y: number, width: number, height: number): { x
 // The widget starts at the lower-left and grows upward. After a drag, that corner stays put.
 function placeOverlay(height: number): void {
   if (!overlay || overlay.isDestroyed()) return
+  if (isWindowDragging(overlay)) {
+    queuedHeight = height
+    return
+  }
+  queuedHeight = null
   const area = screen.getPrimaryDisplay().workArea
   const h = Math.max(OVERLAY_HEIGHT, Math.min(Math.round(height), area.height - 2 * OVERLAY_MARGIN))
   if (!overlayAnchor) {
@@ -82,7 +90,15 @@ function moveOverlay(x: number, y: number): void {
   const bounds = overlay.getBounds()
   const pos = clampPosition(x, y, bounds.width, bounds.height)
   overlayAnchor = { x: pos.x, bottom: pos.y + bounds.height }
-  overlay.setPosition(pos.x, pos.y)
+  if (bounds.x !== pos.x || bounds.y !== pos.y) {
+    overlay.setBounds({ x: pos.x, y: pos.y, width: bounds.width, height: bounds.height })
+  }
+}
+
+function finishOverlayDrag(): void {
+  if (overlay && !overlay.isDestroyed()) overlay.webContents.send('observe:dragEnded')
+  if (!overlay || overlay.isDestroyed() || queuedHeight === null) return
+  placeOverlay(queuedHeight)
 }
 
 // Every display as a capture source plus its virtual-desktop bounds, so the panel
@@ -107,6 +123,8 @@ function closeOverlay(error = ''): void {
   const win = overlay
   overlay = null
   overlayAnchor = null
+  queuedHeight = null
+  if (win) endWindowDrag(win)
   request = null
   if (win && !win.isDestroyed()) win.destroy()
   restoreOwner()
@@ -137,6 +155,7 @@ function openOverlay(): void {
   })
   overlay = win
   win.setAlwaysOnTop(true, 'floating')
+  prewarmWindowDrag()
   placeOverlay(OVERLAY_HEIGHT)
   const contents = win.webContents
   contents.on('will-navigate', (event) => event.preventDefault())
@@ -209,6 +228,15 @@ export function registerObserveIpc(handle: Handle): void {
     if (!overlay || overlay.isDestroyed() || evt.sender !== overlay.webContents) return { ok: false }
     moveOverlay(Number(x), Number(y))
     return { ok: true }
+  })
+  handle('observe:dragStart', (evt: IpcMainInvokeEvent) => {
+    if (!overlay || overlay.isDestroyed() || evt.sender !== overlay.webContents) return { ok: false, id: 0 }
+    const id = beginWindowDrag(overlay, (x, y) => moveOverlay(x, y), finishOverlayDrag)
+    return { ok: true, id }
+  })
+  handle('observe:dragEnd', (evt: IpcMainInvokeEvent, id: number) => {
+    if (!overlay || overlay.isDestroyed() || evt.sender !== overlay.webContents) return { moved: false }
+    return endWindowDrag(overlay, Number(id))
   })
   handle('observe:showMain', () => {
     restoreOwner()

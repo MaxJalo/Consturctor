@@ -265,6 +265,13 @@ const api = {
     bounds: (): Promise<{ x: number; y: number; width: number; height: number } | null> =>
       ipcRenderer.invoke('observe:bounds'),
     moveTo: (x: number, y: number): Promise<{ ok: boolean }> => ipcRenderer.invoke('observe:moveTo', x, y),
+    dragStart: (): Promise<{ ok: boolean; id: number }> => ipcRenderer.invoke('observe:dragStart'),
+    dragEnd: (id: number): Promise<{ moved: boolean }> => ipcRenderer.invoke('observe:dragEnd', id),
+    onDragEnded: (callback: () => void): (() => void) => {
+      const listener = (): void => callback()
+      ipcRenderer.on('observe:dragEnded', listener)
+      return () => ipcRenderer.removeListener('observe:dragEnded', listener)
+    },
     showMain: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('observe:showMain')
   },
   screenWatch: {
@@ -294,6 +301,13 @@ const api = {
     bounds: (): Promise<{ x: number; y: number; width: number; height: number } | null> =>
       ipcRenderer.invoke('screenWatch:bounds'),
     moveTo: (x: number, y: number): Promise<{ ok: boolean }> => ipcRenderer.invoke('screenWatch:moveTo', x, y),
+    dragStart: (): Promise<{ ok: boolean; id: number }> => ipcRenderer.invoke('screenWatch:dragStart'),
+    dragEnd: (id: number): Promise<{ moved: boolean }> => ipcRenderer.invoke('screenWatch:dragEnd', id),
+    onDragEnded: (callback: () => void): (() => void) => {
+      const listener = (): void => callback()
+      ipcRenderer.on('screenWatch:dragEnded', listener)
+      return () => ipcRenderer.removeListener('screenWatch:dragEnded', listener)
+    },
     onStatus: (callback: (payload: ScreenWatchStatus) => void): (() => void) => {
       const listener = (_event: unknown, payload: ScreenWatchStatus): void => callback(payload)
       ipcRenderer.on('screenWatch:status', listener)

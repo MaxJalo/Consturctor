@@ -224,39 +224,36 @@ function fit() {
 }
 
 // Drag the bar by anything except its buttons. The main process keeps this corner when the card grows.
+// Once capture is running, screenX in this window no longer follows the cursor, so the drag is tracked
+// from the OS cursor in the main process.
 function enableDrag(node) {
+  let gesture = 0
+  bridge.onDragEnded(() => node.classList.remove('dragging'))
   node.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || (event.target instanceof Element && event.target.closest('button'))) return
+    if (event.button !== 0 || (event.target instanceof Element && event.target.closest('button, textarea, input, a, select'))) return
     event.preventDefault()
+    const mine = ++gesture
     node.classList.add('dragging')
-    node.setPointerCapture(event.pointerId)
-    const start = { sx: event.screenX, sy: event.screenY }
-    let origin = null
-    let queued = null
-    let frame = 0
-    const flush = () => {
-      frame = 0
-      if (!origin || !queued) return
-      bridge.moveTo(origin.x + queued.x - start.sx, origin.y + queued.y - start.sy)
+    try {
+      node.setPointerCapture(event.pointerId)
+    } catch {
+      /* capture can fail while the screen is being recorded; the main process still tracks the cursor */
     }
-    const onMove = (ev) => {
-      queued = { x: ev.screenX, y: ev.screenY }
-      if (!frame) frame = requestAnimationFrame(flush)
-    }
-    const onUp = () => {
+    const started = bridge.dragStart()
+    const finish = () => {
+      node.removeEventListener('pointerup', finish)
+      node.removeEventListener('pointercancel', finish)
+      if (mine !== gesture) return
       node.classList.remove('dragging')
-      node.removeEventListener('pointermove', onMove)
-      node.removeEventListener('pointerup', onUp)
-      node.removeEventListener('pointercancel', onUp)
-      if (frame) cancelAnimationFrame(frame)
-      flush()
+      void started
+        .then((res) => {
+          if (mine !== gesture || !res?.ok) return null
+          return bridge.dragEnd(res.id)
+        })
+        .catch(() => {})
     }
-    node.addEventListener('pointermove', onMove)
-    node.addEventListener('pointerup', onUp)
-    node.addEventListener('pointercancel', onUp)
-    bridge.bounds().then((box) => {
-      if (box) origin = { x: box.x, y: box.y }
-    })
+    node.addEventListener('pointerup', finish)
+    node.addEventListener('pointercancel', finish)
   })
 }
 enableDrag($('#bar'))

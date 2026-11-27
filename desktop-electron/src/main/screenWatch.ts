@@ -17,6 +17,7 @@ import { join } from 'node:path'
 import { pythonExe, scriptPath } from './inputWatcher'
 import { markBackgroundWindow } from './notifications'
 import { spawnHidden } from './spawnHidden'
+import { beginWindowDrag, endWindowDrag, isWindowDragging, prewarmWindowDrag } from './windowDrag'
 
 /**
  * «Видео экрана»: запись экрана в фоне фрагментами по 30 секунд.
@@ -332,15 +333,40 @@ function compactOrigin(): { x: number; y: number } {
   return badgePos
 }
 
-function badgeBounds(): Electron.Rectangle {
-  const origin = compactOrigin()
+function settledBadgeBounds(pos: { x: number; y: number }): Electron.Rectangle {
   const width = pausePrompt ? BADGE_PROMPT_WIDTH : BADGE_WIDTH
   const height = pausePrompt ? BADGE_PROMPT_HEIGHT : BADGE_HEIGHT
-  const area = screen.getDisplayNearestPoint(origin).workArea
-  const x = Math.min(Math.max(origin.x, area.x), Math.max(area.x, area.x + area.width - width))
-  const rawY = pausePrompt ? origin.y + BADGE_HEIGHT - height : origin.y
+  const area = screen.getDisplayNearestPoint(pos).workArea
+  const x = Math.min(Math.max(pos.x, area.x), Math.max(area.x, area.x + area.width - width))
+  const rawY = pausePrompt ? pos.y + BADGE_HEIGHT - height : pos.y
   const y = Math.min(Math.max(rawY, area.y), Math.max(area.y, area.y + area.height - height))
   return { x: Math.round(x), y: Math.round(y), width, height }
+}
+
+function badgeBounds(): Electron.Rectangle {
+  return settledBadgeBounds(compactOrigin())
+}
+
+function moveBadgeTo(x: number, y: number): void {
+  if (!badge || badge.isDestroyed() || pausePrompt) return
+  const next = settledBadgeBounds({ x: Math.round(x), y: Math.round(y) })
+  badgePos = { x: next.x, y: next.y }
+  const current = badge.getBounds()
+  if (current.x !== next.x || current.y !== next.y || current.width !== next.width || current.height !== next.height) {
+    badge.setBounds(next)
+  }
+}
+
+let badgeTeardown = false
+
+function finishBadgeDrag(): void {
+  if (badgeTeardown || !badge || badge.isDestroyed()) return
+  updateBadge()
+}
+
+function endBadgeDrag(): void {
+  if (!badgeTeardown && badge && !badge.isDestroyed()) badge.webContents.send('screenWatch:dragEnded')
+  finishBadgeDrag()
 }
 
 function setBadgeFocusable(win: BrowserWindow, on: boolean): void {
@@ -375,8 +401,10 @@ function ensureBadge(): BrowserWindow {
     }
   })
   win.setAlwaysOnTop(true, 'screen-saver')
+  prewarmWindowDrag()
   markBackgroundWindow(win)
   win.on('closed', () => {
+    endWindowDrag(win)
     if (badge === win) badge = null
   })
   const devUrl = process.env['ELECTRON_RENDERER_URL']
@@ -397,26 +425,30 @@ function updateBadge(): void {
   const win = ensureBadge()
   if (win.webContents.isLoading()) return
   if (constructorInFront() && !pausePrompt) {
+    if (isWindowDragging(win)) endWindowDrag(win)
     pausePromptFocused = false
     setBadgeFocusable(win, false)
     if (win.isVisible()) win.hide()
     return
   }
-  const next = badgeBounds()
-  const current = win.getBounds()
-  if (
-    !win.isVisible() ||
-    current.x !== next.x ||
-    current.y !== next.y ||
-    current.width !== next.width ||
-    current.height !== next.height
-  ) {
-    win.setBounds(next)
+  const dragging = isWindowDragging(win)
+  if (!dragging) {
+    const next = badgeBounds()
+    const current = win.getBounds()
+    if (
+      !win.isVisible() ||
+      current.x !== next.x ||
+      current.y !== next.y ||
+      current.width !== next.width ||
+      current.height !== next.height
+    ) {
+      win.setBounds(next)
+    }
   }
   if (pausePrompt) {
     setBadgeFocusable(win, true)
     if (!win.isVisible()) win.show()
-    win.moveTop()
+    if (!dragging) win.moveTop()
     if (!pausePromptFocused) {
       pausePromptFocused = true
       win.focus()
@@ -427,7 +459,7 @@ function updateBadge(): void {
   pausePromptFocused = false
   setBadgeFocusable(win, false)
   if (!win.isVisible()) win.showInactive()
-  win.moveTop()
+  if (!dragging) win.moveTop()
 }
 
 /** Трей и плашка спрашивают, куда сотрудник отлучается, и только потом ставят паузу. */
@@ -445,12 +477,17 @@ function showPausePrompt(): void {
 }
 
 function destroyBadge(): void {
+  if (badgeTeardown) return
+  badgeTeardown = true
   if (badgeTimer) clearTimeout(badgeTimer)
   badgeTimer = null
-  if (badge && !badge.isDestroyed()) badge.destroy()
+  const win = badge
+  if (win && !win.isDestroyed()) endWindowDrag(win)
+  if (win && !win.isDestroyed()) win.destroy()
   badge = null
   badgePos = null
   badgeFocusable = false
+  badgeTeardown = false
 }
 
 function hookBadge(): void {
@@ -1160,8 +1197,17 @@ export function registerScreenWatchIpc(handle: Handle): void {
     const ny = Math.round(Number(y))
     if (!badgeVisible(nx, ny)) return { ok: false }
     badgePos = { x: nx, y: ny }
-    badge.setPosition(nx, ny)
+    badge.setBounds({ ...badge.getBounds(), x: nx, y: ny })
     return { ok: true }
+  })
+  handle('screenWatch:dragStart', (evt: IpcMainInvokeEvent) => {
+    if (!badge || badge.isDestroyed() || evt.sender !== badge.webContents || pausePrompt) return { ok: false, id: 0 }
+    const id = beginWindowDrag(badge, (x, y) => moveBadgeTo(x, y), endBadgeDrag)
+    return { ok: true, id }
+  })
+  handle('screenWatch:dragEnd', (evt: IpcMainInvokeEvent, id: number) => {
+    if (!badge || badge.isDestroyed() || evt.sender !== badge.webContents) return { moved: false }
+    return endWindowDrag(badge, Number(id))
   })
   handle('screenWatch:disarm', async (_evt: IpcMainInvokeEvent, campaignId?: string) => {
     if (armed && (!campaignId || armed.campaignId === campaignId)) await disarm()
