@@ -1,7 +1,6 @@
 import {
   app,
   BrowserWindow,
-  desktopCapturer,
   dialog,
   Menu,
   nativeImage,
@@ -17,6 +16,7 @@ import { join } from 'node:path'
 import { pythonExe, scriptPath } from './inputWatcher'
 import { markBackgroundWindow } from './notifications'
 import { spawnHidden } from './spawnHidden'
+import { captureScreens } from './captureScreens'
 import { beginWindowDrag, endWindowDrag, isWindowDragging, prewarmWindowDrag } from './windowDrag'
 
 /**
@@ -34,6 +34,9 @@ const RECORD_FPS = 5
 const BITRATE = 1_500_000
 const MAX_WIDTH = 1920
 const MAX_HEIGHT = 1200
+// Several monitors share one frame. Keep each one large enough to read.
+const COMPOSITE_MAX_WIDTH = 3840
+const COMPOSITE_MAX_HEIGHT = 2160
 const UPLOAD_MS = 5_000
 const RETRY_MAX_MS = 5 * 60_000
 const UPLOAD_TIMEOUT_MS = 120_000
@@ -618,11 +621,10 @@ function takeEvents(from: number, to: number): Record<string, unknown>[] {
 
 // ---------- окно записи ----------
 
-async function primarySource(): Promise<string> {
-  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } })
-  const primary = screen.getPrimaryDisplay()
-  const source = sources.find((item) => String(item.display_id) === String(primary.id)) || sources[0]
-  return source ? source.id : ''
+async function recordingSources(): Promise<{ sourceId: string; screens: Awaited<ReturnType<typeof captureScreens>> }> {
+  const screens = await captureScreens()
+  const primary = screens.find((item) => item.primary) || screens[0]
+  return { sourceId: primary ? primary.id : '', screens }
 }
 
 function openRecorder(): void {
@@ -1216,13 +1218,17 @@ export function registerScreenWatchIpc(handle: Handle): void {
   handle('screenWatch:status', () => snapshot())
   handle('screenWatch:recorderInit', async (evt: IpcMainInvokeEvent) => {
     if (!recorder || evt.sender !== recorder.webContents) return null
+    const sources = await recordingSources()
     return {
-      sourceId: await primarySource(),
+      sourceId: sources.sourceId,
+      screens: sources.screens,
       fps: RECORD_FPS,
       bitrate: BITRATE,
       fragmentMs: FRAGMENT_MS,
       maxWidth: MAX_WIDTH,
-      maxHeight: MAX_HEIGHT
+      maxHeight: MAX_HEIGHT,
+      compositeMaxWidth: COMPOSITE_MAX_WIDTH,
+      compositeMaxHeight: COMPOSITE_MAX_HEIGHT
     }
   })
   handle(

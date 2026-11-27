@@ -317,11 +317,14 @@ const api = {
     },
     recorderInit: (): Promise<{
       sourceId: string
+      screens: { id: string; bounds: { x: number; y: number; width: number; height: number }; scaleFactor: number; primary: boolean }[]
       fps: number
       bitrate: number
       fragmentMs: number
       maxWidth: number
       maxHeight: number
+      compositeMaxWidth: number
+      compositeMaxHeight: number
     } | null> => ipcRenderer.invoke('screenWatch:recorderInit'),
     fragment: (data: ArrayBuffer, meta: { startedAt: number; durationMs: number; mime: string }): Promise<{ ok: boolean }> =>
       ipcRenderer.invoke('screenWatch:fragment', data, meta),

@@ -1,6 +1,7 @@
-import { BrowserWindow, desktopCapturer, screen, session, type IpcMainInvokeEvent } from 'electron'
+import { BrowserWindow, screen, session, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
 import { startInputWatcher, stopInputWatcher } from './inputWatcher'
+import { captureScreens, primaryCaptureSource } from './captureScreens'
 import { beginWindowDrag, endWindowDrag, isWindowDragging, prewarmWindowDrag } from './windowDrag'
 
 const OVERLAY_WIDTH = 384
@@ -104,15 +105,8 @@ function finishOverlayDrag(): void {
 // Every display as a capture source plus its virtual-desktop bounds, so the panel
 // can stitch all monitors into one recording.
 async function allScreenSources(): Promise<{ primary: string; list: ScreenInfo[] }> {
-  const displays = screen.getAllDisplays()
-  const primary = screen.getPrimaryDisplay()
-  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } })
-  const list = sources.map((source, index) => {
-    const display =
-      displays.find((item) => String(item.id) === String(source.display_id)) || displays[index] || primary
-    return { id: source.id, bounds: display.bounds, scaleFactor: display.scaleFactor, primary: display.id === primary.id }
-  })
-  screenSource = sources.find((source) => String(source.display_id) === String(primary.id)) || sources[0] || null
+  const list = await captureScreens()
+  screenSource = primaryCaptureSource()
   return { primary: screenSource ? screenSource.id : '', list }
 }
 

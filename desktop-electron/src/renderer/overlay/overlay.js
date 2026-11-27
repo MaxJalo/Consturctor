@@ -129,6 +129,7 @@ const IDLE_FRAME_MS = 6000
 const FRAME_MAX_WIDTH = 1280
 // All monitors are stitched side by side into one recording no wider than this.
 const COMPOSITE_MAX_WIDTH = 2560
+const COMPOSITE_MAX_HEIGHT = 1440
 const EVENTS_MS = 2500
 const RECORD_FPS = 15
 const CHUNK_MS = 5000
@@ -515,6 +516,11 @@ function speak(text) {
 
 // ---------- capture: screen recording, frames, microphone ----------
 
+function evenSize(value) {
+  const rounded = Math.max(2, Math.round(value))
+  return rounded - (rounded % 2)
+}
+
 function desktopCapture(sourceId) {
   return navigator.mediaDevices.getUserMedia({
     audio: false,
@@ -526,6 +532,15 @@ function desktopCapture(sourceId) {
       }
     }
   })
+}
+
+async function desktopCaptureRetry(sourceId) {
+  try {
+    return await desktopCapture(sourceId)
+  } catch {
+    await new Promise((resolve) => window.setTimeout(resolve, 400))
+    return desktopCapture(sourceId)
+  }
 }
 
 async function captureScreen() {
@@ -557,17 +572,17 @@ async function startComposite(screens) {
   const maxY = Math.max(...screens.map((s) => s.bounds.y + s.bounds.height))
   const totalW = Math.max(1, maxX - minX)
   const totalH = Math.max(1, maxY - minY)
-  const scale = Math.min(1, COMPOSITE_MAX_WIDTH / totalW)
+  const scale = Math.min(1, COMPOSITE_MAX_WIDTH / totalW, COMPOSITE_MAX_HEIGHT / totalH)
   const canvas = document.createElement('canvas')
-  canvas.width = Math.max(2, Math.round(totalW * scale))
-  canvas.height = Math.max(2, Math.round(totalH * scale))
+  canvas.width = evenSize(totalW * scale)
+  canvas.height = evenSize(totalH * scale)
   const ctx = canvas.getContext('2d')
 
   const tiles = []
   for (const scr of screens) {
     let stream
     try {
-      stream = await desktopCapture(scr.id)
+      stream = await desktopCaptureRetry(scr.id)
     } catch {
       continue
     }
@@ -586,6 +601,7 @@ async function startComposite(screens) {
     state.sources.push(stream)
   }
   if (!tiles.length) return false
+  state.compositeCount = tiles.length
 
   tiles[0].video.srcObject.getVideoTracks()[0].addEventListener('ended', () => stopAll())
   const draw = () => {
@@ -646,7 +662,12 @@ async function startCapture() {
   state.recorder.start(CHUNK_MS)
   state.started = Date.now()
   await ipc.rpc('session.recording', { sessionId: state.info.sessionId, startedMs: state.started })
-  if (screens.length > 1 && composed) note(`Запись охватывает все экраны: ${screens.length}.`)
+  if (screens.length > 1 && composed) {
+    const got = state.compositeCount || screens.length
+    note(got >= screens.length
+      ? `Запись охватывает все экраны: ${screens.length}.`
+      : `Запись охватывает ${got} из ${screens.length} экранов.`)
+  }
   if (state.mic) startMicStream()
 }
 
