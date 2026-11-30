@@ -1,12 +1,11 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import { Archive, ChevronDown, ChevronRight } from 'lucide-react'
+import { Archive, ChevronDown, ChevronRight, X } from 'lucide-react'
 import { OneCReconnectDialog, OneCReconnectInline } from '../../workplace/OneCReconnectDialog'
 import type { UserProfile } from '../../api/types'
 import { StandardTabChrome, summaryTilesAsChrome } from './TabChromeGrid'
-import { DEFAULT_STANDARD_LAYOUT } from './useTabChromeLayout'
-import { SpecPill, SpecProgress } from '../../workplace/specV04Components'
+import { DEFAULT_WIDE_MAIN_LAYOUT } from './useTabChromeLayout'
+import { SpecPill } from '../../workplace/specV04Components'
 import { TaskSourceActionsPanel } from '../../workplace/TaskSourceActionsPanel'
-import { displayTaskProgress } from '../../workplace/TaskProgressEditor'
 import { taskActionContextFromTaskRow } from '../../workplace/taskSourceKind'
 import { runDocflowAction } from '../../workplace/taskSourceActions'
 import { formatSurnameInitials, isDocflowToMe } from '../../workplace/tileFilters'
@@ -18,7 +17,7 @@ import {
   applyTaskTileClick,
   buildTaskCatalog,
   compareTasksByUrgency,
-  EMPTY_TASK_TILE_FILTER,
+  TODAY_ONEC_TASK_FILTER,
   filterTaskRows,
   isDeadTaskSource,
   isOverdueTask,
@@ -51,6 +50,7 @@ import {
 import { isPlatformTaskMine, needsPlatformReview } from '../../workplace/platformTasks'
 import { acceptPlatformTask, completePlatformTask, PlatformTaskDetail } from './PlatformTaskDetail'
 import { ClosedOneCTasksModal } from './ClosedOneCTasksModal'
+import { TaskDocumentPane } from './TaskDocumentPane'
 import { onecRowImportance } from '../../workplace/onecTaskImportance'
 import { usePageSearch } from '../../layout/pageSearchContext'
 import { useRegisterGlobalSearch, type GlobalSearchEntry } from '../../layout/globalSearch'
@@ -145,7 +145,7 @@ export function TasksGridTab({
   const { softRefresh } = useGridDataRefreshContext()
   const [executedIds, setExecutedIds] = useState<Set<string>>(() => new Set())
   const { from: periodFrom, to: periodTo } = useWorkplacePeriod()
-  const [tileFilter, setTileFilter] = useState(navTaskFilter ?? EMPTY_TASK_TILE_FILTER)
+  const [tileFilter, setTileFilter] = useState(navTaskFilter ?? TODAY_ONEC_TASK_FILTER)
   const { query, setQuery } = usePageSearch()
   const [barSource, setBarSource] = useState('')
   const [barStatus, setBarStatus] = useState('')
@@ -253,9 +253,11 @@ export function TasksGridTab({
     .join('|')
   const [seenNavToken, setSeenNavToken] = useState(navToken)
   const [selectedId, setSelectedId] = useState('')
+  const [panelClosed, setPanelClosed] = useState(false)
   if (navToken !== seenNavToken) {
     setSeenNavToken(navToken)
     setSelectedId('')
+    setPanelClosed(false)
   }
   const liveFocusId = focusRowId && !executedIds.has(focusRowId) ? focusRowId : ''
   const [closingId, setClosingId] = useState('')
@@ -423,8 +425,21 @@ export function TasksGridTab({
       }))
   }, [visibleKey, taskRows])
   useRegisterGlobalSearch('grid:tasks', globalSearchEntries)
-  const effectiveId = selectedId || liveFocusId || visibleRows[0]?.id || ''
-  const selected = taskRows.find((item) => item.id === effectiveId)
+  const effectiveId = selectedId || (panelClosed ? '' : liveFocusId)
+  const selected = effectiveId ? taskRows.find((item) => item.id === effectiveId) : undefined
+  const closePanel = (): void => {
+    setSelectedId('')
+    setPanelClosed(true)
+    setCreateChannel(null)
+  }
+  const toggleTask = (id: string): void => {
+    if (effectiveId === id) {
+      closePanel()
+      return
+    }
+    setSelectedId(id)
+    setPanelClosed(false)
+  }
   const renderRow = (row: (typeof taskRows)[number]): React.JSX.Element => {
     const isNew = catalog.erpIds.has(row.id) && isNewOneCTask(data.newOneCTaskKeys, row)
     const kind = kindOf(row)
@@ -445,11 +460,8 @@ export function TasksGridTab({
         ]
           .filter(Boolean)
           .join(' ')}
-        onClick={() => setSelectedId(row.id)}
+        onClick={() => toggleTask(row.id)}
       >
-        <td>
-          <input type="checkbox" onClick={(e) => e.stopPropagation()} />
-        </td>
         <td>
           <strong>{row.title}</strong>
           {isNew ? <NewOneCTaskMark /> : null}
@@ -466,14 +478,10 @@ export function TasksGridTab({
             '—'
           )}
         </td>
-        <td>{row.source}</td>
         <td>{partyOf(row)}</td>
         <td className={row.urgent ? 'spec-deadline-urgent' : undefined}>{row.deadline}</td>
         <td>
           <SpecPill tone={row.statusTone}>{row.status}</SpecPill>
-        </td>
-        <td>
-          <SpecProgress value={displayTaskProgress(row.id, row.progress)} />
         </td>
         <td>
           {action ? (
@@ -517,6 +525,15 @@ export function TasksGridTab({
   }
 
   useEffect(() => {
+    if (!selected && !createChannel) return
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') closePanel()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selected, createChannel])
+
+  useEffect(() => {
     const onCreate = (event: Event): void => {
       const channel = (event as CustomEvent<{ channel?: CreateTaskChannel }>).detail?.channel
       if (channel === 'platform') {
@@ -532,7 +549,73 @@ export function TasksGridTab({
       <StandardTabChrome
         tabId="tasks"
         userId={user.id || ''}
-        defaults={DEFAULT_STANDARD_LAYOUT}
+        defaults={DEFAULT_WIDE_MAIN_LAYOUT}
+        overlay={
+          createChannel || selected ? (
+            <aside className="tasks-detail-drawer" aria-label="Карточка задачи">
+              <button type="button" className="tasks-detail-close" aria-label="Скрыть карточку" onClick={closePanel}>
+                <X size={16} aria-hidden />
+              </button>
+              {createChannel ? (
+                <div className="spec-detail-card wp-card">
+                  <h2>Создать задачу</h2>
+                  <SpecPill tone="blue">{CREATE_TASK_CHANNEL_LABEL[createChannel]}</SpecPill>
+                  <p className="spec-v04-muted">
+                    Write-API для канала «{CREATE_TASK_CHANNEL_LABEL[createChannel]}» ещё не готов. Задача не
+                    создана.
+                  </p>
+                  <button type="button" className="spec-btn-outline spec-btn-outline-block" onClick={closePanel}>
+                    Закрыть
+                  </button>
+                </div>
+              ) : selected?.platform ? (
+                <PlatformTaskDetail
+                  row={selected}
+                  onChanged={(message) => {
+                    setCloseNote(message)
+                    softRefresh()
+                  }}
+                />
+              ) : selected ? (
+                <div className="spec-detail-card wp-card">
+                  <h2>{selected.title}</h2>
+                  <SpecPill tone={selected.statusTone}>{selected.status}</SpecPill>
+                  <p className="spec-v04-muted">{selected.process}</p>
+                  <TaskDocumentPane user={user} row={selected} />
+                  <dl className="spec-detail-meta">
+                    <div>
+                      <dt>Автор</dt>
+                      <dd>{selected.author || '—'}</dd>
+                    </div>
+                    <div>
+                      <dt>Исполнитель</dt>
+                      <dd>{selected.performer || selected.executor || '—'}</dd>
+                    </div>
+                    <div>
+                      <dt>Источник</dt>
+                      <dd>{selected.source}</dd>
+                    </div>
+                    {selected.sourceKind === 'docflow' ? (
+                      <div>
+                        <dt>Шаг процесса</dt>
+                        <dd>{selected.step || DOCFLOW_KIND_LABEL[kindOf(selected) ?? 'other']}</dd>
+                      </div>
+                    ) : null}
+                    <div>
+                      <dt>Кто</dt>
+                      <dd>{selected.who}</dd>
+                    </div>
+                  </dl>
+                  <TaskSourceActionsPanel
+                    user={user}
+                    ctx={taskActionContextFromTaskRow(selected)}
+                    onCompleted={() => hideExecuted(selected.id)}
+                  />
+                </div>
+              ) : null}
+            </aside>
+          ) : null
+        }
         chromeTiles={summaryTilesAsChrome(buildTaskTiles(data), taskTileActiveIds(tileFilter), onTileSelect)}
         widgets={{
           filters: (
@@ -587,7 +670,7 @@ export function TasksGridTab({
             setBarProject('')
             setBarSort('urgent')
             setBarOverdue(false)
-            setTileFilter(EMPTY_TASK_TILE_FILTER)
+            setTileFilter(TODAY_ONEC_TASK_FILTER)
           }}
         />
           ),
@@ -613,21 +696,18 @@ export function TasksGridTab({
           <table className="spec-v04-table">
             <thead>
               <tr>
-                <th />
                 <th>Задача</th>
                 <th>Тип</th>
-                <th>Источник</th>
                 <th>{partyColumn}</th>
                 <th>Срок</th>
                 <th>Статус</th>
-                <th>Прогресс</th>
                 <th />
               </tr>
             </thead>
             <tbody>
               {!taskRows.length ? (
                 <tr>
-                  <td colSpan={9} className="spec-v04-empty">
+                  <td colSpan={6} className="spec-v04-empty">
                     {showOneCReconnect ? (
                       <OneCReconnectInline
                         errorHint={reconnectHint}
@@ -646,7 +726,7 @@ export function TasksGridTab({
                 return (
                   <Fragment key={group.key}>
                     <tr className="spec-group-row" onClick={() => toggleGroup(group.key)}>
-                      <td colSpan={9}>
+                      <td colSpan={6}>
                         <div className="spec-group-head">
                           <button type="button" className="spec-group-toggle" aria-expanded={open}>
                             {open ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
@@ -678,68 +758,6 @@ export function TasksGridTab({
             </tbody>
           </table>
         </div>
-          ),
-          side: (
-        <>
-        {createChannel ? (
-          <div className="spec-detail-card wp-card">
-            <h2>Создать задачу</h2>
-            <SpecPill tone="blue">{CREATE_TASK_CHANNEL_LABEL[createChannel]}</SpecPill>
-            <p className="spec-v04-muted">
-              Write-API для канала «{CREATE_TASK_CHANNEL_LABEL[createChannel]}» ещё не готов. Задача не
-              создана.
-            </p>
-            <button type="button" className="spec-btn-outline spec-btn-outline-block" onClick={() => setCreateChannel(null)}>
-              Закрыть
-            </button>
-          </div>
-        ) : selected?.platform ? (
-          <PlatformTaskDetail
-            row={selected}
-            onChanged={(message) => {
-              setCloseNote(message)
-              softRefresh()
-            }}
-          />
-        ) : selected ? (
-          <div className="spec-detail-card wp-card">
-            <h2>{selected.title}</h2>
-            <SpecPill tone={selected.statusTone}>{selected.status}</SpecPill>
-            <p className="spec-v04-muted">{selected.process}</p>
-            <dl className="spec-detail-meta">
-              <div>
-                <dt>Автор</dt>
-                <dd>{selected.author || '—'}</dd>
-              </div>
-              <div>
-                <dt>Исполнитель</dt>
-                <dd>{selected.performer || selected.executor || '—'}</dd>
-              </div>
-              <div>
-                <dt>Источник</dt>
-                <dd>{selected.source}</dd>
-              </div>
-              {selected.sourceKind === 'docflow' ? (
-                <div>
-                  <dt>Шаг процесса</dt>
-                  <dd>{selected.step || DOCFLOW_KIND_LABEL[kindOf(selected) ?? 'other']}</dd>
-                </div>
-              ) : null}
-              <div>
-                <dt>Кто</dt>
-                <dd>{selected.who}</dd>
-              </div>
-            </dl>
-            <TaskSourceActionsPanel
-              user={user}
-              ctx={taskActionContextFromTaskRow(selected)}
-              onCompleted={() => hideExecuted(selected.id)}
-            />
-          </div>
-        ) : (
-          <div className="wp-card spec-v04-muted">Выберите задачу</div>
-        )}
-        </>
           )
         }}
       />

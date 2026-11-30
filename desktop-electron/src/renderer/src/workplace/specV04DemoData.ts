@@ -129,6 +129,10 @@ export interface SpecTaskRow {
   importance?: string
   docflowKind?: DocflowTaskKind
   targetId?: string
+  /** Тип предмета в 1С:Документооборот, например DMInternalDocument. */
+  targetType?: string
+  /** Название документа-основания: протокол, служебная записка и т.п. */
+  documentTitle?: string
   projectId?: string
   taskUid?: string
 }

@@ -445,7 +445,8 @@ export function StandardTabChrome({
   widgets,
   chromeTiles,
   filterToolbarExtra,
-  hideGlobalPeriod
+  hideGlobalPeriod,
+  overlay
 }: {
   tabId: string
   userId: string
@@ -457,6 +458,8 @@ export function StandardTabChrome({
   filterToolbarExtra?: React.ReactNode
   /** Скрыть общий KPI-календарь (редко — если дублируется). */
   hideGlobalPeriod?: boolean
+  /** Карточка поверх таблицы: видна только когда родитель её передал. */
+  overlay?: React.ReactNode
 }): React.JSX.Element {
   const layoutDefaults = useMemo(
     () => defaults.filter((item) => item.i !== 'tiles' && item.i !== 'filters' && !isTileWidgetId(item.i)),
@@ -537,6 +540,7 @@ export function StandardTabChrome({
         setColor={chrome.setColor}
         syncViewport={chrome.syncViewport}
       />
+      {overlay}
     </div>
   )
 }

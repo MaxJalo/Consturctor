@@ -41,6 +41,18 @@ export type MemoTask = {
   source: 'docflow' | 'erp'
 }
 
+export type MemoField = { key: string; label: string; value: string; type?: string }
+
+export type MemoSection = { title: string; fields: MemoField[] }
+
+export type MemoTable = {
+  key: string
+  title: string
+  columns: { key: string; label: string }[]
+  rows: string[][]
+  more: number
+}
+
 export type MemoCard = {
   memo: {
     id: string
@@ -52,7 +64,10 @@ export type MemoCard = {
     posted: boolean
     fromWhom: string
     text: string
-    fields: { key: string; label: string; value: string }[]
+    layout: string
+    sections: MemoSection[]
+    tables: MemoTable[]
+    fields: MemoField[]
   }
   tasks: MemoTask[]
   route: { assignees: string[]; due: string; openTasks: number; total: number; executed: number; historyComplete: boolean }
@@ -91,6 +106,33 @@ function mapRow(raw: Record<string, unknown>): MemoRow {
     due: str(raw.due),
     openTasks: Number(raw.open_tasks) || 0
   }
+}
+
+function mapField(raw: unknown): MemoField {
+  const field = asRecord(raw)
+  return { key: str(field.key), label: str(field.label), value: str(field.value), type: str(field.type) }
+}
+
+function mapSection(raw: unknown): MemoSection {
+  const section = asRecord(raw)
+  return {
+    title: str(section.title),
+    fields: Array.isArray(section.fields) ? section.fields.map(mapField) : []
+  }
+}
+
+function mapTable(raw: unknown): MemoTable {
+  const table = asRecord(raw)
+  const columns = Array.isArray(table.columns)
+    ? table.columns.map((column) => {
+        const item = asRecord(column)
+        return { key: str(item.key), label: str(item.label) }
+      })
+    : []
+  const rows = Array.isArray(table.rows)
+    ? table.rows.map((line) => (Array.isArray(line) ? line.map(str) : []))
+    : []
+  return { key: str(table.key), title: str(table.title), columns, rows, more: Number(table.more) || 0 }
 }
 
 function mapTask(raw: Record<string, unknown>): MemoTask {
@@ -187,12 +229,10 @@ export async function loadMemoCard(user: UserProfile | null, id: string): Promis
       posted: Boolean(memo.posted),
       fromWhom: str(memo.from_whom),
       text: str(memo.text),
-      fields: Array.isArray(memo.fields)
-        ? memo.fields.map((item) => {
-            const field = asRecord(item)
-            return { key: str(field.key), label: str(field.label), value: str(field.value) }
-          })
-        : []
+      layout: str(memo.layout),
+      sections: Array.isArray(memo.sections) ? memo.sections.map(mapSection) : [],
+      tables: Array.isArray(memo.tables) ? memo.tables.map(mapTable) : [],
+      fields: Array.isArray(memo.fields) ? memo.fields.map(mapField) : []
     },
     tasks: Array.isArray(payload.tasks) ? payload.tasks.map((task) => mapTask(asRecord(task))) : [],
     route: {
