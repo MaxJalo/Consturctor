@@ -46,13 +46,77 @@ function skipTools(rel) {
 }
 
 // node_modules конфигураций нужны раннеру Cursor SDK; сессии и рабочие папки живут в %LOCALAPPDATA%.
+// backend/.env платформы не выкидываем: без него инструменты не видят ключи.
 function skipAgentPlatform(rel) {
   if (!skipCommon(rel)) return false
   if (rel === 'platform/data' || rel.startsWith('platform/data/')) return false
-  return rel !== 'backend/.env'
+  return true
 }
 
-exports.default = async function afterSign(context) {
+function parseEnv(text) {
+  const rows = []
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line || line.startsWith('#') || !line.includes('=')) continue
+    const eq = line.indexOf('=')
+    const key = line.slice(0, eq).trim()
+    if (!key) continue
+    rows.push({ key, line: raw })
+  }
+  return rows
+}
+
+function readEnvRows(file) {
+  if (!fs.existsSync(file)) return []
+  return parseEnv(fs.readFileSync(file, 'utf8'))
+}
+
+// В установщик попадает .env, не дерево backend/. Платформа агентов читает
+// resources/backend/.env и свой backend/.env; API_PORT сервера Constructor ей не нужен.
+function placeInstallerEnv(repoRoot, resources) {
+  const backendEnv = path.join(repoRoot, 'backend', '.env')
+  if (!fs.existsSync(backendEnv)) {
+    throw new Error(`Missing installer env: ${backendEnv}`)
+  }
+  const desktopEnv = path.join(repoRoot, 'desktop', '.env')
+  if (!fs.existsSync(desktopEnv)) {
+    throw new Error(`Missing installer env: ${desktopEnv}`)
+  }
+  const merged = readEnvRows(backendEnv)
+  const seen = new Set(merged.map((row) => row.key))
+  for (const row of readEnvRows(path.join(repoRoot, '.env'))) {
+    if (seen.has(row.key)) continue
+    seen.add(row.key)
+    merged.push(row)
+  }
+  const backendDir = path.join(resources, 'backend')
+  fs.mkdirSync(backendDir, { recursive: true })
+  fs.writeFileSync(path.join(backendDir, '.env'), merged.map((row) => row.line).join('\n') + '\n', 'utf8')
+  assertNoConstructorBackend(resources)
+
+  const platformRows = merged.filter((row) => row.key !== 'API_HOST' && row.key !== 'API_PORT')
+  if (!platformRows.some((row) => row.key === 'CONSTRUCTOR_DATABASE_URL')) {
+    const database = merged.find((row) => row.key === 'DATABASE_URL')
+    if (database) {
+      const raw = database.line.slice(database.line.indexOf('=') + 1).trim()
+      platformRows.push({ key: 'CONSTRUCTOR_DATABASE_URL', line: `CONSTRUCTOR_DATABASE_URL=${raw}` })
+    }
+  }
+  const platformEnv = path.join(resources, 'agent-platform', 'backend', '.env')
+  fs.mkdirSync(path.dirname(platformEnv), { recursive: true })
+  fs.writeFileSync(platformEnv, platformRows.map((row) => row.line).join('\n') + '\n', 'utf8')
+}
+
+function assertNoConstructorBackend(resources) {
+  const backendDir = path.join(resources, 'backend')
+  if (!fs.existsSync(backendDir)) return
+  const extra = fs.readdirSync(backendDir).filter((name) => name !== '.env')
+  if (extra.length) {
+    throw new Error(`Installer must not contain the Constructor backend, found: ${extra.join(', ')}`)
+  }
+}
+
+async function afterSign(context) {
   const resources = path.join(context.appOutDir, 'resources')
   fs.mkdirSync(resources, { recursive: true })
 
@@ -72,5 +136,30 @@ exports.default = async function afterSign(context) {
     copyTree(playwrightSource, path.join(resources, 'desktop', 'ms-playwright'))
   }
 
+  placeInstallerEnv(repoRoot, resources)
+  const runner = path.join(resources, 'agent-platform', 'backend', 'run_platform.py')
+  if (!fs.existsSync(runner)) {
+    throw new Error(`Missing agent platform runner: ${runner}`)
+  }
+  const sdk = path.join(
+    resources,
+    'agent-platform',
+    'platform',
+    'internal',
+    'onec-chat',
+    'node_modules',
+    '@cursor',
+    'sdk'
+  )
+  if (!fs.existsSync(sdk)) {
+    throw new Error(`Missing agent platform @cursor/sdk: ${sdk}`)
+  }
+
   console.log('installer runtime resources copied after signing')
 }
+
+module.exports = afterSign
+module.exports.default = afterSign
+module.exports.placeInstallerEnv = placeInstallerEnv
+module.exports.assertNoConstructorBackend = assertNoConstructorBackend
+module.exports.skipAgentPlatform = skipAgentPlatform

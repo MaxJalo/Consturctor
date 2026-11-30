@@ -3,6 +3,8 @@
 Electron собирается так же, как перед установщиком (electron-vite build), типы TypeScript
 проверяются, Python-часть агентов компилируется. Итог — dist/ConstructorDesktop.zip:
 собранный Electron и каталоги, которые установщик кладёт в resources.
+Серверный каталог backend/ в архив не входит. Файлы .env в архив CI тоже не входят:
+их копирует установщик на машине, где они лежат.
 """
 
 import compileall
@@ -39,6 +41,7 @@ PAYLOAD = {
     "resources/agent-platform": "orchestrator/agent-platform",
 }
 PAYLOAD_SKIP_PARTS = {"__pycache__", "tests", "node_modules", ".pytest_cache"}
+# .env в архив CI не кладётся: ключи есть только на машине сборки установщика.
 PAYLOAD_SKIP_NAMES = {".env"}
 PAYLOAD_SKIP_SUFFIXES = {".pyc", ".pyo", ".spec"}
 # Сессии платформы агентов живут в %LOCALAPPDATA%, не в поставке.
@@ -140,6 +143,24 @@ def check_sdk_agent(baseline: dict) -> None:
     typecheck_ratchet("desktop/sdk-agent/tsconfig.json", SDK_AGENT, "tsconfig.json", baseline)
 
 
+def is_constructor_backend(path: Path) -> bool:
+    """Серверный backend Constructor в дистрибутив не входит. Платформа агентов — другой каталог."""
+    try:
+        path.resolve().relative_to((ROOT / "backend").resolve())
+    except ValueError:
+        return False
+    return True
+
+
+def payload_name_forbidden(name: str) -> bool:
+    folded = name.replace("\\", "/")
+    if folded == "backend" or folded.startswith("backend/"):
+        return True
+    if folded.startswith("resources/backend/") and folded != "resources/backend/.env":
+        return True
+    return False
+
+
 def _payload_files():
     out = ELECTRON / "out"
     for path in sorted(out.rglob("*")):
@@ -151,13 +172,18 @@ def _payload_files():
             if not path.is_file():
                 continue
             inner = path.relative_to(base)
+            if is_constructor_backend(path):
+                continue
             if PAYLOAD_SKIP_PARTS.intersection(inner.parts[:-1]) or path.name in PAYLOAD_SKIP_NAMES:
                 continue
             if path.suffix in PAYLOAD_SKIP_SUFFIXES:
                 continue
             if inner.as_posix().startswith(PAYLOAD_SKIP_DIRS.get(prefix, ())):
                 continue
-            yield f"{prefix}/{inner.as_posix()}", path
+            name = f"{prefix}/{inner.as_posix()}"
+            if payload_name_forbidden(name):
+                raise SystemExit(f"В дистрибутив попал backend Constructor: {name}")
+            yield name, path
     yield "VERSION", ROOT / "VERSION"
 
 
