@@ -81,10 +81,10 @@ export function AppUpdatePanel({ collapsed = false }: { collapsed?: boolean }): 
         <button
           type="button"
           className="sidebar-update-btn"
-          title={update.error || 'Установить обновление Конструктора и Оркестратора'}
+          title={update.error || 'Установить обновление Оркестратора'}
           onClick={() => void window.api.installUpdate?.()}
         >
-          {!collapsed && <span>Обновить обе программы</span>}
+          {!collapsed && <span>Обновить</span>}
           {collapsed && <span className="sidebar-update-mark">!</span>}
         </button>
       ) : null}
