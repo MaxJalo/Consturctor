@@ -31,6 +31,9 @@ import { AgentSchedulePage } from './pages/AgentSchedulePage'
 import { AgentKpiPreviewPage } from './pages/AgentKpiPreviewPage'
 import { AgentHistoryPage } from './pages/AgentHistoryPage'
 import { MessengerPage } from './pages/MessengerPage'
+import { SupportBubble } from './support/SupportBubble'
+import { SupportDeskPage } from './support/SupportDeskPage'
+import { canOpenSupportDesk } from './support/supportAdmins'
 import { agentClient } from './api/agent'
 import { api, notesFromPassport, suggestionsFromRoleMatch } from './api/client'
 import { applyLocalPassportAnswers, localPassportFromSuggestion } from './api/localPassport'
@@ -185,6 +188,8 @@ export function App(): React.JSX.Element {
   const [user, setUser] = useState<UserProfile | null>(null)
   const [showLogout, setShowLogout] = useState(true)
   const [view, setView] = useState<View>({ kind: 'tab', key: 'create' })
+  const supportOrigin = useRef<View | null>(null)
+  const [supportReveal, setSupportReveal] = useState(0)
   const [unread, setUnread] = useState(0)
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null)
   const [regulation, setRegulation] = useState<RegulationParseResult | null>(null)
@@ -549,8 +554,17 @@ export function App(): React.JSX.Element {
   }
 
   function openChat(thread: ChatThread): void {
+    if (thread.kind === 'support' && view.kind !== 'chat') supportOrigin.current = view
     setView({ kind: 'chat', thread })
     setChatRefreshAt(Date.now())
+  }
+
+  function backFromSupportChat(): void {
+    const origin = supportOrigin.current
+    supportOrigin.current = null
+    const desk = origin?.kind === 'tab' && origin.key === 'support'
+    setView(origin ?? { kind: 'tab', key: canOpenSupportDesk(user) ? 'support' : 'create' })
+    if (!desk) setSupportReveal((value) => value + 1)
   }
 
   async function openChatByFio(fio: string, picked?: DirectoryUser): Promise<void> {
@@ -893,6 +907,7 @@ export function App(): React.JSX.Element {
           me={user!}
           onThreadChange={(thread) => setView({ kind: 'chat', thread })}
           onOpenAgent={(workflowId) => void openAgentRun(workflowId, '')}
+          onBack={view.thread.kind === 'support' ? backFromSupportChat : undefined}
         />
       )
     }
@@ -1181,6 +1196,12 @@ export function App(): React.JSX.Element {
             onContinueDraft={continueDraft}
           />
         )
+      case 'support':
+        return canOpenSupportDesk(user) ? (
+          <SupportDeskPage me={user!} onOpenThread={openChat} />
+        ) : (
+          renderCreatePage()
+        )
       case 'orchestrator':
         if (CONSTRUCTOR_ORCHESTRATOR_TABS) {
           return <OrchestratorPage user={user!} />
@@ -1291,6 +1312,7 @@ export function App(): React.JSX.Element {
         onOpenThread={openChat}
         onOpenFio={(fio, picked) => void openChatByFio(fio, picked)}
         refreshAt={chatRefreshAt}
+        showSupport={canOpenSupportDesk(user)}
       />
       <main className="content">
         <div className={view.kind === 'chat' ? 'content-inner messenger-mode' : 'content-inner'}>
@@ -1348,6 +1370,7 @@ export function App(): React.JSX.Element {
           {view.kind === 'regchat' ? null : renderContent()}
         </div>
       </main>
+      <SupportBubble key={user.id} meId={user.id} reveal={supportReveal} onOpenTicket={openChat} />
     </div>
   )
 }

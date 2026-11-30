@@ -13,7 +13,7 @@ import iconOrchestrator from '../assets/nav-orchestrator.svg'
 import iconLibrary from '../assets/nav-library.svg'
 import iconSearch from '../assets/search.png'
 
-export type PageKey = 'create' | 'agents' | 'library' | 'files' | 'kpi' | 'orchestrator'
+export type PageKey = 'create' | 'agents' | 'library' | 'files' | 'kpi' | 'orchestrator' | 'support'
 
 interface NavItem {
   key: PageKey
@@ -96,6 +96,11 @@ interface SidebarProps {
   onOpenThread: (thread: ChatThread) => void
   onOpenFio: (fio: string, user?: DirectoryUser) => void
   refreshAt?: number
+  showSupport?: boolean
+}
+
+function visibleThreads(items: ChatThread[], support: boolean): ChatThread[] {
+  return items.filter((item) => item.kind !== 'support' || (support && item.unread > 0))
 }
 
 export function Sidebar({
@@ -105,7 +110,8 @@ export function Sidebar({
   onNavigate,
   onOpenThread,
   onOpenFio,
-  refreshAt = 0
+  refreshAt = 0,
+  showSupport = false
 }: SidebarProps): React.JSX.Element {
   const [collapsed, setCollapsed] = useState(false)
   const [fio, setFio] = useState('')
@@ -131,7 +137,7 @@ export function Sidebar({
     let alive = true
     const load = async (): Promise<void> => {
       const items = await api.listChatThreads()
-      if (alive) setPeers(items)
+      if (alive) setPeers(visibleThreads(items, showSupport))
     }
     void load()
     const timer = window.setInterval(() => {
@@ -141,7 +147,19 @@ export function Sidebar({
       alive = false
       window.clearInterval(timer)
     }
-  }, [refreshAt])
+  }, [refreshAt, showSupport])
+
+  useEffect(() => {
+    if (active !== 'support' || !showSupport) return
+    const pending = peers.filter(
+      (peer) => peer.kind === 'support' && peer.unread > 0 && peer.id && peer.id !== 'support'
+    )
+    if (!pending.length) return
+    setPeers((current) =>
+      current.map((peer) => (peer.kind === 'support' && peer.unread > 0 ? { ...peer, unread: 0 } : peer))
+    )
+    for (const peer of pending) void api.markChatRead(peer.id)
+  }, [active, peers, showSupport])
 
   useEffect(() => {
     const unsubscribe = window.api.onChatEvent?.((payload) => {
@@ -166,6 +184,12 @@ export function Sidebar({
       })
       const threadId = String(payload.thread_id ?? incoming.threadId ?? '')
       if (!threadId) return
+      if (showSupport) {
+        void api.listChatThreads().then((items) => {
+          setPeers(visibleThreads(items, true))
+        })
+        return
+      }
       const preview = lastMessagePreview(incoming)
       const mine = incoming.mine || incoming.senderId === currentUserId
       setPeers((current) => {
@@ -185,7 +209,7 @@ export function Sidebar({
       })
     })
     return () => unsubscribe?.()
-  }, [activeThreadId, currentUserId])
+  }, [activeThreadId, currentUserId, showSupport])
 
   useEffect(() => {
     let alive = true
@@ -243,8 +267,14 @@ export function Sidebar({
       </div>
 
       <nav className="nav">
-        {VISIBLE_ITEMS.map((item) => {
+        {(showSupport
+          ? [...VISIBLE_ITEMS, { key: 'support' as PageKey, label: 'Поддержка', icon: '' }]
+          : VISIBLE_ITEMS
+        ).map((item) => {
           const isActive = item.key === active
+          const supportAlerts = item.key === 'support'
+            ? peers.filter((peer) => peer.kind === 'support' && peer.unread > 0).length
+            : 0
           return (
             <button
               key={item.key}
@@ -252,12 +282,24 @@ export function Sidebar({
               onClick={() => onNavigate(item.key)}
               title={item.label}
             >
-              <img
-                className={isActive ? 'nav-icon-img' : 'nav-icon-img inactive'}
-                src={item.icon}
-                alt=""
-              />
+              {item.key === 'support' ? (
+                <svg className="nav-support-icon" viewBox="0 0 24 24" aria-hidden>
+                  <path
+                    fill="currentColor"
+                    d="M12 3c5 0 9 3.4 9 7.5S17 18 12 18c-.7 0-1.4-.1-2-.2L6 21v-3.3C4.2 16.4 3 14.6 3 12.5 3 6.4 7 3 12 3z"
+                  />
+                </svg>
+              ) : (
+                <img
+                  className={isActive ? 'nav-icon-img' : 'nav-icon-img inactive'}
+                  src={item.icon}
+                  alt=""
+                />
+              )}
               {!collapsed && <span className="nav-label">{item.label}</span>}
+              {supportAlerts > 0 ? (
+                <i className="nav-support-badge">{supportAlerts > 9 ? '9+' : supportAlerts}</i>
+              ) : null}
             </button>
           )
         })}
@@ -313,7 +355,7 @@ export function Sidebar({
       <div className="sidebar-divider" />
 
       <div className="sidebar-peers">
-        {peers.map((peer) => {
+        {peers.filter((peer) => peer.kind !== 'support' || peer.unread > 0).map((peer) => {
           const isActive = peer.id === activeThreadId || (peer.peerId !== '' && peer.peerId === activeThreadId)
           const preview = lastMessagePreview(peer.preview)
           const unread = peer.unread > 0 && !isActive

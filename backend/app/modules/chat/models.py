@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -101,6 +102,10 @@ class ChatSupportTicket(Base):
         String(64), ForeignKey("chat_threads.id"), nullable=False, unique=True
     )
     author_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    # wish — пожелание, bug — ошибка. Пусто у старых обращений оркестратора.
+    category: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    subject: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    priority: Mapped[str] = mapped_column(String(16), nullable=False, default="")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued", index=True)
     assigned_to: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     queued_at: Mapped[datetime] = mapped_column(
@@ -108,3 +113,4 @@ class ChatSupportTicket(Base):
     )
     assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    due_on: Mapped[date | None] = mapped_column(Date, nullable=True)

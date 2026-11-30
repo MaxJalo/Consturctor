@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { api, parseChatMessage } from '../api/client'
 import { agentShareFromBoard, encodeAgentMessage } from '../api/chatCodec'
 import { loadUserAvatar } from '../api/avatars'
 import wallpaperUrl from '../assets/chat/wallpaper.png'
+import { canOpenSupportDesk } from '../support/supportAdmins'
 import type {
   AgentSharePayload,
   BoardAgent,
@@ -17,6 +19,7 @@ interface MessengerPageProps {
   me: UserProfile
   onThreadChange: (thread: ChatThread) => void
   onOpenAgent: (workflowId: string, title: string) => void
+  onBack?: () => void
 }
 
 function initials(name: string): string {
@@ -24,6 +27,58 @@ function initials(name: string): string {
   if (!parts.length) return '?'
   if (parts.length === 1) return parts[0][0].toUpperCase()
   return (parts[0][0] + parts[1][0]).toUpperCase()
+}
+
+const shotCache = new Map<string, string>()
+
+function isChatImage(file: ChatAttachment): boolean {
+  if ((file.mime || '').toLowerCase().startsWith('image/')) return true
+  return /\.(png|jpe?g|gif|webp|bmp)$/i.test(file.filename || '')
+}
+
+function ChatShot({ file }: { file: ChatAttachment }): React.JSX.Element {
+  const [src, setSrc] = useState(shotCache.get(file.id) || '')
+  const [open, setOpen] = useState(false)
+
+  useEffect(() => {
+    if (!file.id || shotCache.has(file.id)) return
+    let alive = true
+    void api.fetchDataUrl(`/api/v1/chat/files/${encodeURIComponent(file.id)}`).then((url) => {
+      if (!alive || !url) return
+      shotCache.set(file.id, url)
+      setSrc(url)
+    })
+    return () => {
+      alive = false
+    }
+  }, [file.id])
+
+  useEffect(() => {
+    if (!open) return
+    const close = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [open])
+
+  if (!src) return <span className="messenger-shot is-loading" aria-hidden />
+
+  return (
+    <>
+      <button type="button" className="messenger-shot" title={file.filename} onClick={() => setOpen(true)}>
+        <img src={src} alt="" />
+      </button>
+      {open
+        ? createPortal(
+            <div className="messenger-shot-view" role="dialog" aria-label={file.filename} onClick={() => setOpen(false)}>
+              <img src={src} alt={file.filename} />
+            </div>,
+            document.body
+          )
+        : null}
+    </>
+  )
 }
 
 function formatSize(size: number): string {
@@ -52,6 +107,13 @@ function formatTime(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
   return date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+}
+
+function messageStamp(value: string): string {
+  const time = formatTime(value)
+  const date = dateLabel(value)
+  if (date && time) return `${date}, ${time}`
+  return date || time
 }
 
 function statusLabel(thread: ChatThread): string {
@@ -159,7 +221,8 @@ export function MessengerPage({
   thread,
   me,
   onThreadChange,
-  onOpenAgent
+  onOpenAgent,
+  onBack
 }: MessengerPageProps): React.JSX.Element {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [text, setText] = useState('')
@@ -173,6 +236,15 @@ export function MessengerPage({
   const feedRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const isSupport = thread.kind === 'support'
+  const canFinish = isSupport && canOpenSupportDesk(me)
+  const [ticket, setTicket] = useState<{ id: string; status: string } | null>(null)
+  const supportStatus = ticket?.status || thread.ticketStatus
+  const supportClosed =
+    isSupport &&
+    (supportStatus === 'done' ||
+      supportStatus === 'closed' ||
+      supportStatus === 'confirmed' ||
+      supportStatus === 'rejected')
   const composerMaxPx = 220
 
   function fitComposer(): void {
@@ -207,6 +279,35 @@ export function MessengerPage({
       alive = false
     }
   }, [thread.id, thread.peerId, thread.avatarUrl])
+
+  useEffect(() => {
+    if (!isSupport || !thread.id || thread.id === 'support') {
+      setTicket(null)
+      return
+    }
+    let alive = true
+    const loadTicket = (): void => {
+      const request = canFinish ? api.listSupportTickets('all') : api.listMySupportTickets()
+      void request
+        .then((rows) => {
+          if (!alive) return
+          const row = rows.find((item) => item.threadId === thread.id)
+          setTicket(row ? { id: row.id, status: row.status || 'queued' } : null)
+        })
+        .catch(() => {
+          if (alive) setTicket(thread.ticketStatus ? { id: '', status: thread.ticketStatus } : null)
+        })
+    }
+    loadTicket()
+    const unsubscribe = window.api.onChatEvent?.((payload) => {
+      const kind = String(payload.type || '')
+      if (kind === 'ticket_updated' || kind === 'chat_message') loadTicket()
+    })
+    return () => {
+      alive = false
+      unsubscribe?.()
+    }
+  }, [canFinish, isSupport, thread.id, thread.ticketStatus])
 
   useEffect(() => {
     const node = feedRef.current
@@ -321,6 +422,7 @@ export function MessengerPage({
   }, [messages])
 
   async function send(agent?: AgentSharePayload): Promise<void> {
+    if (supportClosed) return
     const body = text.trim()
     if (!body && !pendingFiles.length && !agent) return
     setBusy(true)
@@ -366,6 +468,29 @@ export function MessengerPage({
         prev.map((item) => (item.clientId === clientId ? { ...item, receipt: 'failed' } : item))
       )
       setError(err instanceof Error ? err.message : 'Не удалось отправить')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function finishTicket(): Promise<void> {
+    if (!ticket || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      if (ticket.status === 'queued') await api.claimSupportTicket(ticket.id)
+      await api.completeSupportTicket(ticket.id)
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const rows = await api.listSupportTickets('all')
+        const row = rows.find((item) => item.id === ticket.id)
+        if (row && (row.status === 'done' || row.status === 'confirmed' || row.status === 'closed')) {
+          setTicket({ id: row.id, status: row.status })
+          return
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 400))
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось отметить заявку выполненной')
     } finally {
       setBusy(false)
     }
@@ -421,6 +546,11 @@ export function MessengerPage({
     <div className="messenger">
       <section className="messenger-main">
         <header className="messenger-head">
+          {onBack ? (
+            <button type="button" className="messenger-back" onClick={onBack}>
+              Назад
+            </button>
+          ) : null}
           <span className="messenger-head-avatar">
             {avatar ? <img src={avatar} alt="" /> : initials(thread.title)}
           </span>
@@ -431,6 +561,11 @@ export function MessengerPage({
               <span className={`messenger-head-status ${statusTone(thread)}`}>{statusLabel(thread)}</span>
             </div>
           </div>
+          {ticket && (ticket.status === 'queued' || ticket.status === 'assigned') ? (
+            <button type="button" className="messenger-done" disabled={busy} onClick={() => void finishTicket()}>
+              Выполнено
+            </button>
+          ) : null}
         </header>
 
         <div className="messenger-feed-wrap">
@@ -463,7 +598,16 @@ export function MessengerPage({
                         </span>
                       </button>
                     )}
-                    {message.attachments.map((file) => (
+                    {message.attachments.some(isChatImage) ? (
+                      <div className="messenger-shots">
+                        {message.attachments.filter(isChatImage).map((file) => (
+                          <ChatShot key={file.id || file.filename} file={file} />
+                        ))}
+                      </div>
+                    ) : null}
+                    {message.attachments
+                      .filter((file) => !isChatImage(file))
+                      .map((file) => (
                       <button
                         key={file.id || file.filename}
                         type="button"
@@ -481,7 +625,7 @@ export function MessengerPage({
                       </button>
                     ))}
                     <div className="messenger-bubble-time">
-                      {formatTime(message.createdAt)}
+                      {messageStamp(message.createdAt)}
                       {message.mine && <ReceiptTicks status={message.receipt} />}
                     </div>
                   </article>
@@ -493,6 +637,14 @@ export function MessengerPage({
         </div>
 
         {error && <div className="messenger-error">{error}</div>}
+        {supportClosed ? (
+          <p className="messenger-locked">
+            {supportStatus === 'rejected'
+              ? 'Заявка отклонена. Писать в неё уже нельзя.'
+              : 'Заявка выполнена. Писать в неё уже нельзя.'}
+          </p>
+        ) : (
+        <>
         {pendingFiles.length > 0 && (
           <div className="messenger-pending">
             {pendingFiles.map((path) => (
@@ -563,6 +715,8 @@ export function MessengerPage({
             </div>
           </div>
         </div>
+        </>
+        )}
       </section>
 
       {!isSupport && (

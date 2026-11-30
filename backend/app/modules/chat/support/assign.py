@@ -5,11 +5,14 @@ from sqlalchemy.orm import Session
 
 from app.models.user import AppUser
 from app.modules.chat.config import RR_KEY, support_user_ids
+from app.modules.chat.support.admins import is_support_staff
 from app.services.sessions import _redis, is_user_online
 
 
 def is_support_user(user: AppUser | None, user_id: str = "") -> bool:
     if user is not None and bool(getattr(user, "is_support", False)):
+        return True
+    if user is not None and is_support_staff(user):
         return True
     return (user_id or (user.id if user else "")) in set(support_user_ids())
 

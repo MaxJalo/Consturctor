@@ -61,6 +61,7 @@ def init_db() -> None:
     Base.metadata.create_all(bind=engine)
     _ensure_columns()
     _ensure_indexes()
+    _grant_support_admins()
     _seed_position_kpi()
 
 
@@ -633,7 +634,58 @@ def _ensure_columns() -> None:
                     "ADD COLUMN source_department VARCHAR(512) NOT NULL DEFAULT ''"
                 )
             )
+        _ensure_support_ticket_columns(conn)
         _ensure_kpi_run_subject(conn)
+
+
+def _grant_support_admins() -> None:
+    from app.modules.chat.support.admins import grant_support_admin_flags
+
+    db = SessionLocal()
+    try:
+        if grant_support_admin_flags(db):
+            db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Не удалось отметить администраторов поддержки")
+    finally:
+        db.close()
+
+
+def _ensure_support_ticket_columns(conn) -> None:
+    rows = conn.execute(
+        text(
+            """
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'chat_support_tickets'
+            """
+        )
+    ).fetchall()
+    existing = {str(row[0]) for row in rows}
+    if existing and "category" not in existing:
+        conn.execute(
+            text(
+                "ALTER TABLE chat_support_tickets "
+                "ADD COLUMN category VARCHAR(16) NOT NULL DEFAULT ''"
+            )
+        )
+    if existing and "subject" not in existing:
+        conn.execute(
+            text(
+                "ALTER TABLE chat_support_tickets "
+                "ADD COLUMN subject VARCHAR(200) NOT NULL DEFAULT ''"
+            )
+        )
+    if existing and "priority" not in existing:
+        conn.execute(
+            text(
+                "ALTER TABLE chat_support_tickets "
+                "ADD COLUMN priority VARCHAR(16) NOT NULL DEFAULT ''"
+            )
+        )
+    if existing and "due_on" not in existing:
+        conn.execute(text("ALTER TABLE chat_support_tickets ADD COLUMN due_on DATE"))
 
 
 def _ensure_kpi_run_subject(conn) -> None:

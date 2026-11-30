@@ -16,7 +16,13 @@ from app.modules.chat.peer_tasks import (
     list_peer_tasks,
     mark_peer_task_done,
 )
-from app.modules.chat.queries import list_directory, list_messages, list_support_tickets, list_threads
+from app.modules.chat.queries import (
+    list_directory,
+    list_messages,
+    list_my_support_tickets,
+    list_support_tickets,
+    list_threads,
+)
 from app.modules.chat.schemas import ActivityIn, ChatCommandIn, ChatTaskDueIn
 
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -118,6 +124,14 @@ def directory(
     return {"items": list_directory(db, search)}
 
 
+@router.get("/support/my")
+def support_my_requests(
+    auth: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    return {"items": list_my_support_tickets(db, auth.user_id)}
+
+
 @router.get("/support/queue")
 def support_queue(
     auth: AuthContext = Depends(get_current_user),
@@ -175,7 +189,9 @@ def download_file(
 ) -> FileResponse:
     from sqlalchemy import select
 
-    from app.modules.chat.models import ChatMessage, ChatThreadMember
+    from app.models.user import AppUser
+    from app.modules.chat.models import ChatMessage, ChatThread, ChatThreadMember
+    from app.modules.chat.support.assign import is_support_user
 
     row = db.get(ChatAttachment, file_id)
     if row is None:
@@ -190,7 +206,10 @@ def download_file(
         )
     ).scalar_one_or_none()
     if member is None:
-        raise HTTPException(status_code=403, detail="Нет доступа")
+        thread = db.get(ChatThread, message.thread_id)
+        actor = db.get(AppUser, auth.user_id)
+        if thread is None or thread.kind != "support" or not is_support_user(actor, auth.user_id):
+            raise HTTPException(status_code=403, detail="Нет доступа")
     path = resolve_stored(row.storage_path)
     if path is None:
         raise HTTPException(status_code=404, detail="Файл не найден")

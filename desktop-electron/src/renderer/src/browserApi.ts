@@ -60,6 +60,8 @@ function installBrowserApi(): void {
     onStreamEvent: noopUnsub,
     getPathForFile: () => '',
     openFile: async () => [],
+    saveClipboardImage: async () => '',
+    readLocalImage: async () => '',
     startNotifications: async () => ({ ok: true }),
     stopNotifications: async () => ({ ok: true }),
     showNotification: async () => ({ ok: true }),

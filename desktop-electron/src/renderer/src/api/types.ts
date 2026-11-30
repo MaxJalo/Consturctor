@@ -647,6 +647,25 @@ export interface ChatThread {
   avatarUrl: string | null
 }
 
+export interface SupportTicketItem {
+  id: string
+  threadId: string
+  status: string
+  category: '' | 'wish' | 'bug'
+  subject: string
+  priority: string
+  assignedTo: string
+  assigneeFio: string
+  assignedAt: string
+  authorId: string
+  authorFio: string
+  authorPosition: string
+  preview: string
+  unread: number
+  queuedAt: string
+  dueOn: string
+}
+
 export interface ChatAttachment {
   id: string
   filename: string
