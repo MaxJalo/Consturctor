@@ -30,6 +30,33 @@ export function isZhalybin(fio: string): boolean {
   return parts.has('максим') && parts.has('жалыбин')
 }
 
-export function canOpenSupportDesk(user: { fio?: string } | null): boolean {
-  return isNamedSupportAdmin(user?.fio || '')
+/** Руководитель сектора ИИ по должности из 1С. */
+export function isSectorHeadPosition(position: string): boolean {
+  const text = fioKey(position)
+  const tokens = new Set(text.split(' ').filter(Boolean))
+  return tokens.has('руководитель') && text.includes('сектор') && (tokens.has('ии') || text.includes('искусствен'))
+}
+
+/** Промпт-инженер по должности из 1С. */
+export function isPromptEngineerPosition(position: string): boolean {
+  const text = fioKey(position)
+  return text.includes('промпт') && text.includes('инжен')
+}
+
+type Staff = { fio?: string; position?: string } | null
+
+/** Исполнитель и руководитель: берёт заявки и может перенаправить подчинённым. */
+export function isSupportLead(user: Staff): boolean {
+  return isSectorHeadPosition(user?.position || '') || isDefaultSupportAssignee(user?.fio || '')
+}
+
+/** Исполнитель: только забирает заявку себе. */
+export function isSupportExecutor(user: Staff): boolean {
+  if (isPromptEngineerPosition(user?.position || '')) return true
+  const fio = user?.fio || ''
+  return isKartashova(fio) || isZhalybin(fio)
+}
+
+export function canOpenSupportDesk(user: Staff): boolean {
+  return isSupportLead(user) || isSupportExecutor(user)
 }

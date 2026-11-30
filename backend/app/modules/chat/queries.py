@@ -18,6 +18,7 @@ from app.modules.chat.models import (
     ChatThreadMember,
 )
 from app.modules.chat.support.assign import is_support_user
+from app.modules.chat.support.priority import support_priority
 from app.services.sessions import is_user_online
 
 logger = logging.getLogger(__name__)
@@ -35,17 +36,30 @@ def _visible(row: ChatMessage, user_id: str) -> bool:
     return not audience or audience == user_id
 
 
-def _file_preview(db: Session, thread_id: str) -> str:
-    message = db.execute(
+def _request_text(db: Session, thread_id: str, author_id: str) -> str:
+    """Текст заявки — первое сообщение автора, а не поздние реплики в чате."""
+    rows = db.execute(
         select(ChatMessage)
-        .where(ChatMessage.thread_id == thread_id, ChatMessage.deleted_at.is_(None))
-        .order_by(ChatMessage.created_at.desc())
-        .limit(1)
-    ).scalars().first()
-    if message is None:
+        .where(
+            ChatMessage.thread_id == thread_id,
+            ChatMessage.deleted_at.is_(None),
+            ChatMessage.sender_id == author_id,
+        )
+        .order_by(ChatMessage.created_at.asc(), ChatMessage.id.asc())
+        .limit(8)
+    ).scalars()
+    first_id = ""
+    for row in rows:
+        if not first_id:
+            first_id = row.id
+        text = decrypt_text(row.text or "").strip()
+        if text:
+            return text
+        break
+    if not first_id:
         return ""
     file = db.execute(
-        select(ChatAttachment).where(ChatAttachment.message_id == message.id)
+        select(ChatAttachment).where(ChatAttachment.message_id == first_id)
     ).scalars().first()
     if file is None:
         return ""
@@ -115,12 +129,21 @@ def list_threads(db: Session, user_id: str, search: str = "") -> list[dict]:
         hay = " ".join([title, position, preview]).casefold()
         if needle and needle not in hay:
             continue
-        ticket = None
         if thread.kind == "support":
             ticket = db.execute(
                 select(ChatSupportTicket).where(ChatSupportTicket.thread_id == thread.id)
             ).scalar_one_or_none()
-        peer = users.get(peer_id)
+            if ticket is not None and ticket.author_id and ticket.author_id != user_id:
+                author = users.get(ticket.author_id) or db.get(AppUser, ticket.author_id)
+                title = (author.fio if author else "") or "Поддержка"
+                position = ticket.subject or ""
+                peer_id = ticket.author_id
+                peer = author
+        else:
+            ticket = None
+            peer = users.get(peer_id)
+        if thread.kind != "support":
+            peer = users.get(peer_id)
         items.append(
             {
                 "id": thread.id,
@@ -262,15 +285,20 @@ def _ticket_payload(
 ) -> dict:
     author = authors.get(row.author_id)
     assignee = assignees.get(row.assigned_to) if row.assigned_to else None
-    preview = _preview(db, row.thread_id, viewer_id)
-    if not preview:
-        preview = _file_preview(db, row.thread_id)
+    preview = _request_text(db, row.thread_id, row.author_id)
     return {
         "id": row.id,
         "thread_id": row.thread_id,
         "status": row.status,
         "category": row.category or "",
         "subject": row.subject or "",
+        "priority": support_priority(
+            position=author.position if author else "",
+            category=row.category or "",
+            status=row.status or "",
+            queued_at=row.queued_at,
+            closed_at=row.closed_at,
+        ),
         "assigned_to": row.assigned_to,
         "assignee_fio": assignee.fio if assignee else "",
         "assigned_at": row.assigned_at.isoformat() if row.assigned_at else None,
@@ -279,6 +307,7 @@ def _ticket_payload(
         "author_position": author.position if author else "",
         "preview": preview,
         "queued_at": row.queued_at.isoformat() if row.queued_at else None,
+        "due_on": row.due_on.isoformat()[:10] if hasattr(row.due_on, "isoformat") else (str(row.due_on)[:10] if row.due_on else None),
     }
 
 

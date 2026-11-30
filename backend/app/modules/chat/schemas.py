@@ -21,6 +21,8 @@ class ChatCommandIn(BaseModel):
     status: str = ""
     ticket_id: str = ""
     assigned_to: str = ""
+    priority: str = ""
+    due_on: str = ""
 
 
 class ActivityIn(BaseModel):

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -64,8 +65,22 @@ def get_or_create_support_thread(
     return thread, ticket
 
 
+def parse_due_on(value: str) -> date | None:
+    text = (value or "").strip()
+    if not text:
+        return None
+    try:
+        due = date.fromisoformat(text[:10])
+    except ValueError as exc:
+        raise ValueError("Укажите срок исполнения датой") from exc
+    today = datetime.now(ZoneInfo("Europe/Moscow")).date()
+    if due < today:
+        raise ValueError("Срок не может быть раньше сегодня")
+    return due
+
+
 def create_support_request(
-    db: Session, author_id: str, category: str, subject: str
+    db: Session, author_id: str, category: str, subject: str, due_on: date | None = None
 ) -> tuple[ChatThread, ChatSupportTicket]:
     """Каждое обращение — отдельная заявка, а не продолжение прошлого диалога."""
     thread = ChatThread(id=f"thr-{uuid4().hex[:16]}", kind="support")
@@ -78,6 +93,7 @@ def create_support_request(
         author_id=author_id,
         category=category,
         subject=(subject or "").strip()[:200],
+        due_on=due_on,
         status="queued",
         queued_at=_now(),
     )

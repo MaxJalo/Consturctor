@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { ChatAttachment, ChatThread, SupportTicketItem } from '../api/types'
-import { supportStatusLabel } from './supportStatus'
+import { formatDueDate, supportStatusLabel } from './supportStatus'
 
 type SupportCategory = 'wish' | 'bug'
 
@@ -18,6 +18,13 @@ type PendingShot = { path: string; preview: string }
 
 function releaseShot(shot: PendingShot): void {
   if (shot.preview.startsWith('blob:')) URL.revokeObjectURL(shot.preview)
+}
+
+function todayInputValue(): string {
+  const now = new Date()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${now.getFullYear()}-${month}-${day}`
 }
 
 function clipboardImage(event: React.ClipboardEvent): File | null {
@@ -41,6 +48,7 @@ export function SupportBubble({
   const [creating, setCreating] = useState(false)
   const [subject, setSubject] = useState('')
   const [comment, setComment] = useState('')
+  const [dueOn, setDueOn] = useState('')
   const [pendingFiles, setPendingFiles] = useState<PendingShot[]>([])
   const [items, setItems] = useState<SupportTicketItem[]>([])
   const [busy, setBusy] = useState(false)
@@ -85,6 +93,7 @@ export function SupportBubble({
     })
     setSubject('')
     setComment('')
+    setDueOn('')
     setCreating(false)
     setError('')
   }
@@ -147,6 +156,7 @@ export function SupportBubble({
         kind: 'support',
         category,
         subject: title,
+        due_on: dueOn,
         text,
         file_ids: uploaded.map((item) => item.id)
       })
@@ -160,23 +170,6 @@ export function SupportBubble({
       resetForm()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось создать заявку')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function confirm(item: SupportTicketItem): Promise<void> {
-    setBusy(true)
-    setError('')
-    try {
-      await api.confirmSupportTicket(item.id)
-      for (let attempt = 0; attempt < 8; attempt += 1) {
-        const rows = await load()
-        if (rows.find((row) => row.id === item.id)?.status === 'confirmed') break
-        await wait(400)
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось подтвердить')
     } finally {
       setBusy(false)
     }
@@ -249,6 +242,10 @@ export function SupportBubble({
                 onChange={(event) => setComment(event.target.value)}
                 placeholder="Комментарий"
               />
+              <label className="chat-dock-due">
+                Желаемый срок
+                <input type="date" value={dueOn} min={todayInputValue()} onChange={(event) => setDueOn(event.target.value)} />
+              </label>
               {pendingFiles.length > 0 ? (
                 <div className="chat-dock-shots">
                   {pendingFiles.map((shot) => (
@@ -291,22 +288,10 @@ export function SupportBubble({
                   >
                     <h3>{item.subject || 'Без темы'}</h3>
                     {item.preview ? <p>{item.preview}</p> : null}
+                    {item.dueOn ? <div className="chat-dock-due-line">Срок: {formatDueDate(item.dueOn)}</div> : null}
                     <div className={`chat-dock-status is-${item.status || 'queued'}`}>
                       {supportStatusLabel(item.status, item.assigneeFio)}
                     </div>
-                    {item.status === 'done' ? (
-                      <button
-                        type="button"
-                        className="chat-dock-confirm"
-                        disabled={busy}
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          void confirm(item)
-                        }}
-                      >
-                        Подтвердить
-                      </button>
-                    ) : null}
                   </article>
                 ))}
               </div>

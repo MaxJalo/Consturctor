@@ -17,7 +17,13 @@ from app.modules.chat.models import (
     ChatThreadMember,
 )
 from app.modules.chat.queries import list_messages, list_my_support_tickets, list_support_tickets
-from app.modules.chat.support.admins import is_default_assignee, is_named_support_admin, normalize_category
+from app.modules.chat.support.admins import (
+    is_default_assignee,
+    is_named_support_admin,
+    is_support_executor,
+    is_support_lead,
+    normalize_category,
+)
 
 
 @pytest.fixture()
@@ -73,6 +79,11 @@ def test_admin_names_cover_both_spellings() -> None:
     assert is_named_support_admin("Жалыбин Максим Дмитриевич")
     assert not is_named_support_admin("Карташова Анна Сергеевна")
     assert is_default_assignee("Мангасарян Давид Каренович")
+    assert is_support_lead(AppUser(id="x", fio="Мангасарян Давид Каренович", position=""))
+    assert is_support_executor(AppUser(id="y", fio="Карташова Анастасия Эдуардовна", position=""))
+    assert is_support_lead(AppUser(id="h", fio="Новый Руководитель", position="Руководитель сектора ИИ"))
+    assert not is_support_lead(AppUser(id="p", fio="Новый Инженер", position="Промпт-инженер"))
+    assert is_support_executor(AppUser(id="p2", fio="Новый Инженер", position="Промпт-инженер"))
     assert normalize_category("Пожелания") == "wish"
     assert normalize_category("Ошибки") == "bug"
 
@@ -150,14 +161,9 @@ def test_each_request_is_its_own_ticket(db: Session) -> None:
     db.commit()
     db.refresh(claimed)
     assert claimed.status == "done"
-
-    with pytest.raises(PermissionError):
-        handle_command(db, {"type": "ticket_confirm", "user_id": "nastya", "ticket_id": wish["id"]})
-    handle_command(db, {"type": "ticket_confirm", "user_id": "author", "ticket_id": wish["id"]})
-    db.commit()
-    db.refresh(claimed)
-    assert claimed.status == "confirmed"
     assert list_messages(db, "max", first)[-1]["text"] == "Нужна тёмная тема"
+    with pytest.raises(ValueError):
+        handle_command(db, {"type": "ticket_confirm", "user_id": "author", "ticket_id": wish["id"]})
     with pytest.raises(ValueError):
         handle_command(
             db,
@@ -169,3 +175,131 @@ def test_each_request_is_its_own_ticket(db: Session) -> None:
                 "text": "ещё сообщение",
             },
         )
+    assert list_messages(db, "author", first)[-1]["text"] == "Нужна тёмная тема"
+
+
+def test_description_stays_on_the_opening_message(db: Session) -> None:
+    thread_id = _send(db, category="bug", subject="Кнопка", text="Кнопка не нажимается", client_id="desc")
+    handle_command(
+        db,
+        {
+            "type": "send_message",
+            "user_id": "david",
+            "thread_id": thread_id,
+            "client_id": "later",
+            "text": "исправьте пжжпжж",
+        },
+    )
+    db.commit()
+    ticket = next(item for item in list_support_tickets(db, "david", "all") if item["subject"] == "Кнопка")
+    assert ticket["preview"] == "Кнопка не нажимается"
+
+
+def test_sector_head_reassigns_and_prompt_engineer_only_claims(db: Session) -> None:
+    db.add_all(
+        [
+            AppUser(id="head", fio="Новый Руководитель Сектора", position="Руководитель сектора ИИ", is_support=True),
+            AppUser(id="prompt", fio="Новый Промпт Инженер", position="Промпт-инженер", is_support=True),
+        ]
+    )
+    db.commit()
+    _send(db, category="bug", text="кнопка не нажимается", client_id="role", subject="Кнопка")
+    ticket = next(item for item in list_support_tickets(db, "prompt", "all") if item["subject"] == "Кнопка")
+    with pytest.raises(PermissionError):
+        handle_command(
+            db,
+            {"type": "ticket_assign", "user_id": "prompt", "ticket_id": ticket["id"], "assigned_to": "kartashova"},
+        )
+    handle_command(db, {"type": "ticket_assign", "user_id": "prompt", "ticket_id": ticket["id"]})
+    db.commit()
+    row = db.get(ChatSupportTicket, ticket["id"])
+    assert row is not None and row.assigned_to == "prompt"
+    handle_command(
+        db,
+        {"type": "ticket_assign", "user_id": "head", "ticket_id": ticket["id"], "assigned_to": "zhalybin"},
+    )
+    db.commit()
+    db.refresh(row)
+    assert row.assigned_to == "max"
+
+
+def test_author_sets_desired_due_date(db: Session) -> None:
+    from datetime import date, timedelta
+
+    due = (date.today() + timedelta(days=4)).isoformat()
+    handle_command(
+        db,
+        {
+            "type": "send_message",
+            "user_id": "author",
+            "kind": "support",
+            "category": "wish",
+            "subject": "К сроку",
+            "client_id": "due",
+            "text": "нужно к пятнице",
+            "file_ids": ["shot"],
+            "due_on": due,
+        },
+    )
+    db.commit()
+    mine = list_my_support_tickets(db, "author")
+    saved = next(item for item in mine if item["subject"] == "К сроку")
+    assert saved["due_on"] == due
+    with pytest.raises(ValueError):
+        handle_command(
+            db,
+            {
+                "type": "send_message",
+                "user_id": "author",
+                "kind": "support",
+                "category": "bug",
+                "subject": "Вчера",
+                "client_id": "past",
+                "text": "уже прошло",
+                "file_ids": ["shot"],
+                "due_on": (date.today() - timedelta(days=1)).isoformat(),
+            },
+        )
+
+
+def test_lead_rejects_new_ticket(db: Session) -> None:
+    _send(db, category="bug", text="падает при сохранении", client_id="reject", subject="Сохранение")
+    ticket = next(item for item in list_support_tickets(db, "david", "all") if item["subject"] == "Сохранение")
+    assert ticket["priority"] == "low"
+    with pytest.raises(PermissionError):
+        handle_command(db, {"type": "ticket_reject", "user_id": "stranger", "ticket_id": ticket["id"]})
+    handle_command(db, {"type": "ticket_reject", "user_id": "nastya", "ticket_id": ticket["id"]})
+    db.commit()
+    row = db.get(ChatSupportTicket, ticket["id"])
+    assert row is not None and row.status == "rejected"
+
+
+def test_priority_by_position_and_bug_age() -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from app.modules.chat.support.priority import support_priority
+
+    now = datetime(2026, 11, 30, 9, tzinfo=timezone.utc)
+    today = now
+    two_days = now - timedelta(days=2)
+    five_days = now - timedelta(days=5)
+
+    def level(position: str, category: str, queued: datetime, status: str = "queued", closed: datetime | None = None) -> str:
+        return support_priority(
+            position=position,
+            category=category,
+            status=status,
+            queued_at=queued,
+            closed_at=closed,
+            now=now,
+        )
+
+    assert level("Генеральный директор", "bug", today) == "high"
+    assert level("Руководитель сектора ИИ", "bug", today) == "medium"
+    assert level("Начальник отдела", "wish", five_days) == "medium"
+    assert level("Промпт-инженер", "bug", today) == "low"
+    assert level("Промпт-инженер", "bug", two_days) == "medium"
+    assert level("Руководитель отдела", "bug", two_days) == "high"
+    assert level("Промпт-инженер", "bug", five_days) == "high"
+    assert level("Промпт-инженер", "wish", five_days) == "low"
+    assert level("Промпт-инженер", "bug", five_days, status="done", closed=five_days) == "low"

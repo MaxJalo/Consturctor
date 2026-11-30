@@ -4,7 +4,7 @@ import { api, parseChatMessage } from '../api/client'
 import { agentShareFromBoard, encodeAgentMessage } from '../api/chatCodec'
 import { loadUserAvatar } from '../api/avatars'
 import wallpaperUrl from '../assets/chat/wallpaper.png'
-import { isNamedSupportAdmin } from '../support/supportAdmins'
+import { canOpenSupportDesk } from '../support/supportAdmins'
 import type {
   AgentSharePayload,
   BoardAgent,
@@ -236,8 +236,15 @@ export function MessengerPage({
   const feedRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const isSupport = thread.kind === 'support'
-  const canFinish = isSupport && isNamedSupportAdmin(me.fio)
+  const canFinish = isSupport && canOpenSupportDesk(me)
   const [ticket, setTicket] = useState<{ id: string; status: string } | null>(null)
+  const supportStatus = ticket?.status || thread.ticketStatus
+  const supportClosed =
+    isSupport &&
+    (supportStatus === 'done' ||
+      supportStatus === 'closed' ||
+      supportStatus === 'confirmed' ||
+      supportStatus === 'rejected')
   const composerMaxPx = 220
 
   function fitComposer(): void {
@@ -415,7 +422,7 @@ export function MessengerPage({
   }, [messages])
 
   async function send(agent?: AgentSharePayload): Promise<void> {
-    if (isSupport && (ticket?.status === 'confirmed' || thread.ticketStatus === 'confirmed')) return
+    if (supportClosed) return
     const body = text.trim()
     if (!body && !pendingFiles.length && !agent) return
     setBusy(true)
@@ -630,8 +637,12 @@ export function MessengerPage({
         </div>
 
         {error && <div className="messenger-error">{error}</div>}
-        {isSupport && (ticket?.status === 'confirmed' || thread.ticketStatus === 'confirmed') ? (
-          <p className="messenger-locked">Заявка подтверждена. Писать в неё уже нельзя.</p>
+        {supportClosed ? (
+          <p className="messenger-locked">
+            {supportStatus === 'rejected'
+              ? 'Заявка отклонена. Писать в неё уже нельзя.'
+              : 'Заявка выполнена. Писать в неё уже нельзя.'}
+          </p>
         ) : (
         <>
         {pendingFiles.length > 0 && (

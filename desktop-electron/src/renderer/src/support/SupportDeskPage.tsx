@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { ChatThread, SupportTicketItem, UserProfile } from '../api/types'
-import { isDefaultSupportAssignee, isKartashova, isZhalybin } from './supportAdmins'
-import { supportStatusLabel } from './supportStatus'
+import { isDefaultSupportAssignee, isKartashova, isSupportLead, isZhalybin } from './supportAdmins'
+import { formatDueDate } from './supportStatus'
 
 const COLUMNS: { id: 'wish' | 'bug'; title: string }[] = [
   { id: 'wish', title: 'Пожелания' },
@@ -13,30 +13,59 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms))
 }
 
-function formatDuration(fromIso: string, now: number): string {
-  const start = Date.parse(fromIso)
-  if (!Number.isFinite(start)) return ''
-  const mins = Math.max(0, Math.floor((now - start) / 60000))
-  if (mins < 1) return 'меньше минуты'
-  if (mins < 60) return `${mins} мин`
-  const hours = Math.floor(mins / 60)
-  const rest = mins % 60
-  if (hours < 48) return rest ? `${hours} ч ${rest} мин` : `${hours} ч`
-  const days = Math.floor(hours / 24)
-  const leftHours = hours % 24
-  return leftHours ? `${days} д ${leftHours} ч` : `${days} д`
+function formatWhen(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return '—'
+  return new Intl.DateTimeFormat('ru-RU', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  }).format(date)
 }
 
-function ticketMeta(item: SupportTicketItem, now: number): string {
-  const label = supportStatusLabel(item.status, item.assigneeFio)
-  if (item.status === 'assigned' && item.assignedAt) {
-    return `${label} · ${formatDuration(item.assignedAt, now)}`
-  }
-  if ((item.status === 'queued' || !item.status) && item.queuedAt) {
-    return `${label} · ${formatDuration(item.queuedAt, now)}`
-  }
-  return label
+function isFresh(status: string): boolean {
+  return !status || status === 'queued'
 }
+
+function isDone(status: string): boolean {
+  return status === 'done' || status === 'closed' || status === 'confirmed'
+}
+
+type PersonFilter = 'all' | 'kartashova' | 'zhalybin' | 'mangasaryan'
+type RegisterMode = 'work' | 'plan' | 'fact'
+
+function matchesPerson(item: SupportTicketItem, person: PersonFilter): boolean {
+  if (person === 'all') return true
+  if (person === 'kartashova') return isKartashova(item.assigneeFio)
+  if (person === 'zhalybin') return isZhalybin(item.assigneeFio)
+  return isDefaultSupportAssignee(item.assigneeFio)
+}
+
+function priorityLabel(value: string): string {
+  if (value === 'high') return 'Высокий'
+  if (value === 'medium' || value === 'normal') return 'Средний'
+  return 'Низкий'
+}
+
+function holderLabel(item: SupportTicketItem): string {
+  if (item.status === 'rejected') return 'Отклонена'
+  if (isDone(item.status)) return item.assigneeFio || 'Выполнено'
+  return item.assigneeFio || '—'
+}
+
+const REDIRECT_TO: { id: 'kartashova' | 'zhalybin'; label: string }[] = [
+  { id: 'kartashova', label: 'Карташова' },
+  { id: 'zhalybin', label: 'Жалыбин' }
+]
+
+const PEOPLE: { id: PersonFilter; label: string }[] = [
+  { id: 'all', label: 'Все' },
+  { id: 'kartashova', label: 'Карташова' },
+  { id: 'zhalybin', label: 'Жалыбин' },
+  { id: 'mangasaryan', label: 'Мангасарян' }
+]
 
 function toThread(item: SupportTicketItem): ChatThread {
   return {
@@ -56,6 +85,259 @@ function toThread(item: SupportTicketItem): ChatThread {
   }
 }
 
+function ManagerDesk({
+  me,
+  canRedirect,
+  items,
+  loading,
+  error,
+  pendingId,
+  run,
+  onOpenThread
+}: {
+  me: UserProfile
+  canRedirect: boolean
+  items: SupportTicketItem[]
+  loading: boolean
+  error: string
+  pendingId: string
+  run: (
+    item: SupportTicketItem,
+    action: () => Promise<void>,
+    ready: (row: SupportTicketItem | undefined, rows: SupportTicketItem[]) => boolean
+  ) => Promise<void>
+  onOpenThread: (thread: ChatThread) => void
+}): React.JSX.Element {
+  const [tab, setTab] = useState<'wish' | 'bug'>('wish')
+  const [person, setPerson] = useState<PersonFilter>('all')
+  const [sheet, setSheet] = useState<RegisterMode>('work')
+  const [redirectFor, setRedirectFor] = useState('')
+
+  const inTab = items.filter((item) => item.category === tab)
+  const fresh = inTab.filter((item) => isFresh(item.status))
+  const scoped = canRedirect
+    ? person === 'all'
+      ? inTab
+      : inTab.filter((item) => matchesPerson(item, person))
+    : inTab.filter((item) => item.assignedTo === me.id)
+  const planCount = scoped.length
+  const factCount = scoped.filter((item) => isDone(item.status)).length
+  const register = scoped.filter((item) => {
+    if (sheet === 'fact') return isDone(item.status)
+    if (sheet === 'plan') return true
+    return item.status === 'assigned'
+  })
+
+  function chooseSheet(next: 'plan' | 'fact'): void {
+    setSheet((current) => (current === next ? 'work' : next))
+  }
+
+  function sendTo(item: SupportTicketItem, target: 'kartashova' | 'zhalybin'): void {
+    setRedirectFor('')
+    void run(
+      item,
+      () => api.assignSupportTicket(item.id, target),
+      (row) => (target === 'kartashova' ? isKartashova(row?.assigneeFio || '') : isZhalybin(row?.assigneeFio || ''))
+    )
+  }
+
+  return (
+    <div className="support-desk">
+      <h1 className="page-title">Поддержка</h1>
+      <div className="support-switch" role="tablist">
+        {COLUMNS.map((column) => (
+          <button
+            key={column.id}
+            type="button"
+            className={tab === column.id ? 'is-active' : ''}
+            onClick={() => setTab(column.id)}
+          >
+            {column.title}
+          </button>
+        ))}
+      </div>
+      {error ? <div className="support-desk-error">{error}</div> : null}
+
+      <section className="support-board">
+        <h2>Новые</h2>
+        <div className="support-table-wrap">
+          <table className="support-table">
+            <thead>
+              <tr>
+                <th>От кого</th>
+                <th>Дата</th>
+                <th>Тема</th>
+                <th>Содержание</th>
+                <th>Срок</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr>
+                  <td colSpan={6} className="support-empty">
+                    Загружаем заявки…
+                  </td>
+                </tr>
+              ) : null}
+              {!loading && fresh.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="support-empty">
+                    Новых заявок нет
+                  </td>
+                </tr>
+              ) : null}
+              {fresh.map((item) => (
+                <tr key={item.id}>
+                  <td>{item.authorFio || 'Сотрудник'}</td>
+                  <td>{formatWhen(item.queuedAt)}</td>
+                  <td>
+                    <button type="button" className="support-subject" onClick={() => onOpenThread(toThread(item))}>
+                      {item.subject || 'Без темы'}
+                    </button>
+                  </td>
+                  <td className="support-clip">{item.preview || '—'}</td>
+                  <td>{item.dueOn ? formatDueDate(item.dueOn) : '—'}</td>
+                  <td className="support-actions-cell">
+                    <div className="support-row-actions">
+                      <button
+                        type="button"
+                        className="support-mini support-mini-accept"
+                        disabled={pendingId === item.id}
+                        onClick={() =>
+                          void run(
+                            item,
+                            () => api.claimSupportTicket(item.id),
+                            (row) => row?.status === 'assigned' && row.assignedTo === me.id
+                          )
+                        }
+                      >
+                        Принять
+                      </button>
+                      <button
+                        type="button"
+                        className="support-mini support-mini-reject"
+                        disabled={pendingId === item.id}
+                        onClick={() =>
+                          void run(
+                            item,
+                            () => api.rejectSupportTicket(item.id),
+                            (row) => row?.status === 'rejected'
+                          )
+                        }
+                      >
+                        Отклонить
+                      </button>
+                      {canRedirect ? (
+                        <button
+                          type="button"
+                          className="support-mini"
+                          disabled={pendingId === item.id}
+                          onClick={() => setRedirectFor((current) => (current === item.id ? '' : item.id))}
+                        >
+                          Перенаправить
+                        </button>
+                      ) : null}
+                    </div>
+                    {canRedirect && redirectFor === item.id ? (
+                      <div className="support-redirect-pop">
+                        {REDIRECT_TO.map((target) => (
+                          <button key={target.id} type="button" onClick={() => sendTo(item, target.id)}>
+                            {target.label}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="support-board">
+        <div className="support-work-bar">
+          {canRedirect ? (
+            <div className="support-switch">
+              {PEOPLE.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={person === item.id ? 'is-active' : ''}
+                  onClick={() => setPerson(item.id)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div />
+          )}
+          <div className="support-planfact">
+            <button type="button" className={sheet === 'plan' ? 'is-active' : ''} onClick={() => chooseSheet('plan')}>
+              <span>План</span>
+              <b>{planCount}</b>
+            </button>
+            <button type="button" className={sheet === 'fact' ? 'is-active' : ''} onClick={() => chooseSheet('fact')}>
+              <span>Факт</span>
+              <b>{factCount}</b>
+            </button>
+          </div>
+        </div>
+        <div className="support-table-wrap">
+          <table className="support-table support-table-work">
+            <thead>
+              <tr>
+                <th>Тема</th>
+                <th>Описание</th>
+                <th>От кого</th>
+                <th>У кого в работе</th>
+                <th>Дата поступления</th>
+                <th>Срок</th>
+                <th>Приоритет</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr>
+                  <td colSpan={7} className="support-empty">
+                    Загружаем заявки…
+                  </td>
+                </tr>
+              ) : null}
+              {!loading && register.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="support-empty">
+                    {sheet === 'fact' ? 'Выполненных заявок нет' : sheet === 'plan' ? 'Заявок нет' : 'В работе ничего нет'}
+                  </td>
+                </tr>
+              ) : null}
+              {register.map((item) => (
+                <tr key={item.id}>
+                  <td>
+                    <button type="button" className="support-subject" onClick={() => onOpenThread(toThread(item))}>
+                      {item.subject || 'Без темы'}
+                    </button>
+                  </td>
+                  <td className="support-clip">{item.preview || '—'}</td>
+                  <td>{item.authorFio || 'Сотрудник'}</td>
+                  <td>{holderLabel(item)}</td>
+                  <td>{formatWhen(item.queuedAt)}</td>
+                  <td>{item.dueOn ? formatDueDate(item.dueOn) : '—'}</td>
+                  <td>
+                    <span className={`support-priority is-${item.priority || 'low'}`}>{priorityLabel(item.priority)}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  )
+}
+
 export function SupportDeskPage({
   me,
   onOpenThread
@@ -67,7 +349,6 @@ export function SupportDeskPage({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [pendingId, setPendingId] = useState('')
-  const [now, setNow] = useState(() => Date.now())
 
   async function load(): Promise<SupportTicketItem[]> {
     const rows = await api.listSupportTickets('all')
@@ -88,11 +369,9 @@ export function SupportDeskPage({
     const timer = window.setInterval(() => {
       void load().catch(() => undefined)
     }, 12000)
-    const clock = window.setInterval(() => setNow(Date.now()), 30000)
     return () => {
       alive = false
       window.clearInterval(timer)
-      window.clearInterval(clock)
     }
   }, [])
 
@@ -123,118 +402,16 @@ export function SupportDeskPage({
     }
   }
 
-  const viewerIsDefault = isDefaultSupportAssignee(me.fio)
-
   return (
-    <div className="support-desk">
-      <div>
-        <h1 className="page-title">Поддержка</h1>
-        <p className="support-desk-lead">
-          {viewerIsDefault
-            ? 'Общая очередь. Заявку можно забрать себе или перенаправить.'
-            : 'Общая очередь. Заявку можно забрать себе.'}
-        </p>
-      </div>
-      {error ? <div className="support-desk-error">{error}</div> : null}
-      <div className="support-desk-cols">
-        {COLUMNS.map((column) => {
-          const rows = items.filter((item) => item.category === column.id)
-          return (
-            <section key={column.id} className="support-column">
-              <h2>
-                {column.title}
-                <span>{rows.length}</span>
-              </h2>
-              {loading ? <p className="support-empty">Загружаем заявки…</p> : null}
-              {!loading && rows.length === 0 ? <p className="support-empty">Заявок нет</p> : null}
-              {rows.map((item) => {
-                const waiting = item.status === 'queued' || !item.status
-                const inWork = item.status === 'assigned'
-                const redirectTargets: { id: 'self' | 'kartashova' | 'zhalybin'; label: string }[] = []
-                if (viewerIsDefault && (waiting || inWork)) {
-                  if (inWork && item.assignedTo !== me.id) redirectTargets.push({ id: 'self', label: 'Себе' })
-                  if (!isKartashova(item.assigneeFio)) redirectTargets.push({ id: 'kartashova', label: 'Карташовой' })
-                  if (!isZhalybin(item.assigneeFio)) redirectTargets.push({ id: 'zhalybin', label: 'Жалыбину' })
-                }
-                return (
-                  <article key={item.id} className="support-card">
-                    <h3>{item.subject || item.authorFio || 'Заявка'}</h3>
-                    <p>{item.authorFio || 'Сотрудник'}</p>
-                    {item.preview ? <p>{item.preview}</p> : null}
-                    <div className="support-card-meta">{ticketMeta(item, now)}</div>
-                    <div className="support-desk-actions">
-                      {waiting ? (
-                        <button
-                          type="button"
-                          className="btn-primary support-action"
-                          disabled={pendingId === item.id}
-                          onClick={() =>
-                            void run(
-                              item,
-                              () => api.claimSupportTicket(item.id),
-                              (row) => row?.status === 'assigned' && row.assignedTo === me.id
-                            )
-                          }
-                        >
-                          Забрать себе
-                        </button>
-                      ) : null}
-                      {(waiting || inWork) && redirectTargets.length > 0 ? (
-                        <select
-                          className="support-redirect"
-                          value=""
-                          disabled={pendingId === item.id}
-                          aria-label="Перенаправить"
-                          onChange={(event) => {
-                            const target = event.target.value as 'self' | 'kartashova' | 'zhalybin'
-                            if (!target) return
-                            void run(
-                              item,
-                              () => api.assignSupportTicket(item.id, target),
-                              (row) =>
-                                target === 'self'
-                                  ? row?.assignedTo === me.id
-                                  : target === 'kartashova'
-                                    ? isKartashova(row?.assigneeFio || '')
-                                    : isZhalybin(row?.assigneeFio || '')
-                            )
-                          }}
-                        >
-                          <option value="">Перенаправить</option>
-                          {redirectTargets.map((target) => (
-                            <option key={target.id} value={target.id}>
-                              {target.label}
-                            </option>
-                          ))}
-                        </select>
-                      ) : null}
-                      <button type="button" className="btn-ghost-dark support-action" onClick={() => onOpenThread(toThread(item))}>
-                        Открыть
-                      </button>
-                      {inWork ? (
-                        <button
-                          type="button"
-                          className="btn-ghost support-action"
-                          disabled={pendingId === item.id}
-                          onClick={() =>
-                            void run(
-                              item,
-                              () => api.completeSupportTicket(item.id),
-                              (row) => row?.status === 'done'
-                            )
-                          }
-                        >
-                          Выполнено
-                        </button>
-                      ) : null}
-                    </div>
-                  </article>
-                )
-              })}
-            </section>
-          )
-        })}
-      </div>
-    </div>
+    <ManagerDesk
+      me={me}
+      canRedirect={isSupportLead(me)}
+      items={items}
+      loading={loading}
+      error={error}
+      pendingId={pendingId}
+      run={run}
+      onOpenThread={onOpenThread}
+    />
   )
 }

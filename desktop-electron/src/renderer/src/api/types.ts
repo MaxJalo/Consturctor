@@ -653,6 +653,7 @@ export interface SupportTicketItem {
   status: string
   category: '' | 'wish' | 'bug'
   subject: string
+  priority: string
   assignedTo: string
   assigneeFio: string
   assignedAt: string
@@ -661,6 +662,7 @@ export interface SupportTicketItem {
   authorPosition: string
   preview: string
   queuedAt: string
+  dueOn: string
 }
 
 export interface ChatAttachment {

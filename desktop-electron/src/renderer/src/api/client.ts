@@ -367,6 +367,7 @@ function parseSupportTicket(value: unknown): SupportTicketItem {
     status: String(data.status ?? ''),
     category,
     subject: String(data.subject ?? ''),
+    priority: String(data.priority ?? ''),
     assignedTo: assigned == null ? '' : String(assigned),
     assigneeFio: data.assigneeFio == null && data.assignee_fio == null ? '' : String(data.assigneeFio ?? data.assignee_fio),
     assignedAt: data.assignedAt == null && data.assigned_at == null ? '' : String(data.assignedAt ?? data.assigned_at),
@@ -374,7 +375,8 @@ function parseSupportTicket(value: unknown): SupportTicketItem {
     authorFio: String(data.authorFio ?? data.author_fio ?? ''),
     authorPosition: String(data.authorPosition ?? data.author_position ?? ''),
     preview: String(data.preview ?? ''),
-    queuedAt: data.queuedAt == null && data.queued_at == null ? '' : String(data.queuedAt ?? data.queued_at)
+    queuedAt: data.queuedAt == null && data.queued_at == null ? '' : String(data.queuedAt ?? data.queued_at),
+    dueOn: data.dueOn == null && data.due_on == null ? '' : String(data.dueOn ?? data.due_on)
   }
 }
 
@@ -2252,8 +2254,8 @@ export class ApiClient {
     await this.chatCommand({ type: 'ticket_done', ticket_id: ticketId })
   }
 
-  async confirmSupportTicket(ticketId: string): Promise<void> {
-    await this.chatCommand({ type: 'ticket_confirm', ticket_id: ticketId })
+  async rejectSupportTicket(ticketId: string): Promise<void> {
+    await this.chatCommand({ type: 'ticket_reject', ticket_id: ticketId })
   }
 
   async listChatThreads(search = ''): Promise<ChatThread[]> {

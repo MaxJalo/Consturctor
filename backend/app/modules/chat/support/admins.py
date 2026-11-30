@@ -1,7 +1,12 @@
-"""Администраторы технической поддержки конструктора.
+"""Роли технической поддержки конструктора по структуре 1С.
 
-Вкладка «Поддержка» и очередь заявок доступны только этим сотрудникам.
-Фамилия Мангсарян в справочнике встречается в двух написаниях.
+Руководитель сектора ИИ (сейчас Мангсарян) — и исполнитель, и руководитель:
+заявку берёт себе и может перенаправить промпт-инженерам.
+Промпт-инженеры сектора (сейчас Карташова и Жалыбин) — исполнители:
+заявку только забирают себе.
+
+Если должность в справочнике пустая, тех же людей узнаём по ФИО.
+Фамилия Мангсарян встречается в двух написаниях.
 """
 
 from __future__ import annotations
@@ -42,6 +47,41 @@ def is_named_support_admin(fio: str) -> bool:
 def is_default_assignee(fio: str) -> bool:
     parts = set(fio_key(fio).split())
     return "давид" in parts and bool({"мангсарян", "мангасарян"} & parts)
+
+
+def is_sector_head_position(position: str) -> bool:
+    """Руководитель сектора ИИ."""
+    text = fio_key(position)
+    tokens = set(text.split())
+    return "руководитель" in tokens and "сектор" in text and ("ии" in tokens or "искусствен" in text)
+
+
+def is_prompt_engineer_position(position: str) -> bool:
+    text = fio_key(position)
+    return "промпт" in text and "инжен" in text
+
+
+def is_support_lead(user: AppUser | None) -> bool:
+    """Может и выполнить заявку, и перенаправить её подчинённым."""
+    if user is None:
+        return False
+    if is_sector_head_position(getattr(user, "position", "") or ""):
+        return True
+    return is_default_assignee(getattr(user, "fio", "") or "")
+
+
+def is_support_executor(user: AppUser | None) -> bool:
+    """Промпт-инженер: берёт заявку себе и не переназначает."""
+    if user is None:
+        return False
+    if is_prompt_engineer_position(getattr(user, "position", "") or ""):
+        return True
+    fio = getattr(user, "fio", "") or ""
+    return is_kartashova(fio) or is_zhalybin(fio)
+
+
+def is_support_staff(user: AppUser | None) -> bool:
+    return is_support_lead(user) or is_support_executor(user)
 
 
 def is_kartashova(fio: str) -> bool:
@@ -104,12 +144,14 @@ def support_admin_ids(db: Session) -> list[str]:
                 AppUser.fio.ilike("%Мангасарян%"),
                 AppUser.fio.ilike("%Карташова%"),
                 AppUser.fio.ilike("%Жалыбин%"),
+                AppUser.position.ilike("%промпт%"),
+                AppUser.position.ilike("%руководитель сектора%"),
             )
         )
     ).scalars().all()
     ids: list[str] = []
     for row in rows:
-        if row.is_support or is_named_support_admin(row.fio):
+        if row.is_support or is_support_staff(row):
             if row.id not in ids:
                 ids.append(row.id)
     return ids
@@ -128,7 +170,7 @@ def default_support_assignee_id(db: Session) -> str | None:
 
 
 def grant_support_admin_flags(db: Session) -> bool:
-    """Отмечает трёх администраторов, если они уже есть в справочнике."""
+    """Отмечает руководителя сектора ИИ и промпт-инженеров, если они уже есть в справочнике."""
     rows = db.execute(
         select(AppUser).where(
             or_(
@@ -136,12 +178,14 @@ def grant_support_admin_flags(db: Session) -> bool:
                 AppUser.fio.ilike("%Мангасарян%"),
                 AppUser.fio.ilike("%Карташова%"),
                 AppUser.fio.ilike("%Жалыбин%"),
+                AppUser.position.ilike("%промпт%"),
+                AppUser.position.ilike("%руководитель сектора%"),
             )
         )
     ).scalars().all()
     changed = False
     for row in rows:
-        if is_named_support_admin(row.fio) and not row.is_support:
+        if is_support_staff(row) and not row.is_support:
             row.is_support = True
             changed = True
     return changed
