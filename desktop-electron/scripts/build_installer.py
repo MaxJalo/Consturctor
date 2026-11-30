@@ -415,6 +415,7 @@ def verify_embedded_python(python_exe: Path) -> None:
             str(python_exe),
             "-c",
             "import inspect, psutil, fastapi, uvicorn, httpx, pydantic, pydantic_settings, python_socks, websockets; "
+            "import dotenv, sqlalchemy, psycopg, structlog, exchangelib, openpyxl, docx, fitz, requests; "
             "from websockets.asyncio.client import connect_socks_proxy; "
             "src = inspect.getsource(connect_socks_proxy); "
             "assert 'python-socks is required' not in src, 'websockets has no SOCKS support'",
@@ -537,10 +538,23 @@ def verify_packaged_resources() -> None:
     gemini = read_env_value(env_path, "GEMINI_API_KEY")
     if len(gemini) < 20:
         raise RuntimeError(f"packaged desktop/.env is missing GEMINI_API_KEY: {env_path}")
-    sdk = resources / "agent-platform" / "platform" / "internal" / "onec-chat" / "node_modules" / "@cursor" / "sdk"
-    if not sdk.is_dir():
-        raise RuntimeError(f"packaged 1C chat runner is missing @cursor/sdk: {sdk}")
-    print(f"packaged runtime ok: psutil, python-socks, CURSOR_API_KEY, GEMINI_API_KEY, onec-chat sdk in {resources}", flush=True)
+    platform = resources / "agent-platform" / "platform"
+    runners = [
+        folder
+        for group in ("configs", "internal")
+        for folder in sorted((platform / group).glob("*"))
+        if (folder / "package.json").is_file()
+    ]
+    if not runners:
+        raise RuntimeError(f"packaged agent platform has no configs: {platform}")
+    for folder in [*runners, resources / "desktop" / "sdk-agent"]:
+        entry = folder / "node_modules" / "@cursor" / "sdk" / "dist" / "esm" / "index.js"
+        if not entry.is_file():
+            raise RuntimeError(f"packaged runner is missing @cursor/sdk: {entry}")
+    print(
+        f"packaged runtime ok: CURSOR_API_KEY, GEMINI_API_KEY, @cursor/sdk in {len(runners) + 1} runners, {resources}",
+        flush=True,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
