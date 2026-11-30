@@ -3187,6 +3187,14 @@ export class ApiClient {
     return parsePositionKpiBuild(data ?? {})
   }
 
+  async getPsdAssignments(): Promise<{ fileName: string; assignments: Record<string, unknown>[] }> {
+    const data = await this.request<Record<string, unknown>>('GET', '/api/v1/workplace/psd-assignments')
+    const assignments = Array.isArray(data.assignments)
+      ? data.assignments.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+      : []
+    return { fileName: String(data.file_name || '').trim(), assignments }
+  }
+
   async getWorkplaceKpi(params: { from?: string; to?: string } = {}): Promise<import('../workplace/workplaceKpiTypes').WorkplaceKpiDashboard> {
     const { parseWorkplaceKpiDashboard } = await import('../workplace/workplaceKpiTypes')
     const data = await this.request<Record<string, unknown>>('GET', '/api/v1/workplace/kpi', {
