@@ -186,6 +186,31 @@ class Settings(BaseSettings):
     asr_gpu_timeout_sec: float = 3600.0
 
 
+def _dotenv_value(path: Path, name: str) -> str:
+    if not path.is_file():
+        return ""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    prefix = f"{name}="
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#") or not line.startswith(prefix):
+            continue
+        value = line[len(prefix) :].strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
+            value = value[1:-1]
+        return value.strip()
+    return ""
+
+
+def effective_cursor_api_key() -> str:
+    """Ключ Cursor из desktop/.env. Ключ в backend/.env этот API уже отклоняет."""
+    desktop = _dotenv_value(BACKEND_ROOT.parent / "desktop" / ".env", "CURSOR_API_KEY")
+    return desktop or (settings.cursor_api_key or "").strip()
+
+
 settings = Settings()
 settings.chat_storage_dir.mkdir(parents=True, exist_ok=True)
 settings.avatar_storage_dir.mkdir(parents=True, exist_ok=True)

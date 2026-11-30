@@ -59,7 +59,11 @@
         display: flex;
         flex-direction: column;
         line-height: 1.25;
-        cursor: pointer;
+        cursor: grab;
+      }
+      .badge.dragging,
+      .badge.dragging .text {
+        cursor: grabbing;
       }
       .title {
         font-size: 13px;
@@ -114,12 +118,83 @@
       .badge.paused .resume-icon {
         display: block;
       }
+      .badge.asking {
+        flex-direction: column;
+        align-items: stretch;
+        justify-content: center;
+        gap: 0;
+        padding: 14px 14px 12px;
+        border-radius: 16px;
+      }
+      .badge.asking .dot,
+      .badge.asking .text,
+      .badge.asking .actions {
+        display: none;
+      }
+      .away {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        width: 100%;
+      }
+      .away[hidden] {
+        display: none;
+      }
+      .away label {
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1.2;
+        color: rgba(255, 255, 255, 0.92);
+      }
+      .away input {
+        box-sizing: border-box;
+        width: 100%;
+        height: 38px;
+        margin: 0;
+        padding: 0 12px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.08);
+        color: #fff;
+        font: inherit;
+        font-size: 13px;
+        font-weight: 400;
+        user-select: text;
+      }
+      .away input::placeholder {
+        color: rgba(255, 255, 255, 0.42);
+      }
+      .away input:focus {
+        outline: none;
+        border-color: rgba(255, 255, 255, 0.45);
+        background: rgba(255, 255, 255, 0.12);
+      }
+      .away-actions {
+        display: flex;
+        gap: 8px;
+      }
+      .away-actions button {
+        flex: 1;
+        width: auto;
+        height: 34px;
+        padding: 0 12px;
+        border-radius: 10px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .away-actions .ok {
+        background: rgba(255, 255, 255, 0.22);
+        color: #fff;
+      }
+      .away-actions .ok:hover:not(:disabled) {
+        background: rgba(255, 255, 255, 0.32);
+      }
     </style>
   </head>
   <body>
     <div class="badge idle" id="badge">
       <span class="dot"></span>
-      <div class="text" id="open" title="Открыть Конструктор">
+      <div class="text" id="open" title="Потяните, чтобы передвинуть. Нажмите, чтобы открыть Конструктор">
         <span class="title" id="title">Видео экрана</span>
         <span class="hint" id="hint">Конструктор</span>
       </div>
@@ -132,6 +207,14 @@
           <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" /></svg>
         </button>
       </div>
+      <form class="away" id="away" hidden>
+        <label for="away-text">Куда отлучаетесь?</label>
+        <input id="away-text" type="text" maxlength="300" autocomplete="off" placeholder="На обед, к коллеге, в другой кабинет" />
+        <div class="away-actions">
+          <button type="button" id="away-cancel">Отмена</button>
+          <button type="submit" class="ok" id="away-ok">На паузу</button>
+        </div>
+      </form>
     </div>
     <script type="module" src="/screenwatch/badge.js"></script>
   </body>

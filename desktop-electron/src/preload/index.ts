@@ -13,6 +13,7 @@ export interface ScreenWatchStatus {
   recording: boolean
   paused: boolean
   pausedAt: number
+  pausedComment: string
   locked: boolean
   day: string
   daysTotal: number
@@ -261,6 +262,16 @@ const api = {
     failed: (reason: string): Promise<{ ok: boolean }> => ipcRenderer.invoke('observe:failed', reason),
     close: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('observe:close'),
     resize: (height: number): Promise<{ ok: boolean }> => ipcRenderer.invoke('observe:resize', height),
+    bounds: (): Promise<{ x: number; y: number; width: number; height: number } | null> =>
+      ipcRenderer.invoke('observe:bounds'),
+    moveTo: (x: number, y: number): Promise<{ ok: boolean }> => ipcRenderer.invoke('observe:moveTo', x, y),
+    dragStart: (): Promise<{ ok: boolean; id: number }> => ipcRenderer.invoke('observe:dragStart'),
+    dragEnd: (id: number): Promise<{ moved: boolean }> => ipcRenderer.invoke('observe:dragEnd', id),
+    onDragEnded: (callback: () => void): (() => void) => {
+      const listener = (): void => callback()
+      ipcRenderer.on('observe:dragEnded', listener)
+      return () => ipcRenderer.removeListener('observe:dragEnded', listener)
+    },
     showMain: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('observe:showMain')
   },
   screenWatch: {
@@ -273,10 +284,30 @@ const api = {
     }): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:arm', payload),
     disarm: (campaignId?: string): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:disarm', campaignId),
     status: (): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:status'),
-    pause: (on: boolean): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:pause', on),
+    pause: (on: boolean, comment = ''): Promise<ScreenWatchStatus> =>
+      ipcRenderer.invoke('screenWatch:pause', on, comment),
+    /** Развернуть плашку, чтобы написать, куда сотрудник отлучается. */
+    pausePrompt: (open: boolean): Promise<{ ok: boolean }> => ipcRenderer.invoke('screenWatch:pausePrompt', open),
+    onAskPause: (callback: () => void): (() => void) => {
+      const listener = (): void => callback()
+      ipcRenderer.on('screenWatch:askPause', listener)
+      return () => {
+        ipcRenderer.removeListener('screenWatch:askPause', listener)
+      }
+    },
     /** Остановить наблюдение с подтверждением — из плашки записи. */
     stop: (): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:stop'),
     openMain: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('screenWatch:openMain'),
+    bounds: (): Promise<{ x: number; y: number; width: number; height: number } | null> =>
+      ipcRenderer.invoke('screenWatch:bounds'),
+    moveTo: (x: number, y: number): Promise<{ ok: boolean }> => ipcRenderer.invoke('screenWatch:moveTo', x, y),
+    dragStart: (): Promise<{ ok: boolean; id: number }> => ipcRenderer.invoke('screenWatch:dragStart'),
+    dragEnd: (id: number): Promise<{ moved: boolean }> => ipcRenderer.invoke('screenWatch:dragEnd', id),
+    onDragEnded: (callback: () => void): (() => void) => {
+      const listener = (): void => callback()
+      ipcRenderer.on('screenWatch:dragEnded', listener)
+      return () => ipcRenderer.removeListener('screenWatch:dragEnded', listener)
+    },
     onStatus: (callback: (payload: ScreenWatchStatus) => void): (() => void) => {
       const listener = (_event: unknown, payload: ScreenWatchStatus): void => callback(payload)
       ipcRenderer.on('screenWatch:status', listener)
@@ -286,11 +317,14 @@ const api = {
     },
     recorderInit: (): Promise<{
       sourceId: string
+      screens: { id: string; bounds: { x: number; y: number; width: number; height: number }; scaleFactor: number; primary: boolean }[]
       fps: number
       bitrate: number
       fragmentMs: number
       maxWidth: number
       maxHeight: number
+      compositeMaxWidth: number
+      compositeMaxHeight: number
     } | null> => ipcRenderer.invoke('screenWatch:recorderInit'),
     fragment: (data: ArrayBuffer, meta: { startedAt: number; durationMs: number; mime: string }): Promise<{ ok: boolean }> =>
       ipcRenderer.invoke('screenWatch:fragment', data, meta),

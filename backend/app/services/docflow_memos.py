@@ -38,32 +38,6 @@ _DIRECTIONS = {
     "РевизионнаяКомиссия": "Ревизионная комиссия",
 }
 _STATUSES = {"НеСогласована": "Не согласована", "Согласована": "Согласована"}
-_CARD_LABELS = {
-    "Number": "Номер",
-    "Date": "Дата",
-    "Posted": "Проведена",
-    "Статус": "Статус",
-    "ТемаСлужебнойЗаписки": "Тема",
-    "ТемаСовещания": "Тема совещания",
-    "Направление": "Направление",
-    "Ответственный": "От кого",
-    "Подразделение": "Подразделение",
-    "Организация": "Организация",
-    "ГрифДоступа": "Гриф доступа",
-    "Приоритет": "Приоритет",
-    "Проект": "Проект",
-    "ИсполнительУД": "Исполнитель УД",
-    "СрокИсполнения": "Срок исполнения",
-    "ДатаИсполненияУД": "Дата исполнения УД",
-    "БизнесПроцессСтартован": "Согласование запущено",
-    "УтвержденоНачальникомУД": "Утверждено начальником УД",
-    "КоличествоПереносов": "Переносов срока",
-    "ИсторияПереносов": "История переносов",
-    "Комментарий": "Комментарий",
-    "ДатаПроведенияСовещания": "Дата совещания",
-    "МестоПроведенияСовещания": "Место совещания",
-    "ТекстСлужебнойЗаписки": "Текст",
-}
 
 
 class DocflowMemoError(RuntimeError):
@@ -101,21 +75,29 @@ def _nav_name(row: dict[str, Any], nav: str) -> str:
     return ""
 
 
-_subject_names: dict[str, str] = {}
+_theme_cache: dict[str, tuple[str, str]] = {}
+
+
+def _theme_meta(row: dict[str, Any]) -> tuple[str, str]:
+    """Название темы и предопределённое имя. Тема бывает строкой или ссылкой."""
+    raw = str(row.get("ТемаСлужебнойЗаписки") or "").strip()
+    if raw and _GUID_RE.match(raw) and raw != _EMPTY_GUID:
+        if raw not in _theme_cache:
+            try:
+                data = _odata(
+                    "Catalog_ТД_ТемыСлужебныхЗаписок"
+                    f"(guid'{raw}')?$format=json&$select=Description,PredefinedDataName"
+                )
+                _theme_cache[raw] = (_text(data.get("Description")), _text(data.get("PredefinedDataName")))
+            except DocflowMemoError:
+                _theme_cache[raw] = ("", "")
+        description, predefined = _theme_cache[raw]
+        return description or _text(row.get("ТемаСовещания")), predefined
+    return _text(raw) or _text(row.get("ТемаСовещания")), ""
 
 
 def _subject(row: dict[str, Any]) -> str:
-    """Тема бывает строкой или ссылкой на Catalog_ТД_ТемыСлужебныхЗаписок."""
-    raw = str(row.get("ТемаСлужебнойЗаписки") or "").strip()
-    if raw and _GUID_RE.match(raw) and raw != _EMPTY_GUID:
-        if raw not in _subject_names:
-            try:
-                data = _odata(f"Catalog_ТД_ТемыСлужебныхЗаписок(guid'{raw}')?$format=json&$select=Description")
-                _subject_names[raw] = _text(data.get("Description"))
-            except DocflowMemoError:
-                _subject_names[raw] = ""
-        return _subject_names[raw] or _text(row.get("ТемаСовещания"))
-    return _text(raw) or _text(row.get("ТемаСовещания"))
+    return _theme_meta(row)[0]
 
 
 def _bool(value: Any) -> bool:
@@ -225,30 +207,38 @@ def list_memos(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _card_fields(row: dict[str, Any]) -> list[dict[str, str]]:
-    fields: list[dict[str, str]] = []
-    for key, label in _CARD_LABELS.items():
-        if key in _CARD_NAVS:
-            value = _nav_name(row, key)
-        else:
-            raw = row.get(key)
-            if isinstance(raw, bool) or str(raw).strip().lower() in {"true", "false"}:
-                value = "Да" if _bool(raw) else ""
-            else:
-                value = _text(raw)
-        if key == "ТекстСлужебнойЗаписки":
-            value = _strip_html(value)
-        if key == "ТемаСлужебнойЗаписки":
-            value = _subject(row)
-        if key == "Статус":
-            value = _STATUSES.get(value, value)
-        if key == "Направление":
-            value = _DIRECTIONS.get(value, value)
-        if key in {"КоличествоПереносов"} and value in {"0", ""}:
-            value = ""
-        if value:
-            fields.append({"key": key, "label": label, "value": value})
-    return fields
+def _load_entity_names(entity: str, keys: set[str]) -> dict[str, str]:
+    names: dict[str, str] = {}
+    pending = [key for key in sorted(keys) if _GUID_RE.match(key)]
+    select = "Ref_Key,Number" if entity.startswith("Document_") else "Ref_Key,Description"
+    for offset in range(0, len(pending), 12):
+        chunk = pending[offset : offset + 12]
+        filt = " or ".join(f"Ref_Key eq guid'{key}'" for key in chunk)
+        try:
+            rows = _odata(
+                f"{entity}?$format=json&$filter={_q(filt)}&$select={select}"
+            ).get("value") or []
+        except DocflowMemoError as exc:
+            logger.warning("memo names %s failed: %s", entity, exc)
+            continue
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            number = _text(item.get("Number"))
+            label = f"№ {number}" if number else _text(item.get("Description"))
+            if label:
+                names[_text(item.get("Ref_Key"))] = label
+    return names
+
+
+def _presentation(row: dict[str, Any]) -> dict[str, Any]:
+    from app.services.docflow_memo_view import memo_ref_buckets, present_memo
+
+    description, predefined = _theme_meta(row)
+    names: dict[str, str] = {}
+    for entity, keys in memo_ref_buckets(row, description=description, predefined=predefined).items():
+        names.update(_load_entity_names(entity, keys))
+    return present_memo(row, names, description=description, predefined=predefined)
 
 
 def _erp_tasks(ref: str) -> list[dict[str, Any]]:
@@ -340,6 +330,8 @@ def memo_card(args: dict[str, Any]) -> dict[str, Any]:
     tasks.sort(key=lambda task: task.get("begin") or "")
     status = _text(row.get("Статус"))
     executed = sum(1 for task in tasks if task.get("executed"))
+    view = _presentation(row)
+    flat = [field for section in view["sections"] for field in section["fields"]]
     return {
         "summary": f"Служебная записка {number}",
         "memo": {
@@ -352,7 +344,10 @@ def memo_card(args: dict[str, Any]) -> dict[str, Any]:
             "posted": _bool(row.get("Posted")),
             "from_whom": _nav_name(row, "Ответственный"),
             "text": _strip_html(_text(row.get("ТекстСлужебнойЗаписки"))),
-            "fields": _card_fields(row),
+            "layout": view["layout"],
+            "sections": view["sections"],
+            "tables": view["tables"],
+            "fields": flat,
         },
         "tasks": tasks,
         "route": {

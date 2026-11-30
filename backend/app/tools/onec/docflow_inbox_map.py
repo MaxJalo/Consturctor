@@ -100,6 +100,8 @@ def map_inbox_row(row: dict[str, Any], *, fio: str) -> dict[str, Any]:
         "source": source_for_role(role),
         "ref_key": str(row.get("id") or "").strip(),
         "target_id": str(row.get("target_id") or "").strip(),
+        "target_name": target,
+        "target_type": str(row.get("target_type") or "").strip(),
         "step": step,
         "task_name": name,
         "importance": str(row.get("importance") or "").strip(),

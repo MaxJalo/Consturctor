@@ -1,7 +1,6 @@
 import {
   app,
   BrowserWindow,
-  desktopCapturer,
   dialog,
   Menu,
   nativeImage,
@@ -17,6 +16,8 @@ import { join } from 'node:path'
 import { pythonExe, scriptPath } from './inputWatcher'
 import { markBackgroundWindow } from './notifications'
 import { spawnHidden } from './spawnHidden'
+import { captureScreens } from './captureScreens'
+import { beginWindowDrag, endWindowDrag, isWindowDragging, prewarmWindowDrag } from './windowDrag'
 
 /**
  * «Видео экрана»: запись экрана в фоне фрагментами по 30 секунд.
@@ -33,6 +34,9 @@ const RECORD_FPS = 5
 const BITRATE = 1_500_000
 const MAX_WIDTH = 1920
 const MAX_HEIGHT = 1200
+// Several monitors share one frame. Keep each one large enough to read.
+const COMPOSITE_MAX_WIDTH = 3840
+const COMPOSITE_MAX_HEIGHT = 2160
 const UPLOAD_MS = 5_000
 const RETRY_MAX_MS = 5 * 60_000
 const UPLOAD_TIMEOUT_MS = 120_000
@@ -50,6 +54,7 @@ interface PauseSync {
   at: number
   day: string
   time: string
+  comment: string
 }
 
 interface Armed {
@@ -61,6 +66,8 @@ interface Armed {
   /** Пауза, которую поставил сотрудник. Переживает перезагрузку, пока он сам не продолжит. */
   paused: boolean
   pausedAt: number
+  /** Куда сотрудник отлучился. Пусто, пока запись идёт. */
+  pausedComment: string
   /** Нажатие паузы, которое ещё не дошло до сервера. */
   pauseSync: PauseSync | null
 }
@@ -90,6 +97,8 @@ export interface ScreenWatchStatus {
   /** Сотрудник поставил запись на паузу. */
   paused: boolean
   pausedAt: number
+  /** Куда сотрудник отлучился. */
+  pausedComment: string
   /** Экран заблокирован или компьютер спит. */
   locked: boolean
   day: string
@@ -137,6 +146,7 @@ const status: ScreenWatchStatus = {
   recording: false,
   paused: false,
   pausedAt: 0,
+  pausedComment: '',
   locked: false,
   day: '',
   daysTotal: 0,
@@ -188,9 +198,16 @@ function loadArmed(): Armed | null {
       days: Array.isArray(raw.days) ? raw.days.map(String) : [],
       paused: Boolean(raw.paused),
       pausedAt: Number(raw.pausedAt) || 0,
+      pausedComment: String(raw.pausedComment || ''),
       pauseSync:
         sync && typeof sync === 'object'
-          ? { paused: Boolean(sync.paused), at: Number(sync.at) || 0, day: String(sync.day || ''), time: String(sync.time || '') }
+          ? {
+              paused: Boolean(sync.paused),
+              at: Number(sync.at) || 0,
+              day: String(sync.day || ''),
+              time: String(sync.time || ''),
+              comment: String(sync.comment || '')
+            }
           : null
     }
   } catch {
@@ -249,6 +266,7 @@ function snapshot(): ScreenWatchStatus {
   status.days = armed?.days || []
   status.paused = Boolean(armed?.paused)
   status.pausedAt = armed?.paused ? armed.pausedAt : 0
+  status.pausedComment = armed?.paused ? armed.pausedComment : ''
   status.locked = locked
   status.queued = queueFiles().length
   return { ...status, days: [...status.days] }
@@ -267,11 +285,20 @@ function broadcast(): void {
 
 const BADGE_WIDTH = 300
 const BADGE_HEIGHT = 60
+const BADGE_PROMPT_WIDTH = 420
+const BADGE_PROMPT_HEIGHT = 168
 const BADGE_MARGIN = 12
+const COMMENT_LIMIT = 300
 
 let badge: BrowserWindow | null = null
 let badgeTimer: NodeJS.Timeout | null = null
 let badgeHooked = false
+let badgeFocusable = false
+/** Плашка развёрнута: сотрудник пишет, куда отлучается. */
+let pausePrompt = false
+let pausePromptFocused = false
+// Where the user left the plaque. Null until the first show, then kept across hide/show.
+let badgePos: { x: number; y: number } | null = null
 
 /** Пока сотрудник в самом Конструкторе, плашка не нужна: управление есть на странице, а угол занят меню. */
 function constructorInFront(): boolean {
@@ -287,25 +314,81 @@ function scheduleBadge(): void {
   }, 200)
 }
 
-function badgeBounds(): Electron.Rectangle {
+function badgeVisible(x: number, y: number): boolean {
+  return screen.getAllDisplays().some((display) => {
+    const area = display.workArea
+    const left = Math.max(x, area.x)
+    const top = Math.max(y, area.y)
+    const right = Math.min(x + BADGE_WIDTH, area.x + area.width)
+    const bottom = Math.min(y + BADGE_HEIGHT, area.y + area.height)
+    return right - left >= 48 && bottom - top >= 24
+  })
+}
+
+function compactOrigin(): { x: number; y: number } {
   const area = screen.getPrimaryDisplay().workArea
-  return {
+  const fallback = {
     x: area.x + BADGE_MARGIN,
-    y: area.y + area.height - BADGE_HEIGHT - BADGE_MARGIN,
-    width: BADGE_WIDTH,
-    height: BADGE_HEIGHT
+    y: area.y + area.height - BADGE_HEIGHT - BADGE_MARGIN
   }
+  const pos = badgePos && badgeVisible(badgePos.x, badgePos.y) ? badgePos : fallback
+  badgePos = { x: Math.round(pos.x), y: Math.round(pos.y) }
+  return badgePos
+}
+
+function settledBadgeBounds(pos: { x: number; y: number }): Electron.Rectangle {
+  const width = pausePrompt ? BADGE_PROMPT_WIDTH : BADGE_WIDTH
+  const height = pausePrompt ? BADGE_PROMPT_HEIGHT : BADGE_HEIGHT
+  const area = screen.getDisplayNearestPoint(pos).workArea
+  const x = Math.min(Math.max(pos.x, area.x), Math.max(area.x, area.x + area.width - width))
+  const rawY = pausePrompt ? pos.y + BADGE_HEIGHT - height : pos.y
+  const y = Math.min(Math.max(rawY, area.y), Math.max(area.y, area.y + area.height - height))
+  return { x: Math.round(x), y: Math.round(y), width, height }
+}
+
+function badgeBounds(): Electron.Rectangle {
+  return settledBadgeBounds(compactOrigin())
+}
+
+function moveBadgeTo(x: number, y: number): void {
+  if (!badge || badge.isDestroyed() || pausePrompt) return
+  const next = settledBadgeBounds({ x: Math.round(x), y: Math.round(y) })
+  badgePos = { x: next.x, y: next.y }
+  const current = badge.getBounds()
+  if (current.x !== next.x || current.y !== next.y || current.width !== next.width || current.height !== next.height) {
+    badge.setBounds(next)
+  }
+}
+
+let badgeTeardown = false
+
+function finishBadgeDrag(): void {
+  if (badgeTeardown || !badge || badge.isDestroyed()) return
+  updateBadge()
+}
+
+function endBadgeDrag(): void {
+  if (!badgeTeardown && badge && !badge.isDestroyed()) badge.webContents.send('screenWatch:dragEnded')
+  finishBadgeDrag()
+}
+
+function setBadgeFocusable(win: BrowserWindow, on: boolean): void {
+  if (badgeFocusable === on) return
+  badgeFocusable = on
+  if (win.isVisible()) win.hide()
+  win.setFocusable(on)
 }
 
 function ensureBadge(): BrowserWindow {
   if (badge && !badge.isDestroyed()) return badge
+  badgeFocusable = false
   const win = new BrowserWindow({
     ...badgeBounds(),
     show: false,
     frame: false,
     transparent: true,
     resizable: false,
-    movable: false,
+    movable: true,
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
@@ -321,8 +404,10 @@ function ensureBadge(): BrowserWindow {
     }
   })
   win.setAlwaysOnTop(true, 'screen-saver')
+  prewarmWindowDrag()
   markBackgroundWindow(win)
   win.on('closed', () => {
+    endWindowDrag(win)
     if (badge === win) badge = null
   })
   const devUrl = process.env['ELECTRON_RENDERER_URL']
@@ -335,25 +420,77 @@ function ensureBadge(): BrowserWindow {
 
 function updateBadge(): void {
   if (!armed || shuttingDown) {
+    pausePrompt = false
+    pausePromptFocused = false
     destroyBadge()
     return
   }
   const win = ensureBadge()
   if (win.webContents.isLoading()) return
-  if (constructorInFront()) {
+  if (constructorInFront() && !pausePrompt) {
+    if (isWindowDragging(win)) endWindowDrag(win)
+    pausePromptFocused = false
+    setBadgeFocusable(win, false)
     if (win.isVisible()) win.hide()
     return
   }
-  win.setBounds(badgeBounds())
+  const dragging = isWindowDragging(win)
+  if (!dragging) {
+    const next = badgeBounds()
+    const current = win.getBounds()
+    if (
+      !win.isVisible() ||
+      current.x !== next.x ||
+      current.y !== next.y ||
+      current.width !== next.width ||
+      current.height !== next.height
+    ) {
+      win.setBounds(next)
+    }
+  }
+  if (pausePrompt) {
+    setBadgeFocusable(win, true)
+    if (!win.isVisible()) win.show()
+    if (!dragging) win.moveTop()
+    if (!pausePromptFocused) {
+      pausePromptFocused = true
+      win.focus()
+      win.webContents.focus()
+    }
+    return
+  }
+  pausePromptFocused = false
+  setBadgeFocusable(win, false)
   if (!win.isVisible()) win.showInactive()
-  win.moveTop()
+  if (!dragging) win.moveTop()
+}
+
+/** Трей и плашка спрашивают, куда сотрудник отлучается, и только потом ставят паузу. */
+function showPausePrompt(): void {
+  if (!armed || armed.paused) return
+  pausePrompt = true
+  pausePromptFocused = false
+  const win = ensureBadge()
+  const send = (): void => {
+    if (!win.isDestroyed()) win.webContents.send('screenWatch:askPause')
+  }
+  if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send)
+  else send()
+  updateBadge()
 }
 
 function destroyBadge(): void {
+  if (badgeTeardown) return
+  badgeTeardown = true
   if (badgeTimer) clearTimeout(badgeTimer)
   badgeTimer = null
-  if (badge && !badge.isDestroyed()) badge.destroy()
+  const win = badge
+  if (win && !win.isDestroyed()) endWindowDrag(win)
+  if (win && !win.isDestroyed()) win.destroy()
   badge = null
+  badgePos = null
+  badgeFocusable = false
+  badgeTeardown = false
 }
 
 function hookBadge(): void {
@@ -389,7 +526,7 @@ function updateTray(): void {
       { type: 'separator' },
       armed?.paused
         ? { label: 'Продолжить запись', click: () => void setUserPause(false) }
-        : { label: 'Поставить запись на паузу', click: () => void setUserPause(true) },
+        : { label: 'Поставить запись на паузу', click: () => showPausePrompt() },
       { label: 'Остановить наблюдение…', click: () => void stopFromTray() },
       { type: 'separator' },
       { label: 'Открыть Конструктор', click: () => hooks?.showMain() }
@@ -484,11 +621,10 @@ function takeEvents(from: number, to: number): Record<string, unknown>[] {
 
 // ---------- окно записи ----------
 
-async function primarySource(): Promise<string> {
-  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } })
-  const primary = screen.getPrimaryDisplay()
-  const source = sources.find((item) => String(item.display_id) === String(primary.id)) || sources[0]
-  return source ? source.id : ''
+async function recordingSources(): Promise<{ sourceId: string; screens: Awaited<ReturnType<typeof captureScreens>> }> {
+  const screens = await captureScreens()
+  const primary = screens.find((item) => item.primary) || screens[0]
+  return { sourceId: primary ? primary.id : '', screens }
 }
 
 function openRecorder(): void {
@@ -585,6 +721,7 @@ interface ServerState {
   recording?: boolean
   paused?: boolean
   pausedAt?: number
+  pausedComment?: string
   finished?: boolean
   daysTotal?: number
   days?: string[]
@@ -600,6 +737,7 @@ function applyServer(data: ServerState): void {
   if (!armed.pauseSync && typeof data.paused === 'boolean') {
     armed.paused = data.paused
     armed.pausedAt = data.paused ? Number(data.pausedAt) || armed.pausedAt || Date.now() : 0
+    armed.pausedComment = data.paused ? String(data.pausedComment || '') : ''
   }
   saveArmed(armed)
 }
@@ -632,14 +770,27 @@ async function syncPause(): Promise<boolean> {
   }
 }
 
-async function setUserPause(on: boolean): Promise<ScreenWatchStatus> {
+function cleanComment(raw: string): string {
+  return raw.replace(/\s+/g, ' ').trim().slice(0, COMMENT_LIMIT)
+}
+
+async function setUserPause(on: boolean, comment = ''): Promise<ScreenWatchStatus> {
   if (!armed) return snapshot()
+  const note = cleanComment(comment)
   if (armed.paused !== on) {
     const now = new Date()
     armed.paused = on
     armed.pausedAt = on ? now.getTime() : 0
-    armed.pauseSync = { paused: on, at: now.getTime(), day: localDay(now), time: localTime(now) }
+    armed.pausedComment = on ? note : ''
+    armed.pauseSync = {
+      paused: on,
+      at: now.getTime(),
+      day: localDay(now),
+      time: localTime(now),
+      comment: on ? note : ''
+    }
     saveArmed(armed)
+    pausePrompt = false
     if (on) await closeRecorder()
     broadcast()
   }
@@ -1008,6 +1159,7 @@ export function registerScreenWatchIpc(handle: Handle): void {
       days: Array.isArray(body.days) ? body.days.map(String) : [],
       paused: false,
       pausedAt: 0,
+      pausedComment: '',
       pauseSync: null
     }
     saveArmed(armed)
@@ -1018,7 +1170,18 @@ export function registerScreenWatchIpc(handle: Handle): void {
     await evaluate()
     return snapshot()
   })
-  handle('screenWatch:pause', async (_evt: IpcMainInvokeEvent, on: boolean) => setUserPause(Boolean(on)))
+  handle('screenWatch:pause', async (_evt: IpcMainInvokeEvent, on: boolean, comment?: string) =>
+    setUserPause(Boolean(on), String(comment || ''))
+  )
+  handle('screenWatch:pausePrompt', (_evt: IpcMainInvokeEvent, open: boolean) => {
+    if (!armed || armed.paused || !open) pausePrompt = false
+    else {
+      pausePrompt = true
+      pausePromptFocused = false
+    }
+    updateBadge()
+    return { ok: true }
+  })
   handle('screenWatch:stop', async () => {
     await stopFromTray()
     return snapshot()
@@ -1027,6 +1190,27 @@ export function registerScreenWatchIpc(handle: Handle): void {
     hooks?.showMain()
     return { ok: true }
   })
+  handle('screenWatch:bounds', (evt: IpcMainInvokeEvent) =>
+    badge && !badge.isDestroyed() && evt.sender === badge.webContents ? badge.getBounds() : null
+  )
+  handle('screenWatch:moveTo', (evt: IpcMainInvokeEvent, x: number, y: number) => {
+    if (!badge || badge.isDestroyed() || evt.sender !== badge.webContents) return { ok: false }
+    const nx = Math.round(Number(x))
+    const ny = Math.round(Number(y))
+    if (!badgeVisible(nx, ny)) return { ok: false }
+    badgePos = { x: nx, y: ny }
+    badge.setBounds({ ...badge.getBounds(), x: nx, y: ny })
+    return { ok: true }
+  })
+  handle('screenWatch:dragStart', (evt: IpcMainInvokeEvent) => {
+    if (!badge || badge.isDestroyed() || evt.sender !== badge.webContents || pausePrompt) return { ok: false, id: 0 }
+    const id = beginWindowDrag(badge, (x, y) => moveBadgeTo(x, y), endBadgeDrag)
+    return { ok: true, id }
+  })
+  handle('screenWatch:dragEnd', (evt: IpcMainInvokeEvent, id: number) => {
+    if (!badge || badge.isDestroyed() || evt.sender !== badge.webContents) return { moved: false }
+    return endWindowDrag(badge, Number(id))
+  })
   handle('screenWatch:disarm', async (_evt: IpcMainInvokeEvent, campaignId?: string) => {
     if (armed && (!campaignId || armed.campaignId === campaignId)) await disarm()
     return snapshot()
@@ -1034,13 +1218,17 @@ export function registerScreenWatchIpc(handle: Handle): void {
   handle('screenWatch:status', () => snapshot())
   handle('screenWatch:recorderInit', async (evt: IpcMainInvokeEvent) => {
     if (!recorder || evt.sender !== recorder.webContents) return null
+    const sources = await recordingSources()
     return {
-      sourceId: await primarySource(),
+      sourceId: sources.sourceId,
+      screens: sources.screens,
       fps: RECORD_FPS,
       bitrate: BITRATE,
       fragmentMs: FRAGMENT_MS,
       maxWidth: MAX_WIDTH,
-      maxHeight: MAX_HEIGHT
+      maxHeight: MAX_HEIGHT,
+      compositeMaxWidth: COMPOSITE_MAX_WIDTH,
+      compositeMaxHeight: COMPOSITE_MAX_HEIGHT
     }
   })
   handle(

@@ -82,7 +82,7 @@ TURN_QUIET_MS = 12_000
 PAUSE_MS = 180_000
 UNANSWERED_MS = 180_000
 RELEVANCE_STALE_MS = 120_000
-MAX_SESSION_QUESTIONS = 15
+MAX_SESSION_QUESTIONS = 40
 MAX_FOLLOW_UPS = 2
 TRACK_MIN_MS = 6_000
 TRACK_PERIOD_MS = 15_000
@@ -93,9 +93,7 @@ STEMS_SAME = 0.5
 # Вопрос без ответа возвращается в очередь не раньше чем через 10 минут, после второго раза — пропущен.
 UNANSWERED_COOLDOWN_MS = 600_000
 MAX_UNANSWERED = 2
-# При завершении: не больше FINISH_BUDGET важных вопросов, без ответа за 5 минут — следующий.
-FINISH_BUDGET = 5
-FINISH_IMPORTANCE = 4
+# При завершении дозадаём всю очередь этого сеанса, без ответа за 5 минут — следующий.
 FINISH_UNANSWERED_MS = 300_000
 TRIAGE_TIMEOUT_S = 15
 REVIEW_TIMEOUT_S = 60
@@ -223,6 +221,7 @@ class Interviewer:
         urgency: float | None = None,
         status: str = WAITING,
         dedupe: bool = True,
+        blocking: bool = False,
     ) -> dict[str, Any] | None:
         text = text.strip()
         if not text:
@@ -245,6 +244,7 @@ class Interviewer:
             "ask_when": ask_when.strip(),
             "step": str(step or "").strip(),
             "importance": importance,
+            "blocking": bool(blocking) or importance >= 5,
             "urgency": round(_clamp(urgency if urgency is not None else importance / 5), 2),
             "status": status,
             "created": now_iso(),
@@ -342,7 +342,7 @@ class Interviewer:
 
     def add_screened(self, live: LiveSession, rows: list[dict[str, Any]], origin: str) -> list[str]:
         """Вопросы от моделей: сначала проверка на повтор по смыслу, потом в очередь."""
-        rows = [row for row in rows if isinstance(row, dict) and _text(row.get("text"))][:2]
+        rows = [row for row in rows if isinstance(row, dict) and _text(row.get("text"))][:4]
         if not rows:
             return []
         _, disc = self._snapshot(live)
@@ -371,6 +371,7 @@ class Interviewer:
                     ask_when=_text(row.get("ask_when")),
                     step=_text(row.get("step")),
                     importance=int(_num(row.get("importance"), 3)),
+                    blocking=bool(row.get("blocking")) or int(_num(row.get("importance"), 3)) >= 5,
                 )
                 if question:
                     added.append(question["id"])
@@ -653,7 +654,7 @@ class Interviewer:
         live.awaiting_moment = False
         if not candidates:
             return "Подходящего вопроса нет — молчу"
-        asked = sum(1 for q in questions if q.get("session") == live.id and q.get("asked_ms") and q["kind"] != "confirm")
+        asked = sum(1 for q in questions if q.get("session") == live.id and q.get("asked_ms") and q["kind"] == "question")
         if asked >= MAX_SESSION_QUESTIONS:
             return f"Лимит вопросов за сеанс ({MAX_SESSION_QUESTIONS}) — дальше только фиксирую"
         if now < live.paused_until_ms:
@@ -680,6 +681,9 @@ class Interviewer:
             )
             scored.append((parts["S"], question, parts, timing))
         scored.sort(key=lambda row: -row[0])
+        process_questions = [row for row in scored if row[1].get("kind") == "question"]
+        if process_questions:
+            scored = process_questions
         live.last_scores = {q["id"]: p for _, q, p, _ in scored[:5]}
         timely = [row for row in scored if row[3] >= TIMING_MIN and row[0] >= S_ASK]
         best_s, best, parts, timing = timely[0] if timely and scored[0][3] < TIMING_MIN else scored[0]
@@ -711,13 +715,12 @@ class Interviewer:
 
     @staticmethod
     def finish_pool(questions: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Что стоит дозадать при завершении: только важные вопросы о логике, которые не остались дважды без ответа."""
+        """При завершении записи задаём все вопросы сеанса, которые ещё не прозвучали."""
         pool = [
             q
             for q in questions
             if q["status"] in POOL
             and q["kind"] == "question"
-            and int(q.get("importance") or 3) >= FINISH_IMPORTANCE
             and int(q.get("times_asked") or 0) < 2
             and int(q.get("unanswered") or 0) < MAX_UNANSWERED
         ]
@@ -725,13 +728,13 @@ class Interviewer:
         return pool
 
     def _finish_tick(self, live: LiveSession, questions: list[dict[str, Any]], now: int) -> None:
-        """Сотрудник завершает: задаём оставшиеся важные вопросы подряд, затем сигналим о финализации."""
-        pool = self.finish_pool(questions)[: max(0, live.finish_left)]
+        """Сотрудник завершает: задаём оставшиеся вопросы подряд, затем сигналим о финализации."""
+        pool = self.finish_pool(questions)
         if not pool:
             if not live.finalized:
                 live.finalized = True
                 self.d._emit({"event": "finalize", "sessionId": live.id})
-            decision = "Все вопросы заданы — собираю инструкцию"
+            decision = "Все вопросы заданы — собираю предложения"
             if decision != live.decision:
                 live.decision = decision
                 self.d._emit({"event": "pool", "sessionId": live.id, "counts": self._counts(questions, {}), "decision": decision, "remaining": 0})

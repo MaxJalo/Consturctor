@@ -160,7 +160,9 @@ def test_pause_is_logged_and_stops_recording(db, monkeypatch):
     _today(monkeypatch, day)
     row, _ = campaigns.create(db, _auth(), 1)
     assert campaigns.start_day(db, row, day.isoformat())["recording"] is True
-    paused = campaigns.set_paused(db, row, True, source="recorder", day=day.isoformat(), local_time="11:20:00")
+    paused = campaigns.set_paused(
+        db, row, True, source="recorder", day=day.isoformat(), local_time="11:20:00", comment="  на обед  "
+    )
     assert paused["paused"] is True and paused["recording"] is False
     # Второе нажатие не открывает новую паузу.
     campaigns.set_paused(db, row, True, source="recorder", day=day.isoformat(), local_time="11:21:00")
@@ -169,7 +171,18 @@ def test_pause_is_logged_and_stops_recording(db, monkeypatch):
     assert resumed["paused"] is False and resumed["recording"] is True
     state = campaigns.state_out(db, row)
     assert state["paused"] is False
-    assert [(p["timeFrom"], p["timeTo"], p["endedBy"]) for p in state["pauses"]] == [("11:20:00", "11:35:00", "resume")]
+    assert [(p["timeFrom"], p["timeTo"], p["endedBy"], p["comment"]) for p in state["pauses"]] == [
+        ("11:20:00", "11:35:00", "resume", "на обед")
+    ]
+
+
+def test_pause_without_comment_is_allowed(db, monkeypatch):
+    day = date(2026, 11, 12)
+    _today(monkeypatch, day)
+    row, _ = campaigns.create(db, _auth(), 1)
+    paused = campaigns.set_paused(db, row, True, source="page", day=day.isoformat(), local_time="11:00:00", comment="   ")
+    assert paused["paused"] is True and paused["pausedComment"] == ""
+    assert db.query(ScreenWatchPause).one().comment == ""
 
 
 def test_paused_day_is_not_counted_and_stop_closes_the_pause(db, monkeypatch):
@@ -177,7 +190,7 @@ def test_paused_day_is_not_counted_and_stop_closes_the_pause(db, monkeypatch):
     _today(monkeypatch, first)
     row, _ = campaigns.create(db, _auth(), 2)
     campaigns.start_day(db, row, first.isoformat())
-    campaigns.set_paused(db, row, True, source="page")
+    campaigns.set_paused(db, row, True, source="page", comment="к руководителю")
     # Назавтра пауза ещё стоит — этот день в срок не входит.
     second = first + timedelta(days=1)
     _today(monkeypatch, second)
@@ -194,7 +207,7 @@ def test_pause_time_from_the_future_falls_back_to_server_time(db, monkeypatch):
     _today(monkeypatch, date(2026, 11, 12))
     row, _ = campaigns.create(db, _auth(), 1)
     future = int((campaigns._now() + timedelta(hours=3)).timestamp() * 1000)
-    campaigns.set_paused(db, row, True, source="recorder", at_ms=future)
+    campaigns.set_paused(db, row, True, source="recorder", at_ms=future, comment="в банк")
     pause = db.query(ScreenWatchPause).one()
     assert campaigns._utc(pause.started_at) <= campaigns._now()
 

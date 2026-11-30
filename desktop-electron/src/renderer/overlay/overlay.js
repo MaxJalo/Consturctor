@@ -129,6 +129,7 @@ const IDLE_FRAME_MS = 6000
 const FRAME_MAX_WIDTH = 1280
 // All monitors are stitched side by side into one recording no wider than this.
 const COMPOSITE_MAX_WIDTH = 2560
+const COMPOSITE_MAX_HEIGHT = 1440
 const EVENTS_MS = 2500
 const RECORD_FPS = 15
 const CHUNK_MS = 5000
@@ -222,6 +223,41 @@ function fit() {
     ipc.observe.resize(Math.ceil(bottom - top) + 24)
   })
 }
+
+// Drag the bar by anything except its buttons. The main process keeps this corner when the card grows.
+// Once capture is running, screenX in this window no longer follows the cursor, so the drag is tracked
+// from the OS cursor in the main process.
+function enableDrag(node) {
+  let gesture = 0
+  bridge.onDragEnded(() => node.classList.remove('dragging'))
+  node.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || (event.target instanceof Element && event.target.closest('button, textarea, input, a, select'))) return
+    event.preventDefault()
+    const mine = ++gesture
+    node.classList.add('dragging')
+    try {
+      node.setPointerCapture(event.pointerId)
+    } catch {
+      /* capture can fail while the screen is being recorded; the main process still tracks the cursor */
+    }
+    const started = bridge.dragStart()
+    const finish = () => {
+      node.removeEventListener('pointerup', finish)
+      node.removeEventListener('pointercancel', finish)
+      if (mine !== gesture) return
+      node.classList.remove('dragging')
+      void started
+        .then((res) => {
+          if (mine !== gesture || !res?.ok) return null
+          return bridge.dragEnd(res.id)
+        })
+        .catch(() => {})
+    }
+    node.addEventListener('pointerup', finish)
+    node.addEventListener('pointercancel', finish)
+  })
+}
+enableDrag($('#bar'))
 
 // Popups slide/fade in above the bar and animate out before the window shrinks.
 // A card hidden and shown again in one tick (next question) must not be hidden by the stale fade-out.
@@ -352,8 +388,8 @@ class LiveClient {
       }
       this.retries += 1
       const reason = event.reason ? `: ${event.reason}` : ''
-      // 4xxx — сервер передал отказ Gemini (ключ, регион, модель): повтор его не исправит.
-      const refused = !wasReady && event.code >= 4000
+      // 4503 — сеть не успела: повтор имеет смысл. Остальные 4xxx — отказ Gemini (ключ, регион, модель).
+      const refused = !wasReady && event.code >= 4000 && event.code !== 4503
       if (refused || this.retries > 6) {
         this.handlers.status(`Gemini недоступен${reason}`, 'bad')
         this.handlers.fatal(`Gemini Live закрыл соединение (код ${event.code})${reason}. Запись продолжается; вопросы по очереди и диалог в окне работают.`)
@@ -480,6 +516,11 @@ function speak(text) {
 
 // ---------- capture: screen recording, frames, microphone ----------
 
+function evenSize(value) {
+  const rounded = Math.max(2, Math.round(value))
+  return rounded - (rounded % 2)
+}
+
 function desktopCapture(sourceId) {
   return navigator.mediaDevices.getUserMedia({
     audio: false,
@@ -491,6 +532,15 @@ function desktopCapture(sourceId) {
       }
     }
   })
+}
+
+async function desktopCaptureRetry(sourceId) {
+  try {
+    return await desktopCapture(sourceId)
+  } catch {
+    await new Promise((resolve) => window.setTimeout(resolve, 400))
+    return desktopCapture(sourceId)
+  }
 }
 
 async function captureScreen() {
@@ -522,17 +572,17 @@ async function startComposite(screens) {
   const maxY = Math.max(...screens.map((s) => s.bounds.y + s.bounds.height))
   const totalW = Math.max(1, maxX - minX)
   const totalH = Math.max(1, maxY - minY)
-  const scale = Math.min(1, COMPOSITE_MAX_WIDTH / totalW)
+  const scale = Math.min(1, COMPOSITE_MAX_WIDTH / totalW, COMPOSITE_MAX_HEIGHT / totalH)
   const canvas = document.createElement('canvas')
-  canvas.width = Math.max(2, Math.round(totalW * scale))
-  canvas.height = Math.max(2, Math.round(totalH * scale))
+  canvas.width = evenSize(totalW * scale)
+  canvas.height = evenSize(totalH * scale)
   const ctx = canvas.getContext('2d')
 
   const tiles = []
   for (const scr of screens) {
     let stream
     try {
-      stream = await desktopCapture(scr.id)
+      stream = await desktopCaptureRetry(scr.id)
     } catch {
       continue
     }
@@ -551,6 +601,7 @@ async function startComposite(screens) {
     state.sources.push(stream)
   }
   if (!tiles.length) return false
+  state.compositeCount = tiles.length
 
   tiles[0].video.srcObject.getVideoTracks()[0].addEventListener('ended', () => stopAll())
   const draw = () => {
@@ -611,7 +662,12 @@ async function startCapture() {
   state.recorder.start(CHUNK_MS)
   state.started = Date.now()
   await ipc.rpc('session.recording', { sessionId: state.info.sessionId, startedMs: state.started })
-  if (screens.length > 1 && composed) note(`Запись охватывает все экраны: ${screens.length}.`)
+  if (screens.length > 1 && composed) {
+    const got = state.compositeCount || screens.length
+    note(got >= screens.length
+      ? `Запись охватывает все экраны: ${screens.length}.`
+      : `Запись охватывает ${got} из ${screens.length} экранов.`)
+  }
   if (state.mic) startMicStream()
 }
 
@@ -1400,8 +1456,7 @@ $('#stop').addEventListener('click', finishFlow)
 
 // «Стоп» = завершить: система сначала дозадаёт оставшиеся вопросы, затем собирает регламент.
 async function finishFlow() {
-  if (state.stopping) return
-  if (state.finishing) { finalizeNow(); return }
+  if (state.stopping || state.finishing) return
   if (state.paused) togglePause()
   $('#stop').disabled = true
   $('#stop').title = 'Проверяю, всё ли выяснено…'
@@ -1425,11 +1480,11 @@ async function finishFlow() {
 function setFinishing(remaining) {
   state.finishing = true
   $('#bar').classList.add('finishing')
-  $('#stop').title = 'Завершить сейчас'
+  $('#stop').title = 'Дожидаюсь оставшихся вопросов'
   $('#finish-text').textContent = remaining
-    ? `Перед завершением спрошу самое важное (${remaining}). Ответьте текстом или «Сейчас покажу» — потом запись завершится и соберётся регламент.`
+    ? `Перед завершением задам оставшиеся вопросы (${remaining}). Ответьте текстом или «Сейчас покажу» — потом запись завершится и соберётся регламент.`
     : 'Собираю инструкцию с регламентом…'
-  $('#finish-now').classList.toggle('hidden', !remaining)
+  $('#finish-now').classList.add('hidden')
   showPop($('#finish'))
 }
 
@@ -1440,7 +1495,7 @@ function finalizeNow() {
   state.finishing = true
   $('#finish-now').classList.add('hidden')
   $('#bar').classList.add('finishing')
-  $('#finish-text').textContent = 'Сохраняю запись и собираю инструкцию с регламентом…'
+  $('#finish-text').textContent = 'Сохраняю запись. Итоговый вариант откроется в приложении…'
   showPop($('#finish'))
   stopAll()
 }

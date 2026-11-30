@@ -178,6 +178,13 @@ def _pressed_at(row: ScreenWatchCampaign, at_ms: int | None) -> datetime:
     return now if at > now + CLOCK_AHEAD or at < created else at
 
 
+COMMENT_LIMIT = 300
+
+
+def _away_comment(raw: str) -> str:
+    return " ".join((raw or "").split())[:COMMENT_LIMIT].strip()
+
+
 def set_paused(
     db: Session,
     row: ScreenWatchCampaign,
@@ -187,6 +194,7 @@ def set_paused(
     at_ms: int | None = None,
     day: str = "",
     local_time: str = "",
+    comment: str = "",
 ) -> dict[str, Any]:
     """Пауза или продолжение по нажатию сотрудника. Повторное нажатие ничего не меняет."""
     day = valid_day(day) if day else _today().isoformat()
@@ -197,6 +205,7 @@ def set_paused(
         if row.status != ACTIVE:
             raise WatchError("Наблюдение уже закончилось")
         if current is None:
+            note = _away_comment(comment)
             db.add(
                 ScreenWatchPause(
                     id=uuid.uuid4().hex,
@@ -206,6 +215,7 @@ def set_paused(
                     day=day,
                     time_from=local_time,
                     source=source[:16],
+                    comment=note,
                 )
             )
     elif current is not None:
@@ -250,6 +260,7 @@ def recorder_state(db: Session, row: ScreenWatchCampaign, day: str) -> dict[str,
         "recording": row.status == ACTIVE and day in days and pause is None,
         "paused": pause is not None,
         "pausedAt": int(_utc(pause.started_at).timestamp() * 1000) if pause else 0,
+        "pausedComment": (pause.comment or "") if pause else "",
         "finished": row.status != ACTIVE,
         "daysTotal": row.days_total,
         "days": days,
@@ -402,6 +413,7 @@ def state_out(db: Session, row: ScreenWatchCampaign) -> dict[str, Any]:
                 "timeTo": pause.time_to or "",
                 "minutes": round(max(0, (end - start).total_seconds()) / 60),
                 "endedBy": pause.ended_by or "",
+                "comment": pause.comment or "",
             }
         )
     return {

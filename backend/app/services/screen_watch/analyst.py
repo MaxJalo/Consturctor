@@ -65,7 +65,9 @@ def tick_screen_watch_analyst() -> None:
             logger.warning("screen watch analyst skipped: %s", problem)
             return
         for campaign_id in _campaigns_with_news():
-            analyze(campaign_id)
+            if not analyze(campaign_id):
+                logger.warning("screen watch analyst: разбор остановился, остальные наблюдения ждут следующего запуска")
+                break
     except Exception:
         logger.exception("screen watch analyst tick failed")
     finally:
@@ -166,15 +168,15 @@ def _claim(campaign_id: str) -> tuple[ScreenWatchCampaign | None, list[ScreenWat
         db.close()
 
 
-def analyze(campaign_id: str) -> None:
+def analyze(campaign_id: str) -> bool:
     with _busy_lock:
         if campaign_id in _busy:
-            return
+            return True
         _busy.add(campaign_id)
     try:
         campaign, fragments = _claim(campaign_id)
         if campaign is None:
-            return
+            return True
         run_id = str(uuid.uuid4())
         workspace = WORK_ROOT / run_id
         try:
@@ -193,7 +195,7 @@ def analyze(campaign_id: str) -> None:
                 agent_id=HISTORY_AGENT_ID,
                 agent_title=AGENT_TITLE,
             )
-            return
+            return False
         _remember(campaign_id, data=result["data"], fragment_ids=[item.id for item in fragments], run_id=run_id)
         access_advisor._remember_history(
             run_id=run_id,
@@ -213,6 +215,7 @@ def analyze(campaign_id: str) -> None:
             len(fragments),
             len(result["data"].get("processes") or []),
         )
+        return True
     finally:
         with _busy_lock:
             _busy.discard(campaign_id)
@@ -279,7 +282,12 @@ def _pauses(campaign_id: str) -> list[dict[str, str]]:
             .order_by(ScreenWatchPause.started_at.asc())
         ).all()
         return [
-            {"day": row.day, "from": (row.time_from or "")[:5], "to": (row.time_to or "")[:5] or "ещё на паузе"}
+            {
+                "day": row.day,
+                "from": (row.time_from or "")[:5],
+                "to": (row.time_to or "")[:5] or "ещё на паузе",
+                "comment": row.comment or "",
+            }
             for row in rows
         ]
     finally:
@@ -299,8 +307,8 @@ def _prompt(workspace: Path, campaign: ScreenWatchCampaign, timeline: list[dict[
 - processes.json — бизнес-процессы этого сотрудника, найденные в прошлые запуски (может быть пустым);
 - timeline.json — новые расшифровки по порядку: id, day, from, to (часы сотрудника), active (был ли за работой),
   apps, summary, steps, objects, process_hint;
-- pauses.json — паузы, которые сотрудник ставил сам (day, from, to). В паузу записи нет: не продлевай
-  интервал через паузу и не придумывай, что он делал в это время.
+- pauses.json — паузы, которые сотрудник ставил сам (day, from, to, comment — куда отлучился).
+  В паузу записи нет: не продлевай интервал через паузу и не придумывай, что он делал в это время.
 
 Задача: отнести каждый новый фрагмент к бизнес-процессу и обновить processes.json.
 

@@ -14,6 +14,12 @@ from datetime import datetime, timedelta
 from typing import Any, Callable
 
 from app.tools.ac.workers import com_availability
+from app.tools.ac.workers.outlook_signature import (
+    SIGNATURE_LETTER,
+    SIGNATURE_MEETING,
+    append_outlook_signature,
+    load_outlook_signature,
+)
 from app.tools.ac.workers.outlook_com_errors import (
     ComUnavailableError,
     DangerousOutlookActionBlockedError,
@@ -2244,9 +2250,10 @@ def create_event(input_data: dict) -> dict:
                 )
             appt.Save()
             entry_id = _verify_saved_appointment(outlook, appt)
-            if spec["body"]:
+            signed = append_outlook_signature(spec["body"], SIGNATURE_MEETING)
+            if signed:
                 try:
-                    appt.Body = spec["body"]
+                    appt.Body = signed
                     appt.Save()
                 except Exception:
                     _log_progress("step=body skipped")
@@ -2368,7 +2375,7 @@ def update_event(input_data: dict) -> dict:
                 notes,
             )
         if notes or "body" in input_data:
-            appt.Body = notes
+            appt.Body = append_outlook_signature(notes, SIGNATURE_MEETING)
         appt.Save()
         entry = _verify_saved_appointment(outlook, appt)
         send_invites = _truthy(input_data.get("send_invites", bool(attendees)))
@@ -3179,18 +3186,34 @@ def send_outgoing_letter(input_data: dict) -> dict:
         except Exception:  # noqa: BLE001
             pass
         from_email = _mailbox_address(mail) or _safe_str(input_data.get("from_email") or "").strip()
-        sign = _signature_lines(input_data, from_email)
-        plain = body.rstrip() + "\n\n" + "\n".join(sign)
+        outlook_sign = load_outlook_signature(SIGNATURE_LETTER)
+        if outlook_sign is not None:
+            plain = append_outlook_signature(body, SIGNATURE_LETTER)
+            fragment, images = outlook_sign.inline_html()
+            html = _html_letter(
+                body.rstrip() if fragment else plain,
+                logo_cid="turbulence-logo" if _LOGO_PATH.is_file() else "",
+            )
+            if fragment:
+                html = html.replace("</body>", f"{fragment}</body>")
+        else:
+            sign = _signature_lines(input_data, from_email)
+            plain = body.rstrip() + "\n\n" + "\n".join(sign)
+            fragment, images = "", []
+            html = _html_letter(plain, logo_cid="turbulence-logo" if _LOGO_PATH.is_file() else "")
         try:
             mail.BodyFormat = 2
         except Exception:  # noqa: BLE001
             pass
         mail.Body = plain
-        html = _html_letter(plain, logo_cid="turbulence-logo" if _LOGO_PATH.is_file() else "")
-        if _LOGO_PATH.is_file():
+        if _LOGO_PATH.is_file() or images:
             try:
-                attachment = mail.Attachments.Add(str(_LOGO_PATH.resolve()))
-                attachment.PropertyAccessor.SetProperty(_CID_PROPID, "turbulence-logo")
+                if _LOGO_PATH.is_file():
+                    attachment = mail.Attachments.Add(str(_LOGO_PATH.resolve()))
+                    attachment.PropertyAccessor.SetProperty(_CID_PROPID, "turbulence-logo")
+                for cid, path in images:
+                    picture = mail.Attachments.Add(str(path.resolve()))
+                    picture.PropertyAccessor.SetProperty(_CID_PROPID, cid)
                 mail.HTMLBody = html
             except Exception:  # noqa: BLE001
                 mail.Body = plain
