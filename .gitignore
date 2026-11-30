@@ -18,8 +18,14 @@ desktop-electron/release/
 *.tsbuildinfo
 
 # Build outputs. desktop-electron/build — иконки и скрипты установщика, это исходники.
+# Сами дистрибутивы в git не кладём: установщик собирается отдельно и не включает бэкенд Конструктора.
 /build/
 dist/
+release/
+desktop-electron/dist/
+desktop-electron/release/
+desktop/dist/
+agent-platform/**/dist/
 *.exe
 desktop-electron/.installer-runtime/
 desktop-electron/src/temp/

@@ -68,6 +68,14 @@ test('installer does not ship the Constructor backend', async () => {
   const copies = await plannedCopies()
   const backend = copies.filter(({ to }) => to.endsWith(path.join('resources', 'backend')))
   assert.deepEqual(backend, [], 'бэкенд Конструктора не входит в Оркестратор')
+  const hook = require('./afterSign.cjs')
+  assert.equal(hook.shouldPackResource('dist/Orchestrator-Setup.exe'), false)
+  assert.equal(hook.shouldPackResource('app/dist/bundle.js'), false)
+  assert.equal(hook.shouldPackResource('.env'), true)
+  assert.equal(hook.shouldPackAgentPlatform('backend/.env'), true)
+  assert.equal(hook.shouldPackAgentPlatform('backend/run_platform.py'), true)
+  assert.equal(hook.shouldPackAgentPlatform('backend/dist/app'), false)
+  assert.equal(hook.shouldPackAgentPlatform('platform/data/session'), false)
 })
 
 test('installer ships python and node only when both runtimes are prepared', async () => {
