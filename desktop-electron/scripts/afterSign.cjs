@@ -16,6 +16,10 @@ function requireResource(target) {
 }
 
 function copyTree(from, to, filter) {
+  const resolved = path.resolve(from)
+  if (resolved === path.join(repoRoot, 'backend')) {
+    throw new Error(`Constructor backend must not be packed: ${from}`)
+  }
   requireResource(from)
   removeIfExists(to)
   fs.cpSync(from, to, {
@@ -37,7 +41,9 @@ function skipCommon(rel) {
   if (parts.includes('.pytest_cache')) return false
   if (parts.includes('.mypy_cache')) return false
   if (parts.includes('.ruff_cache')) return false
-  if (['build', 'dist', 'release', 'installer', '.venv', 'venv'].includes(top)) return false
+  // Собранные dist/release в установщик не входят. .env остаётся: его нет в git, агентам он нужен.
+  if (parts.includes('dist') || parts.includes('release')) return false
+  if (['build', 'installer', '.venv', 'venv'].includes(top)) return false
   if (rel.endsWith('.pyc')) return false
   if (rel.endsWith('.pyo')) return false
   if (rel.endsWith('.spec')) return false
@@ -50,10 +56,11 @@ function skipTools(rel) {
 }
 
 // node_modules конфигураций нужны раннеру Cursor SDK; сессии и рабочие папки живут в %LOCALAPPDATA%.
+// backend/.env платформы агентов входит в поставку. Бэкенд Конструктора сюда не копируется.
 function skipAgentPlatform(rel) {
   if (!skipCommon(rel)) return false
   if (rel === 'platform/data' || rel.startsWith('platform/data/')) return false
-  return rel !== 'backend/.env'
+  return true
 }
 
 // tools и agent-platform необязательны: без них поставка собирается без веб-поиска и платформы агентов.
@@ -90,3 +97,6 @@ exports.default = async function afterSign(context) {
 
   console.log('installer runtime resources copied after signing')
 }
+
+exports.shouldPackResource = skipCommon
+exports.shouldPackAgentPlatform = skipAgentPlatform
