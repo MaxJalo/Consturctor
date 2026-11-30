@@ -57,7 +57,8 @@ import { EXTENSION_MODULES, extensionModuleForPage } from './extensions/extensio
 import { RunProvider, useRuns } from './store/runs'
 import { ActiveAgentsStrip } from './components/ActiveAgentsStrip'
 import { isInFlightRunStatus, liveEntryMatchesRun } from './store/liveRun'
-import { ChatDock } from './workplace/ChatDock'
+import { SupportBubble } from './support/SupportBubble'
+import { canOpenSupportDesk } from './support/supportAdmins'
 import { isPersonalAgentWorkflowId, personalAgentWorkflowId } from './workplace/personalAgent'
 import { DiagnosticsPage, SettingsTab, TicketsPage } from './workplace/WorkplaceTabs'
 import { GridDataRefreshProvider } from './workplace/GridDataRefreshContext'
@@ -121,7 +122,7 @@ const WORKPLACE_TAB_KEYS: WorkplaceTabKey[] = [
 type View =
   | { kind: 'tab'; key: PageKey }
   | { kind: 'chat'; thread: ChatThread }
-  | { kind: 'tickets' }
+  | { kind: 'tickets'; from?: 'settings' | 'nav' }
   | { kind: 'diagnostics' }
   | { kind: 'files'; workflowId?: string; title?: string }
   | { kind: 'passport'; workflowId: string; title: string; tab?: PassportTab }
@@ -257,6 +258,8 @@ function AppShell(): React.JSX.Element {
   }, [user?.id])
   const [showLogout, setShowLogout] = useState(true)
   const [view, setView] = useState<View>({ kind: 'tab', key: 'overview' })
+  const supportOrigin = useRef<View | null>(null)
+  const [supportReveal, setSupportReveal] = useState(0)
   const [lastTab, setLastTab] = useState<PageKey>('overview')
   const [adminViewMode, setAdminViewMode] = useState<'admin' | 'user'>('user')
   const [unread, setUnread] = useState(0)
@@ -724,27 +727,26 @@ function AppShell(): React.JSX.Element {
   }
 
   function openChat(thread: ChatThread): void {
+    if (thread.kind === 'support' && view.kind !== 'chat') supportOrigin.current = view
     setView({ kind: 'chat', thread })
     setChatRefreshAt(Date.now())
   }
 
-  function openSupport(): void {
-    openChat({
-      id: 'support',
-      kind: 'support',
-      title: 'Техническая поддержка',
-      position: 'Закреплённый разработчик',
-      preview: '',
-      lastMessageAt: '',
-      unread: 0,
-      pinned: true,
-      peerId: '',
-      activityStatus: 'online',
-      online: true,
-      ticketStatus: 'new',
-      avatarUrl: null
-    })
-    flash('Обращение зарегистрировано в журнале заявок')
+  function backFromSupportChat(): void {
+    const origin = supportOrigin.current
+    supportOrigin.current = null
+    const desk = origin?.kind === 'tickets'
+    if (origin) setView(origin)
+    else setView({ kind: 'tab', key: isWorkplaceTabKey(lastTab) ? lastTab : 'today' })
+    if (!desk) setSupportReveal((value) => value + 1)
+  }
+
+  function openSupportDesk(): void {
+    setView({ kind: 'tickets', from: 'nav' })
+  }
+
+  function revealSupport(): void {
+    setSupportReveal((value) => value + 1)
   }
 
   if (booting) {
@@ -900,11 +902,23 @@ function AppShell(): React.JSX.Element {
           me={activeUser}
           onThreadChange={(thread) => setView({ kind: 'chat', thread })}
           onOpenAgent={openNamedAgent}
+          onBack={view.thread.kind === 'support' ? backFromSupportChat : undefined}
         />
       )
     }
     if (view.kind === 'tickets') {
-      return <TicketsPage user={activeUser} onBack={() => setView({ kind: 'tab', key: 'settings' })} onOpenThread={openChat} />
+      return (
+        <TicketsPage
+          user={activeUser}
+          onBack={() =>
+            setView({
+              kind: 'tab',
+              key: view.from === 'nav' ? (isWorkplaceTabKey(lastTab) ? lastTab : 'today') : 'settings'
+            })
+          }
+          onOpenThread={openChat}
+        />
+      )
     }
     if (view.kind === 'diagnostics') {
       return <DiagnosticsPage onBack={() => setView({ kind: 'tab', key: 'settings' })} onOpenRun={(workflowId, title, runId) => void openAgentRun(workflowId, runId || '', false, title)} />
@@ -1071,10 +1085,29 @@ function AppShell(): React.JSX.Element {
 
   function renderUserFullscreen(): React.JSX.Element {
     if (view.kind === 'chat') {
-      return <MessengerPage thread={view.thread} me={activeUser} onThreadChange={(thread) => setView({ kind: 'chat', thread })} onOpenAgent={openNamedAgent} />
+      return (
+        <MessengerPage
+          thread={view.thread}
+          me={activeUser}
+          onThreadChange={(thread) => setView({ kind: 'chat', thread })}
+          onOpenAgent={openNamedAgent}
+          onBack={view.thread.kind === 'support' ? backFromSupportChat : undefined}
+        />
+      )
     }
     if (view.kind === 'tickets') {
-      return <TicketsPage user={activeUser} onBack={() => setView({ kind: 'tab', key: 'settings' })} onOpenThread={openChat} />
+      return (
+        <TicketsPage
+          user={activeUser}
+          onBack={() =>
+            setView({
+              kind: 'tab',
+              key: view.from === 'nav' ? (isWorkplaceTabKey(lastTab) ? lastTab : 'today') : 'settings'
+            })
+          }
+          onOpenThread={openChat}
+        />
+      )
     }
     if (view.kind === 'diagnostics') {
       return <DiagnosticsPage onBack={() => setView({ kind: 'tab', key: 'settings' })} onOpenRun={(workflowId, title, runId) => void openAgentRun(workflowId, runId || '', false, title)} />
@@ -1109,7 +1142,7 @@ function AppShell(): React.JSX.Element {
         onDiagnostics={() => setView({ kind: 'diagnostics' })}
         onTickets={() => setView({ kind: 'tickets' })}
         onFiles={() => setView({ kind: 'files' })}
-        onSupport={openSupport}
+        onSupport={revealSupport}
         onOpenAgent={(workflowId, title) => void openAgentRun(workflowId, '', false, title)}
         onOpenPassport={(workflowId, title) => setView({ kind: 'passport', workflowId, title, tab: 'info' })}
         onOpenHistory={(workflowId, title) => setView({ kind: 'history', workflowId, title })}
@@ -1217,6 +1250,9 @@ function AppShell(): React.JSX.Element {
                 setView({ kind: 'tab', key })
               }}
               onOpenThread={openChat}
+              showSupportDesk={canOpenSupportDesk(activeUser)}
+              supportDeskActive={false}
+              onOpenSupportDesk={openSupportDesk}
               searchTarget={tabIntent?.searchTarget}
               onOpenSettings={() => setView({ kind: 'tab', key: 'settings' })}
               onOpenAgent={openFromInbox}
@@ -1238,6 +1274,7 @@ function AppShell(): React.JSX.Element {
                     me={activeUser}
                     onThreadChange={(thread) => setView({ kind: 'chat', thread })}
                     onOpenAgent={openNamedAgent}
+                    onBack={userChatThread.kind === 'support' ? backFromSupportChat : undefined}
                   />
                 </div>
               ) : (
@@ -1245,16 +1282,6 @@ function AppShell(): React.JSX.Element {
               )}
             </OrchGridShell>
             </PageSearchProvider>
-            <ChatDock
-              userId={activeUser.id || ''}
-              pageKey={view.kind === 'tab' ? view.key : lastTab}
-              onNavigate={(key) => {
-                setTabIntent(null)
-                setLastTab(key)
-                setView({ kind: 'tab', key })
-              }}
-              onOpenSupport={openSupport}
-            />
           </div>
               ) : (
           <div className="app-root">
@@ -1284,6 +1311,9 @@ function AppShell(): React.JSX.Element {
               }}
               onOpenThread={openChat}
               refreshAt={chatRefreshAt}
+              showSupportDesk={canOpenSupportDesk(activeUser)}
+              supportDeskActive={view.kind === 'tickets'}
+              onOpenSupportDesk={openSupportDesk}
             />
             <main className={adminShell ? 'content' : 'content orch-legacy-fullpage'}>
               {agentsStrip}
@@ -1310,20 +1340,11 @@ function AppShell(): React.JSX.Element {
                 {content}
               </div>
             </main>
-            <ChatDock
-              userId={activeUser.id || ''}
-              pageKey={view.kind === 'tab' ? view.key : lastTab}
-              onNavigate={(key) => {
-                setTabIntent(null)
-                setLastTab(key)
-                setView({ kind: 'tab', key })
-              }}
-              onOpenSupport={openSupport}
-            />
           </div>
               )
             }
           </WithExtensionNav>
+          <SupportBubble key={activeUser.id} meId={activeUser.id} reveal={supportReveal} onOpenTicket={openChat} />
           </GlobalSearchProvider>
         </SpecV04SourcesProvider>
         </WorkplacePeriodProvider>

@@ -437,6 +437,34 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
 }
 
+function parseSupportTicket(value: unknown): SupportTicketItem {
+  const data = asRecord(value)
+  const categoryRaw = String(data.category ?? '')
+  const category = categoryRaw === 'wish' || categoryRaw === 'bug' ? categoryRaw : ''
+  const originRaw = String(data.origin ?? '')
+  const origin = originRaw === 'constructor' || originRaw === 'orchestrator' ? originRaw : ''
+  const assigned = data.assignedTo ?? data.assigned_to
+  return {
+    id: String(data.id ?? ''),
+    threadId: String(data.threadId ?? data.thread_id ?? ''),
+    status: String(data.status ?? ''),
+    category,
+    origin,
+    subject: String(data.subject ?? ''),
+    priority: String(data.priority ?? ''),
+    assignedTo: assigned == null ? '' : String(assigned),
+    assigneeFio: data.assigneeFio == null && data.assignee_fio == null ? '' : String(data.assigneeFio ?? data.assignee_fio),
+    assignedAt: data.assignedAt == null && data.assigned_at == null ? '' : String(data.assignedAt ?? data.assigned_at),
+    authorId: String(data.authorId ?? data.author_id ?? ''),
+    authorFio: String(data.authorFio ?? data.author_fio ?? ''),
+    authorPosition: String(data.authorPosition ?? data.author_position ?? ''),
+    preview: String(data.preview ?? ''),
+    unread: Number(data.unread ?? 0) || 0,
+    queuedAt: data.queuedAt == null && data.queued_at == null ? '' : String(data.queuedAt ?? data.queued_at),
+    dueOn: data.dueOn == null && data.due_on == null ? '' : String(data.dueOn ?? data.due_on)
+  }
+}
+
 function asNullableNumber(value: unknown): number | null {
   if (value == null || value === '') return null
   const n = Number(value)
@@ -2943,22 +2971,44 @@ export class ApiClient {
   }
 
   async listSupportTickets(shelf: 'queue' | 'mine' | 'all' = 'all'): Promise<SupportTicketItem[]> {
-    const data = await this.request<{ items?: Record<string, unknown>[] }>(
-      'GET',
-      `/api/v1/chat/support/${shelf}`,
-      { timeoutMs: 20_000 }
-    )
-    return ((data.items ?? []) as Record<string, unknown>[]).map((item) => ({
-      id: String(item.id ?? ''),
-      threadId: String(item.thread_id ?? item.threadId ?? ''),
-      status: String(item.status ?? ''),
-      assignedTo: String(item.assigned_to ?? item.assignedTo ?? ''),
-      authorId: String(item.author_id ?? item.authorId ?? ''),
-      authorFio: String(item.author_fio ?? item.authorFio ?? ''),
-      authorPosition: String(item.author_position ?? item.authorPosition ?? ''),
-      preview: String(item.preview ?? ''),
-      queuedAt: String(item.queued_at ?? item.queuedAt ?? '')
-    }))
+    const data = await this.request<{ items?: unknown[] }>('GET', `/api/v1/chat/support/${shelf}`, {
+      timeoutMs: 20_000
+    })
+    return (data.items ?? []).map(parseSupportTicket)
+  }
+
+  async listMySupportTickets(): Promise<SupportTicketItem[]> {
+    const data = await this.request<{ items?: unknown[] }>('GET', '/api/v1/chat/support/my', {
+      timeoutMs: 20_000
+    })
+    return (data.items ?? []).map(parseSupportTicket)
+  }
+
+  async claimSupportTicket(ticketId: string): Promise<void> {
+    await this.chatCommand({ type: 'ticket_assign', ticket_id: ticketId })
+  }
+
+  async assignSupportTicket(
+    ticketId: string,
+    assignee: 'self' | 'kartashova' | 'zhalybin' | 'mangasaryan'
+  ): Promise<void> {
+    await this.chatCommand({
+      type: 'ticket_assign',
+      ticket_id: ticketId,
+      assigned_to: assignee === 'self' ? '' : assignee
+    })
+  }
+
+  async closeSupportTicket(ticketId: string): Promise<void> {
+    await this.chatCommand({ type: 'ticket_close', ticket_id: ticketId })
+  }
+
+  async completeSupportTicket(ticketId: string): Promise<void> {
+    await this.chatCommand({ type: 'ticket_done', ticket_id: ticketId })
+  }
+
+  async rejectSupportTicket(ticketId: string): Promise<void> {
+    await this.chatCommand({ type: 'ticket_reject', ticket_id: ticketId })
   }
 
   async fetchDataUrl(url: string): Promise<string | null> {

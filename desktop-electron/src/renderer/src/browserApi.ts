@@ -183,6 +183,8 @@ function installBrowserApi(): void {
     printDialog: async () => ({ ok: false, error: 'Только в Electron' }),
     readLocalFilePreview: async () => ({ ok: false, error: 'Только в Electron' }),
     copyLocalFile: async () => ({ ok: false, error: 'Только в Electron' }),
+    saveClipboardImage: async () => '',
+    readLocalImage: async () => '',
     startNotifications: async () => ({ ok: true }),
     stopNotifications: async () => ({ ok: true }),
     showNotification: async () => ({ ok: true }),
