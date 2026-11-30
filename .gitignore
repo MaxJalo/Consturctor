@@ -16,11 +16,13 @@ venv/
 *.egg
 installer/
 
-# Build / packaging outputs (any depth)
+# Build / packaging outputs (any depth). Сами дистрибутивы в git не попадают.
 build/
 dist/
 **/build/
 **/dist/
+**/win-unpacked/
+**/*.blockmap
 
 # Tooling / caches
 node_modules/

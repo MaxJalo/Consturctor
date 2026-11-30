@@ -720,10 +720,29 @@ def verify_packaged_resources() -> None:
     gemini = read_env_value(env_path, "GEMINI_API_KEY")
     if len(gemini) < 20:
         raise RuntimeError(f"packaged desktop/.env is missing GEMINI_API_KEY: {env_path}")
+    backend_env = resources / "backend" / ".env"
+    if not read_env_value(backend_env, "DATABASE_URL"):
+        raise RuntimeError(f"packaged backend/.env is missing DATABASE_URL: {backend_env}")
+    extra_backend = [item.name for item in backend_env.parent.iterdir() if item.name != ".env"]
+    if extra_backend:
+        raise RuntimeError(f"packaged Constructor backend is not env-only: {extra_backend}")
+    platform_env = resources / "agent-platform" / "backend" / ".env"
+    if not read_env_value(platform_env, "CONSTRUCTOR_DATABASE_URL"):
+        raise RuntimeError(f"packaged agent platform .env is missing CONSTRUCTOR_DATABASE_URL: {platform_env}")
+    runner = resources / "agent-platform" / "backend" / "run_platform.py"
+    if not runner.is_file():
+        raise RuntimeError(f"packaged agent platform runner is missing: {runner}")
     sdk = resources / "agent-platform" / "platform" / "internal" / "onec-chat" / "node_modules" / "@cursor" / "sdk"
     if not sdk.is_dir():
         raise RuntimeError(f"packaged 1C chat runner is missing @cursor/sdk: {sdk}")
-    print(f"packaged runtime ok: psutil, python-socks, CURSOR_API_KEY, GEMINI_API_KEY, onec-chat sdk in {resources}", flush=True)
+    sidecar = resources / "desktop" / "sdk-agent" / "src" / "runner.ts"
+    if not sidecar.is_file():
+        raise RuntimeError(f"packaged sdk-agent runner is missing: {sidecar}")
+    print(
+        "packaged runtime ok: env files, python, agent platform, sdk-agent, onec-chat sdk in "
+        f"{resources}",
+        flush=True,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

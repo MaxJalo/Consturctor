@@ -94,6 +94,25 @@ class ManifestRules(unittest.TestCase):
         self.assertEqual(len(problems), 3)
         self.assertFalse(any("clean.txt" in p for p in problems))
 
+    def test_dist_refuses_constructor_backend(self):
+        import desktop_build
+
+        self.assertTrue(desktop_build.is_constructor_backend(ROOT / "backend" / "app" / "main.py"))
+        platform = ROOT / "orchestrator" / "agent-platform" / "backend" / "run_platform.py"
+        self.assertFalse(desktop_build.is_constructor_backend(platform))
+        self.assertTrue(desktop_build.payload_name_forbidden("backend/app/main.py"))
+        self.assertTrue(desktop_build.payload_name_forbidden("resources/backend/app/main.py"))
+        self.assertFalse(desktop_build.payload_name_forbidden("resources/backend/.env"))
+        self.assertFalse(
+            desktop_build.payload_name_forbidden("resources/agent-platform/backend/run_platform.py")
+        )
+
+    def test_installer_keeps_env_and_drops_backend_tree(self):
+        text = (ROOT / "desktop-electron" / "scripts" / "afterSign.cjs").read_text(encoding="utf-8")
+        self.assertNotIn("path.join(repoRoot, 'backend')", text)
+        self.assertIn("placeInstallerEnv", text)
+        self.assertNotIn("rel !== 'backend/.env'", text)
+
     def test_version_must_match_electron_package(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
