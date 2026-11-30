@@ -1,7 +1,7 @@
 import { app, BrowserWindow } from 'electron'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, unlinkSync } from 'node:fs'
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -39,7 +39,14 @@ interface FoundUpdate {
   version: string
   assets: GithubAsset[]
   manifest: GithubAsset | null
+  /** Установщик уже лежит на диске или в сетевой папке. */
+  localInstaller?: string
+  sha256?: string
 }
+
+/** Каталог выпусков Конструктора. Папка версии содержит Constructor-Setup.exe. */
+const DEFAULT_UPDATE_SHARE =
+  '\\\\192.168.1.198\\Files\\Электронный АРХИВ\\Мангасарян\\UpdateConstructor'
 
 /** Контрольная сумма из latest.yml, который electron-builder кладёт рядом с установщиком. */
 interface InstallerDigest {
@@ -152,10 +159,64 @@ async function fetchLatestRelease(): Promise<GithubRelease | null> {
   return (await response.json()) as GithubRelease
 }
 
+function updateShareRoot(): string {
+  return (process.env.UPDATE_SHARE_DIR || DEFAULT_UPDATE_SHARE).trim()
+}
+
+function resolveShareFile(root: string, relative: string): string | null {
+  const parts = relative.replace(/\\/g, '/').split('/').filter(Boolean)
+  if (!parts.length || parts.some((part) => part === '.' || part === '..')) return null
+  return join(root, ...parts)
+}
+
+function readShareUpdate(): FoundUpdate | null {
+  const root = updateShareRoot()
+  if (!root) return null
+  try {
+    const catalogPath = join(root, 'latest.json')
+    if (!existsSync(catalogPath)) return null
+    const data = JSON.parse(readFileSync(catalogPath, 'utf8')) as {
+      version?: string
+      installer?: string
+      sha256?: string
+    }
+    const version = String(data.version || '').trim()
+    const installerPath = resolveShareFile(root, String(data.installer || '').trim())
+    if (!version || !installerPath || !existsSync(installerPath)) return null
+    return {
+      version,
+      assets: [],
+      manifest: null,
+      localInstaller: installerPath,
+      sha256: String(data.sha256 || '').trim().toLowerCase()
+    }
+  } catch (err) {
+    console.error(`Share update check failed: ${err instanceof Error ? err.message : err}`)
+    return null
+  }
+}
+
 async function checkForUpdate(): Promise<void> {
-  if (busy || !options.owner || !options.repo) return
+  if (busy) return
   status.currentVersion = currentVersion()
   try {
+    const share = readShareUpdate()
+    if (share && compareVersions(share.version, status.currentVersion) > 0) {
+      found = share
+      if (status.state === 'downloading' || status.state === 'installing') {
+        status.availableVersion = share.version
+        return
+      }
+      setStatus({ state: 'available', availableVersion: share.version, percent: 0, error: '' })
+      console.log(`Desktop update on share: ${status.currentVersion} -> ${share.version}`)
+      return
+    }
+    if (!options.owner || !options.repo) {
+      found = null
+      if (status.state === 'downloading' || status.state === 'installing') return
+      setStatus({ state: 'idle', availableVersion: '', percent: 0, error: '' })
+      return
+    }
     const release = await fetchLatestRelease()
     const assets = pickInstallers(release?.assets || [])
     const version = String(release?.tag_name || '').trim()
@@ -227,6 +288,46 @@ async function fileSha512(path: string): Promise<string> {
   const hash = createHash('sha512')
   await pipeline(createReadStream(path), hash)
   return hash.digest('base64')
+}
+
+async function fileSha256(path: string): Promise<string> {
+  const hash = createHash('sha256')
+  await pipeline(createReadStream(path), hash)
+  return hash.digest('hex')
+}
+
+async function copyLocalInstaller(source: string, dest: string, sha256: string): Promise<void> {
+  const partial = `${dest}.part`
+  removeFile(partial)
+  removeFile(dest)
+  const total = statSync(source).size
+  const input = createReadStream(source)
+  const file = createWriteStream(partial)
+  let received = 0
+  const progress = new Transform({
+    transform(chunk, _encoding, callback) {
+      received += chunk.length
+      const percent = total > 0 ? Math.max(1, Math.min(99, Math.round((received / total) * 100))) : 0
+      setStatus({ state: 'downloading', percent, error: '' })
+      callback(null, chunk)
+    }
+  })
+  try {
+    await pipeline(input, progress, file)
+  } catch (err) {
+    if (!file.destroyed) file.destroy()
+    removeFile(partial)
+    throw new Error(`Обновление не скопировалось: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  if (total && received !== total) {
+    removeFile(partial)
+    throw new Error(`Обновление скопировалось не полностью (${received} из ${total} байт). Попробуйте ещё раз`)
+  }
+  if (sha256 && (await fileSha256(partial)) !== sha256) {
+    removeFile(partial)
+    throw new Error('Файл обновления повреждён (не совпала контрольная сумма). Попробуйте ещё раз')
+  }
+  renameSync(partial, dest)
 }
 
 async function downloadInstaller(asset: GithubAsset, dest: string, digest: InstallerDigest | null): Promise<void> {
@@ -316,6 +417,11 @@ export async function installAvailableUpdate(): Promise<{ ok: boolean; error?: s
   try {
     const digest = await fetchDigest(target.manifest)
     const paths: string[] = []
+    if (target.localInstaller) {
+      const dest = join(dir, 'Constructor-Setup.exe')
+      await copyLocalInstaller(target.localInstaller, dest, target.sha256 || '')
+      paths.push(dest)
+    }
     for (const [index, asset] of target.assets.entries()) {
       const name = String(asset.name || '').toLowerCase().includes('orchestrator')
         ? 'Orchestrator-Setup.exe'

@@ -747,6 +747,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--publish", action="store_true", help="Upload the built installer to GitHub Releases")
     parser.add_argument(
+        "--publish-share",
+        action="store_true",
+        help="Скопировать установщик Конструктора в сетевую папку UpdateConstructor",
+    )
+    parser.add_argument(
         "--publish-only",
         action="store_true",
         help="Publish an already built Constructor-Setup.exe without rebuilding",
@@ -773,6 +778,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.dir:
             raise RuntimeError("refusing to publish a directory build; omit --dir")
         publish_github_release(constructor_only=args.constructor_only)
+    if args.publish_share:
+        if args.dir:
+            raise RuntimeError("refusing to publish a directory build; omit --dir")
+        from share_update import git_head, publish_installer, read_package_version
+
+        setup = ELECTRON_ROOT / "release" / "Constructor-Setup.exe"
+        dest = publish_installer(setup, read_package_version(), commit=git_head())
+        print(f"update published: {dest}", flush=True)
     return 0
 
 
