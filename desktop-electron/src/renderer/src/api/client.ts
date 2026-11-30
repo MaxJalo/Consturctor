@@ -53,6 +53,7 @@ import {
   type ChatMessage,
   type ChatThread,
   type DirectoryUser,
+  type SupportTicketItem,
   type InboxNotification,
   type BpAgentTask,
   type BpProcessView,
@@ -352,6 +353,28 @@ function parseAgentShare(value: unknown): AgentSharePayload | null {
     status: String(data.status ?? 'active'),
     phase: String(data.phase ?? ''),
     tools
+  }
+}
+
+function parseSupportTicket(value: unknown): SupportTicketItem {
+  const data = asRecord(value)
+  const categoryRaw = String(data.category ?? '')
+  const category = categoryRaw === 'wish' || categoryRaw === 'bug' ? categoryRaw : ''
+  const assigned = data.assignedTo ?? data.assigned_to
+  return {
+    id: String(data.id ?? ''),
+    threadId: String(data.threadId ?? data.thread_id ?? ''),
+    status: String(data.status ?? ''),
+    category,
+    subject: String(data.subject ?? ''),
+    assignedTo: assigned == null ? '' : String(assigned),
+    assigneeFio: data.assigneeFio == null && data.assignee_fio == null ? '' : String(data.assigneeFio ?? data.assignee_fio),
+    assignedAt: data.assignedAt == null && data.assigned_at == null ? '' : String(data.assignedAt ?? data.assigned_at),
+    authorId: String(data.authorId ?? data.author_id ?? ''),
+    authorFio: String(data.authorFio ?? data.author_fio ?? ''),
+    authorPosition: String(data.authorPosition ?? data.author_position ?? ''),
+    preview: String(data.preview ?? ''),
+    queuedAt: data.queuedAt == null && data.queued_at == null ? '' : String(data.queuedAt ?? data.queued_at)
   }
 }
 
@@ -2199,6 +2222,40 @@ export class ApiClient {
   }
 
   // ---------- Notifications ----------
+  async listSupportTickets(shelf: 'queue' | 'mine' | 'all' = 'all'): Promise<SupportTicketItem[]> {
+    const data = await this.request<{ items?: unknown[] }>('GET', `/api/v1/chat/support/${shelf}`)
+    return (data.items ?? []).map(parseSupportTicket)
+  }
+
+  async listMySupportTickets(): Promise<SupportTicketItem[]> {
+    const data = await this.request<{ items?: unknown[] }>('GET', '/api/v1/chat/support/my')
+    return (data.items ?? []).map(parseSupportTicket)
+  }
+
+  async claimSupportTicket(ticketId: string): Promise<void> {
+    await this.chatCommand({ type: 'ticket_assign', ticket_id: ticketId })
+  }
+
+  async assignSupportTicket(ticketId: string, assignee: 'self' | 'kartashova' | 'zhalybin' | 'mangasaryan'): Promise<void> {
+    await this.chatCommand({
+      type: 'ticket_assign',
+      ticket_id: ticketId,
+      assigned_to: assignee === 'self' ? '' : assignee
+    })
+  }
+
+  async closeSupportTicket(ticketId: string): Promise<void> {
+    await this.chatCommand({ type: 'ticket_close', ticket_id: ticketId })
+  }
+
+  async completeSupportTicket(ticketId: string): Promise<void> {
+    await this.chatCommand({ type: 'ticket_done', ticket_id: ticketId })
+  }
+
+  async confirmSupportTicket(ticketId: string): Promise<void> {
+    await this.chatCommand({ type: 'ticket_confirm', ticket_id: ticketId })
+  }
+
   async listChatThreads(search = ''): Promise<ChatThread[]> {
     try {
       const data = await this.request<{ items?: Record<string, unknown>[] }>(

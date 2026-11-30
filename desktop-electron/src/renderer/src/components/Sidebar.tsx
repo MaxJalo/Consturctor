@@ -13,7 +13,7 @@ import iconOrchestrator from '../assets/nav-orchestrator.svg'
 import iconLibrary from '../assets/nav-library.svg'
 import iconSearch from '../assets/search.png'
 
-export type PageKey = 'create' | 'agents' | 'library' | 'files' | 'kpi' | 'orchestrator'
+export type PageKey = 'create' | 'agents' | 'library' | 'files' | 'kpi' | 'orchestrator' | 'support'
 
 interface NavItem {
   key: PageKey
@@ -96,6 +96,7 @@ interface SidebarProps {
   onOpenThread: (thread: ChatThread) => void
   onOpenFio: (fio: string, user?: DirectoryUser) => void
   refreshAt?: number
+  showSupport?: boolean
 }
 
 export function Sidebar({
@@ -105,7 +106,8 @@ export function Sidebar({
   onNavigate,
   onOpenThread,
   onOpenFio,
-  refreshAt = 0
+  refreshAt = 0,
+  showSupport = false
 }: SidebarProps): React.JSX.Element {
   const [collapsed, setCollapsed] = useState(false)
   const [fio, setFio] = useState('')
@@ -131,7 +133,7 @@ export function Sidebar({
     let alive = true
     const load = async (): Promise<void> => {
       const items = await api.listChatThreads()
-      if (alive) setPeers(items)
+      if (alive) setPeers(items.filter((item) => item.kind !== 'support'))
     }
     void load()
     const timer = window.setInterval(() => {
@@ -243,7 +245,10 @@ export function Sidebar({
       </div>
 
       <nav className="nav">
-        {VISIBLE_ITEMS.map((item) => {
+        {(showSupport
+          ? [...VISIBLE_ITEMS, { key: 'support' as PageKey, label: 'Поддержка', icon: '' }]
+          : VISIBLE_ITEMS
+        ).map((item) => {
           const isActive = item.key === active
           return (
             <button
@@ -252,11 +257,20 @@ export function Sidebar({
               onClick={() => onNavigate(item.key)}
               title={item.label}
             >
-              <img
-                className={isActive ? 'nav-icon-img' : 'nav-icon-img inactive'}
-                src={item.icon}
-                alt=""
-              />
+              {item.key === 'support' ? (
+                <svg className="nav-support-icon" viewBox="0 0 24 24" aria-hidden>
+                  <path
+                    fill="currentColor"
+                    d="M12 3c5 0 9 3.4 9 7.5S17 18 12 18c-.7 0-1.4-.1-2-.2L6 21v-3.3C4.2 16.4 3 14.6 3 12.5 3 6.4 7 3 12 3z"
+                  />
+                </svg>
+              ) : (
+                <img
+                  className={isActive ? 'nav-icon-img' : 'nav-icon-img inactive'}
+                  src={item.icon}
+                  alt=""
+                />
+              )}
               {!collapsed && <span className="nav-label">{item.label}</span>}
             </button>
           )

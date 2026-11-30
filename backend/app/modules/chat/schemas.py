@@ -10,6 +10,8 @@ class ChatCommandIn(BaseModel):
     message_id: str = ""
     peer_id: str = ""
     kind: str = ""
+    category: str = ""
+    subject: str = ""
     text: str = ""
     file_ids: list[str] = Field(default_factory=list)
     reply_label: str = ""

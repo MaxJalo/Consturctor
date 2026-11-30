@@ -18,9 +18,18 @@ from app.modules.chat.domain.messages import (
 from app.modules.chat.domain.presence import set_activity
 from app.modules.chat.domain.threads import find_dm, open_dm
 from app.modules.chat.models import ChatSupportTicket, ChatThread
+from app.modules.chat.support.admins import (
+    is_default_assignee,
+    normalize_category,
+    resolve_support_assignee,
+    support_admin_ids,
+)
+from app.modules.chat.support.assign import is_support_user
 from app.modules.chat.support.tickets import (
     drain_queued,
+    create_support_request,
     ensure_assigned,
+    ensure_member,
     get_or_create_support_thread,
     reopen_if_closed,
 )
@@ -44,6 +53,10 @@ def handle_command(db: Session, command: dict[str, Any]) -> list[dict[str, Any]]
         return _activity(db, user_id, command)
     if kind == "open_dm":
         return _open_dm(db, user_id, command)
+    if kind == "ticket_done":
+        return _ticket_done(db, user_id, command)
+    if kind == "ticket_confirm":
+        return _ticket_confirm(db, user_id, command)
     if kind == "ticket_close":
         return _ticket_status(db, user_id, command, "closed")
     if kind == "ticket_return":
@@ -72,9 +85,18 @@ def _recipients(db: Session, thread_id: str, audience_id: str) -> list[str]:
     return member_ids(db, thread_id)
 
 
+def _watchers(db: Session, thread_id: str) -> list[str]:
+    seen: list[str] = []
+    for item in [*member_ids(db, thread_id), *support_admin_ids(db)]:
+        if item and item not in seen:
+            seen.append(item)
+    return seen
+
+
 def _thread_for(db: Session, user_id: str, command: dict[str, Any]) -> ChatThread:
     thread_id = str(command.get("thread_id") or "")
     peer_id = str(command.get("peer_id") or "")
+    category = normalize_category(str(command.get("category") or ""))
     if thread_id:
         thread = db.get(ChatThread, thread_id)
         if thread is not None:
@@ -88,6 +110,16 @@ def _thread_for(db: Session, user_id: str, command: dict[str, Any]) -> ChatThrea
                 return open_dm(db, user_id, thread_id)
             except ValueError:
                 pass
+    if category in {"wish", "bug"}:
+        subject = str(command.get("subject") or "").strip()[:200]
+        if not subject:
+            raise ValueError("Укажите тему")
+        if not str(command.get("text") or "").strip():
+            raise ValueError("Напишите комментарий")
+        if not list(command.get("file_ids") or []):
+            raise ValueError("Приложите скриншот")
+        thread, _ticket = create_support_request(db, user_id, category, subject)
+        return thread
     if str(command.get("kind") or "") == "support":
         thread, ticket = get_or_create_support_thread(db, user_id)
         reopen_if_closed(ticket)
@@ -106,7 +138,16 @@ def _send(db: Session, user_id: str, client_id: str, command: dict[str, Any]) ->
         row = db.execute(
             select(ChatSupportTicket).where(ChatSupportTicket.thread_id == thread.id)
         ).scalar_one_or_none()
-        if row is not None:
+        actor = db.get(AppUser, user_id)
+        author_id = row.author_id if row is not None else ""
+        if user_id != author_id and not is_support_user(actor, user_id):
+            raise PermissionError("Нет доступа к диалогу")
+        if row is not None and row.status == "confirmed":
+            raise ValueError("Заявка подтверждена, писать в неё уже нельзя")
+        ensure_member(db, thread.id, user_id, "user" if user_id == author_id else "agent")
+        if row is not None and (row.category or "") in {"wish", "bug"}:
+            pass
+        elif row is not None:
             reopen_if_closed(row)
             ensure_assigned(db, row)
     message = add_message(
@@ -125,7 +166,11 @@ def _send(db: Session, user_id: str, client_id: str, command: dict[str, Any]) ->
     events = [
         {
             "type": "chat_message",
-            "user_ids": _recipients(db, thread.id, message.audience_id),
+            "user_ids": (
+                _watchers(db, thread.id)
+                if thread.kind == "support" and not (message.audience_id or "").strip()
+                else _recipients(db, thread.id, message.audience_id)
+            ),
             "thread_id": thread.id,
             "members": members,
             "message": {
@@ -235,8 +280,6 @@ def _ticket_status(db: Session, user_id: str, command: dict[str, Any], status: s
     if ticket is None:
         raise ValueError("Тикет не найден")
     actor = db.get(AppUser, user_id)
-    from app.modules.chat.support.assign import is_support_user
-
     if not is_support_user(actor, user_id):
         raise PermissionError("Нет прав поддержки")
     if status == "closed":
@@ -250,12 +293,50 @@ def _ticket_status(db: Session, user_id: str, command: dict[str, Any], status: s
     return [
         {
             "type": "ticket_updated",
-            "user_ids": member_ids(db, ticket.thread_id),
+            "user_ids": _watchers(db, ticket.thread_id),
             "ticket_id": ticket.id,
             "status": ticket.status,
             "assigned_to": ticket.assigned_to,
         }
     ]
+
+
+def _ticket_event(db: Session, ticket: ChatSupportTicket) -> dict[str, Any]:
+    return {
+        "type": "ticket_updated",
+        "user_ids": _watchers(db, ticket.thread_id),
+        "ticket_id": ticket.id,
+        "status": ticket.status,
+        "assigned_to": ticket.assigned_to,
+    }
+
+
+def _ticket_done(db: Session, user_id: str, command: dict[str, Any]) -> list[dict[str, Any]]:
+    ticket = db.get(ChatSupportTicket, str(command.get("ticket_id") or ""))
+    if ticket is None:
+        raise ValueError("Тикет не найден")
+    actor = db.get(AppUser, user_id)
+    if not is_support_user(actor, user_id):
+        raise PermissionError("Нет прав поддержки")
+    if ticket.status == "confirmed":
+        raise ValueError("Заявка уже подтверждена")
+    if ticket.status == "queued" or not ticket.assigned_to:
+        raise ValueError("Сначала назначьте исполнителя")
+    ticket.status = "done"
+    ticket.closed_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+    return [_ticket_event(db, ticket)]
+
+
+def _ticket_confirm(db: Session, user_id: str, command: dict[str, Any]) -> list[dict[str, Any]]:
+    ticket = db.get(ChatSupportTicket, str(command.get("ticket_id") or ""))
+    if ticket is None:
+        raise ValueError("Тикет не найден")
+    if ticket.author_id != user_id:
+        raise PermissionError("Подтвердить заявку может только её автор")
+    if ticket.status != "done":
+        raise ValueError("Подтвердить можно выполненную заявку")
+    ticket.status = "confirmed"
+    return [_ticket_event(db, ticket)]
 
 
 def _ticket_assign(db: Session, user_id: str, command: dict[str, Any]) -> list[dict[str, Any]]:
@@ -264,30 +345,35 @@ def _ticket_assign(db: Session, user_id: str, command: dict[str, Any]) -> list[d
         raise ValueError("Тикет не найден")
     from datetime import datetime, timezone
 
-    from sqlalchemy import select
-
-    from app.modules.chat.models import ChatThreadMember
-    from app.modules.chat.support.assign import is_support_user
-
     actor = db.get(AppUser, user_id)
     if not is_support_user(actor, user_id):
         raise PermissionError("Нет прав поддержки")
-    target = str(command.get("assigned_to") or user_id)
+    raw = str(command.get("assigned_to") or "").strip()
+    if not raw or raw == user_id:
+        target = user_id
+    else:
+        if not is_default_assignee(actor.fio if actor else ""):
+            raise PermissionError("Переназначать заявки может только Мангсарян")
+        resolved = resolve_support_assignee(db, raw)
+        if resolved:
+            target = resolved
+        elif raw.casefold() in {"default", "mangasaryan", "мангсарян", "мангасарян", "kartashova", "карташова", "zhalybin", "жалыбин"}:
+            raise ValueError("Администратор не найден в справочнике")
+        else:
+            target = raw
+    target_user = db.get(AppUser, target)
+    if not is_support_user(target_user, target):
+        raise PermissionError("Назначить можно только администратора поддержки")
+    changed = ticket.assigned_to != target or ticket.status != "assigned"
     ticket.status = "assigned"
     ticket.assigned_to = target
-    ticket.assigned_at = datetime.now(timezone.utc)
-    exists = db.execute(
-        select(ChatThreadMember).where(
-            ChatThreadMember.thread_id == ticket.thread_id,
-            ChatThreadMember.user_id == target,
-        )
-    ).scalar_one_or_none()
-    if exists is None:
-        db.add(ChatThreadMember(thread_id=ticket.thread_id, user_id=target, role="agent"))
+    if changed or ticket.assigned_at is None:
+        ticket.assigned_at = datetime.now(timezone.utc)
+    ensure_member(db, ticket.thread_id, target, "agent")
     return [
         {
             "type": "ticket_updated",
-            "user_ids": member_ids(db, ticket.thread_id),
+            "user_ids": _watchers(db, ticket.thread_id),
             "ticket_id": ticket.id,
             "status": ticket.status,
             "assigned_to": ticket.assigned_to,

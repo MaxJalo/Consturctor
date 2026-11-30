@@ -101,6 +101,9 @@ class ChatSupportTicket(Base):
         String(64), ForeignKey("chat_threads.id"), nullable=False, unique=True
     )
     author_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    # wish — пожелание, bug — ошибка. Пусто у старых обращений оркестратора.
+    category: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    subject: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued", index=True)
     assigned_to: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     queued_at: Mapped[datetime] = mapped_column(

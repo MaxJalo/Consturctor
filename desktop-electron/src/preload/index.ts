@@ -107,6 +107,7 @@ const api = {
     properties?: string[]
   }): Promise<string[]> => ipcRenderer.invoke('dialog:openFile', options),
   saveClipboardImage: (): Promise<string> => ipcRenderer.invoke('clipboard:saveImage'),
+  readLocalImage: (filePath: string): Promise<string> => ipcRenderer.invoke('local:imageDataUrl', filePath),
   startNotifications: (token: string): Promise<{ ok: boolean }> =>
     ipcRenderer.invoke('notifications:start', token),
   stopNotifications: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('notifications:stop'),

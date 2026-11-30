@@ -35,6 +35,23 @@ def _visible(row: ChatMessage, user_id: str) -> bool:
     return not audience or audience == user_id
 
 
+def _file_preview(db: Session, thread_id: str) -> str:
+    message = db.execute(
+        select(ChatMessage)
+        .where(ChatMessage.thread_id == thread_id, ChatMessage.deleted_at.is_(None))
+        .order_by(ChatMessage.created_at.desc())
+        .limit(1)
+    ).scalars().first()
+    if message is None:
+        return ""
+    file = db.execute(
+        select(ChatAttachment).where(ChatAttachment.message_id == message.id)
+    ).scalars().first()
+    if file is None:
+        return ""
+    return file.filename or "Файл"
+
+
 def _preview(db: Session, thread_id: str, user_id: str) -> str:
     rows = db.execute(
         select(ChatMessage)
@@ -166,7 +183,10 @@ def list_messages(db: Session, user_id: str, thread_id: str) -> list[dict]:
                 )
             ).scalar_one_or_none()
     if member is None:
-        raise PermissionError("Нет доступа к диалогу")
+        thread = db.get(ChatThread, thread_id)
+        actor = db.get(AppUser, user_id)
+        if thread is None or thread.kind != "support" or not is_support_user(actor, user_id):
+            raise PermissionError("Нет доступа к диалогу")
     rows = db.execute(
         select(ChatMessage)
         .where(ChatMessage.thread_id == thread_id)
@@ -233,6 +253,49 @@ def list_directory(db: Session, search: str = "") -> list[dict]:
     return items
 
 
+def _ticket_payload(
+    db: Session,
+    row: ChatSupportTicket,
+    viewer_id: str,
+    authors: dict[str, AppUser],
+    assignees: dict[str, AppUser],
+) -> dict:
+    author = authors.get(row.author_id)
+    assignee = assignees.get(row.assigned_to) if row.assigned_to else None
+    preview = _preview(db, row.thread_id, viewer_id)
+    if not preview:
+        preview = _file_preview(db, row.thread_id)
+    return {
+        "id": row.id,
+        "thread_id": row.thread_id,
+        "status": row.status,
+        "category": row.category or "",
+        "subject": row.subject or "",
+        "assigned_to": row.assigned_to,
+        "assignee_fio": assignee.fio if assignee else "",
+        "assigned_at": row.assigned_at.isoformat() if row.assigned_at else None,
+        "author_id": row.author_id,
+        "author_fio": author.fio if author else row.author_id,
+        "author_position": author.position if author else "",
+        "preview": preview,
+        "queued_at": row.queued_at.isoformat() if row.queued_at else None,
+    }
+
+
+def list_my_support_tickets(db: Session, user_id: str) -> list[dict]:
+    rows = db.execute(
+        select(ChatSupportTicket)
+        .where(
+            ChatSupportTicket.author_id == user_id,
+            ChatSupportTicket.category.in_(("wish", "bug")),
+        )
+        .order_by(ChatSupportTicket.queued_at.desc())
+    ).scalars().all()
+    authors = _user_map(db, [row.author_id for row in rows])
+    assignees = _user_map(db, [row.assigned_to for row in rows if row.assigned_to])
+    return [_ticket_payload(db, row, user_id, authors, assignees) for row in rows]
+
+
 def list_support_tickets(db: Session, user_id: str, shelf: str) -> list[dict]:
     actor = db.get(AppUser, user_id)
     if not is_support_user(actor, user_id):
@@ -244,22 +307,7 @@ def list_support_tickets(db: Session, user_id: str, shelf: str) -> list[dict]:
         stmt = stmt.where(ChatSupportTicket.assigned_to == user_id, ChatSupportTicket.status == "assigned")
     else:
         stmt = stmt.where(ChatSupportTicket.status != "closed")
-    rows = db.execute(stmt.order_by(ChatSupportTicket.queued_at.asc())).scalars().all()
+    rows = db.execute(stmt.order_by(ChatSupportTicket.queued_at.desc())).scalars().all()
     authors = _user_map(db, [row.author_id for row in rows])
-    result = []
-    for row in rows:
-        author = authors.get(row.author_id)
-        result.append(
-            {
-                "id": row.id,
-                "thread_id": row.thread_id,
-                "status": row.status,
-                "assigned_to": row.assigned_to,
-                "author_id": row.author_id,
-                "author_fio": author.fio if author else row.author_id,
-                "author_position": author.position if author else "",
-                "preview": _preview(db, row.thread_id, user_id),
-                "queued_at": row.queued_at.isoformat() if row.queued_at else None,
-            }
-        )
-    return result
+    assignees = _user_map(db, [row.assigned_to for row in rows if row.assigned_to])
+    return [_ticket_payload(db, row, user_id, authors, assignees) for row in rows]

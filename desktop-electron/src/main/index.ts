@@ -1,7 +1,7 @@
 import { app, shell, BrowserWindow, ipcMain, dialog, clipboard, type IpcMainInvokeEvent } from 'electron'
 import { execFileSync } from 'node:child_process'
 import { join, basename, dirname, extname } from 'node:path'
-import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { readFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import {
   APP_PROTOCOL,
   consumeToastActivation,
@@ -984,6 +984,21 @@ function registerMainIpcHandlers(): void {
   })
   ipcHandle('clipboard:saveImage', async () => {
     try {
+      const image = clipboard.readImage()
+      if (image && !image.isEmpty()) {
+        const buffer = image.toPNG()
+        if (buffer.length) {
+          const dir = join(app.getPath('temp'), 'constructor-pastes')
+          mkdirSync(dir, { recursive: true })
+          const file = join(dir, `screenshot-${Date.now()}.png`)
+          writeFileSync(file, buffer)
+          return file
+        }
+      }
+    } catch {
+      /* снимок может лежать в другом формате буфера */
+    }
+    try {
       const items = await clipboard.read()
       for (const item of items) {
         const mime = item.types.find((type) => type.toLowerCase().startsWith('image/'))
@@ -1005,10 +1020,31 @@ function registerMainIpcHandlers(): void {
     }
     return ''
   })
+  ipcHandle('local:imageDataUrl', (_evt, filePath: string) => localImageDataUrl(String(filePath || '')))
   ipcHandle('updater:getStatus', () => getUpdateStatus())
   ipcHandle('updater:install', () => installAvailableUpdate())
   registerObserveIpc(ipcHandle)
   registerScreenWatchIpc(ipcHandle)
+}
+
+function localImageDataUrl(filePath: string): string {
+  const ext = extname(filePath).toLowerCase()
+  const mime =
+    ext === '.png'
+      ? 'image/png'
+      : ext === '.jpg' || ext === '.jpeg'
+        ? 'image/jpeg'
+        : ext === '.gif'
+          ? 'image/gif'
+          : ext === '.webp'
+            ? 'image/webp'
+            : ext === '.bmp'
+              ? 'image/bmp'
+              : ''
+  if (!mime || !existsSync(filePath)) return ''
+  const stat = statSync(filePath)
+  if (!stat.isFile() || stat.size <= 0 || stat.size > 12 * 1024 * 1024) return ''
+  return `data:${mime};base64,${readFileSync(filePath).toString('base64')}`
 }
 
 if (isPrimaryInstance) {
