@@ -70,11 +70,15 @@ test('installer does not ship the Constructor backend', async () => {
   assert.deepEqual(backend, [], 'бэкенд Конструктора не входит в Оркестратор')
   const hook = require('./afterSign.cjs')
   assert.equal(hook.shouldPackResource('dist/Orchestrator-Setup.exe'), false)
-  assert.equal(hook.shouldPackResource('app/dist/bundle.js'), false)
+  assert.equal(hook.shouldPackResource('release/win-unpacked'), false)
   assert.equal(hook.shouldPackResource('.env'), true)
+  assert.equal(hook.shouldPackResource('sdk-agent/node_modules/@cursor/sdk/dist/esm/index.js'), true)
   assert.equal(hook.shouldPackAgentPlatform('backend/.env'), true)
   assert.equal(hook.shouldPackAgentPlatform('backend/run_platform.py'), true)
-  assert.equal(hook.shouldPackAgentPlatform('backend/dist/app'), false)
+  assert.equal(
+    hook.shouldPackAgentPlatform('platform/configs/02-plan-instruction/node_modules/@cursor/sdk/dist/esm/index.js'),
+    true,
+  )
   assert.equal(hook.shouldPackAgentPlatform('platform/data/session'), false)
 })
 

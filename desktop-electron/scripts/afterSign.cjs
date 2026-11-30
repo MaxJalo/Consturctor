@@ -41,9 +41,9 @@ function skipCommon(rel) {
   if (parts.includes('.pytest_cache')) return false
   if (parts.includes('.mypy_cache')) return false
   if (parts.includes('.ruff_cache')) return false
-  // Собранные dist/release в установщик не входят. .env остаётся: его нет в git, агентам он нужен.
-  if (parts.includes('dist') || parts.includes('release')) return false
-  if (['build', 'installer', '.venv', 'venv'].includes(top)) return false
+  // Собранные dist/release отсекаются только на верхнем уровне: в node_modules/<пакет>/dist лежит
+  // сам код пакетов (@cursor/sdk). .env остаётся: его нет в git, агентам он нужен.
+  if (['build', 'dist', 'release', 'installer', '.venv', 'venv'].includes(top)) return false
   if (rel.endsWith('.pyc')) return false
   if (rel.endsWith('.pyo')) return false
   if (rel.endsWith('.spec')) return false
