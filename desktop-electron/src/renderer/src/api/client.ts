@@ -375,6 +375,7 @@ function parseSupportTicket(value: unknown): SupportTicketItem {
     authorFio: String(data.authorFio ?? data.author_fio ?? ''),
     authorPosition: String(data.authorPosition ?? data.author_position ?? ''),
     preview: String(data.preview ?? ''),
+    unread: Number(data.unread ?? 0) || 0,
     queuedAt: data.queuedAt == null && data.queued_at == null ? '' : String(data.queuedAt ?? data.queued_at),
     dueOn: data.dueOn == null && data.due_on == null ? '' : String(data.dueOn ?? data.due_on)
   }

@@ -661,6 +661,7 @@ export interface SupportTicketItem {
   authorFio: string
   authorPosition: string
   preview: string
+  unread: number
   queuedAt: string
   dueOn: string
 }

@@ -122,13 +122,11 @@ def list_threads(db: Session, user_id: str, search: str = "") -> list[dict]:
         title = "Поддержка" if thread.kind == "support" else ""
         position = ""
         peer_id = peer_ids[0] if peer_ids else ""
-        if thread.kind == "dm" and peer_id in users:
-            title = users[peer_id].fio or peer_id
-            position = users[peer_id].position or ""
-        preview = _preview(db, thread.id, user_id)
-        hay = " ".join([title, position, preview]).casefold()
-        if needle and needle not in hay:
-            continue
+        peer = users.get(peer_id)
+        if thread.kind == "dm" and peer is not None:
+            title = peer.fio or peer_id
+            position = peer.position or ""
+        ticket = None
         if thread.kind == "support":
             ticket = db.execute(
                 select(ChatSupportTicket).where(ChatSupportTicket.thread_id == thread.id)
@@ -139,11 +137,10 @@ def list_threads(db: Session, user_id: str, search: str = "") -> list[dict]:
                 position = ticket.subject or ""
                 peer_id = ticket.author_id
                 peer = author
-        else:
-            ticket = None
-            peer = users.get(peer_id)
-        if thread.kind != "support":
-            peer = users.get(peer_id)
+        preview = _preview(db, thread.id, user_id)
+        hay = " ".join([title, position, preview]).casefold()
+        if needle and needle not in hay:
+            continue
         items.append(
             {
                 "id": thread.id,
@@ -162,11 +159,46 @@ def list_threads(db: Session, user_id: str, search: str = "") -> list[dict]:
                 "avatar_url": avatar_url_for(peer) if peer else None,
             }
         )
+    actor = db.get(AppUser, user_id)
+    if is_support_user(actor, user_id):
+        known = {row["id"] for row in items}
+        open_tickets = db.execute(
+            select(ChatSupportTicket).where(
+                ChatSupportTicket.category.in_(("wish", "bug")),
+                ChatSupportTicket.status.in_(("queued", "assigned")),
+            )
+        ).scalars()
+        for ticket in open_tickets:
+            if ticket.thread_id in known or ticket.author_id == user_id:
+                continue
+            author = db.get(AppUser, ticket.author_id)
+            unread = _unread(db, ticket.thread_id, user_id)
+            if unread <= 0:
+                continue
+            items.append(
+                {
+                    "id": ticket.thread_id,
+                    "kind": "support",
+                    "title": (author.fio if author else "") or "Поддержка",
+                    "position": ticket.subject or "",
+                    "preview": _request_text(db, ticket.thread_id, ticket.author_id),
+                    "last_message_at": ticket.queued_at.isoformat() if ticket.queued_at else None,
+                    "unread": unread,
+                    "pinned": True,
+                    "peer_id": ticket.author_id,
+                    "activity_status": getattr(author, "activity_status", "online") if author else "",
+                    "online": is_user_online(ticket.author_id),
+                    "ticket_status": ticket.status,
+                    "assigned_to": ticket.assigned_to,
+                    "avatar_url": avatar_url_for(author) if author else None,
+                }
+            )
     items.sort(key=lambda row: (0 if row["pinned"] else 1, row["last_message_at"] or ""), reverse=False)
     dms = [row for row in items if not row["pinned"]]
     pins = [row for row in items if row["pinned"]]
     dms.sort(key=lambda row: row["last_message_at"] or "", reverse=True)
-    actor = db.get(AppUser, user_id)
+    if actor is None:
+        actor = db.get(AppUser, user_id)
     if not pins and not is_support_user(actor, user_id):
         pins.append(
             {
@@ -306,6 +338,7 @@ def _ticket_payload(
         "author_fio": author.fio if author else row.author_id,
         "author_position": author.position if author else "",
         "preview": preview,
+        "unread": _unread(db, row.thread_id, viewer_id),
         "queued_at": row.queued_at.isoformat() if row.queued_at else None,
         "due_on": row.due_on.isoformat()[:10] if hasattr(row.due_on, "isoformat") else (str(row.due_on)[:10] if row.due_on else None),
     }

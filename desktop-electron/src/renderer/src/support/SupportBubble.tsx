@@ -66,18 +66,18 @@ export function SupportBubble({
   }, [reveal])
 
   useEffect(() => {
-    if (!open) return
     let alive = true
-    setError('')
-    void load().catch((err: unknown) => {
-      if (alive) setError(err instanceof Error ? err.message : 'Не удалось открыть поддержку')
-    })
-    const timer = window.setInterval(() => {
-      void load().catch(() => undefined)
-    }, 12000)
+    const refresh = (): void => {
+      void load().catch((err: unknown) => {
+        if (alive && open) setError(err instanceof Error ? err.message : 'Не удалось открыть поддержку')
+      })
+    }
+    if (open) setError('')
+    refresh()
+    const timer = window.setInterval(refresh, 12000)
     const unsubscribe = window.api.onChatEvent?.((payload) => {
       const kind = String(payload.type || '')
-      if (kind === 'chat_message' || kind === 'ticket_updated') void load().catch(() => undefined)
+      if (kind === 'chat_message' || kind === 'ticket_updated' || kind === 'chat_receipt') refresh()
     })
     return () => {
       alive = false
@@ -139,7 +139,7 @@ export function SupportBubble({
   async function createTicket(): Promise<void> {
     const title = subject.trim()
     const text = comment.trim()
-    if (!title || !text || !pendingFiles.length || busy) return
+    if (!title || !text || busy) return
     setBusy(true)
     setError('')
     const category = tab
@@ -197,8 +197,9 @@ export function SupportBubble({
   }
 
   const visible = items.filter((item) => item.category === tab)
+  const alerts = items.filter((item) => item.unread > 0).length
   const empty = TABS.find((item) => item.id === tab)?.empty || ''
-  const canCreate = Boolean(subject.trim() && comment.trim() && pendingFiles.length)
+  const canCreate = Boolean(subject.trim() && comment.trim())
 
   return (
     <div className="chat-dock">
@@ -275,7 +276,7 @@ export function SupportBubble({
                 {visible.map((item) => (
                   <article
                     key={item.id}
-                    className="chat-dock-ticket"
+                    className={item.unread > 0 ? 'chat-dock-ticket is-unread' : 'chat-dock-ticket'}
                     role="button"
                     tabIndex={0}
                     onClick={() => openTicket(item)}
@@ -286,7 +287,12 @@ export function SupportBubble({
                       }
                     }}
                   >
-                    <h3>{item.subject || 'Без темы'}</h3>
+                    <h3>
+                      <span>{item.subject || 'Без темы'}</span>
+                      {item.unread > 0 ? (
+                        <i className="chat-dock-unread">{item.unread > 9 ? '9+' : item.unread}</i>
+                      ) : null}
+                    </h3>
                     {item.preview ? <p>{item.preview}</p> : null}
                     {item.dueOn ? <div className="chat-dock-due-line">Срок: {formatDueDate(item.dueOn)}</div> : null}
                     <div className={`chat-dock-status is-${item.status || 'queued'}`}>
@@ -305,6 +311,7 @@ export function SupportBubble({
       )}
       <button type="button" className="chat-dock-btn" onClick={() => setOpen((value) => !value)}>
         Поддержка
+        {alerts > 0 ? <i className="chat-dock-alert">{alerts > 9 ? '9+' : alerts}</i> : null}
       </button>
     </div>
   )

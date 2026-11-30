@@ -117,8 +117,6 @@ def _thread_for(db: Session, user_id: str, command: dict[str, Any]) -> ChatThrea
             raise ValueError("Укажите тему")
         if not str(command.get("text") or "").strip():
             raise ValueError("Напишите комментарий")
-        if not list(command.get("file_ids") or []):
-            raise ValueError("Приложите скриншот")
         thread, _ticket = create_support_request(
             db, user_id, category, subject, parse_due_on(str(command.get("due_on") or ""))
         )

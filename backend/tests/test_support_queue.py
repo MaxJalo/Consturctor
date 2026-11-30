@@ -16,7 +16,7 @@ from app.modules.chat.models import (
     ChatThread,
     ChatThreadMember,
 )
-from app.modules.chat.queries import list_messages, list_my_support_tickets, list_support_tickets
+from app.modules.chat.queries import list_messages, list_my_support_tickets, list_support_tickets, list_threads
 from app.modules.chat.support.admins import (
     is_default_assignee,
     is_named_support_admin,
@@ -70,6 +70,23 @@ def _send(db: Session, *, category: str, text: str, client_id: str, subject: str
     )
     db.commit()
     return str(events[0]["thread_id"])
+
+
+def test_ticket_does_not_require_a_screenshot(db: Session) -> None:
+    events = handle_command(
+        db,
+        {
+            "type": "send_message",
+            "user_id": "author",
+            "kind": "support",
+            "category": "wish",
+            "subject": "Без снимка",
+            "client_id": "no-shot",
+            "text": "Добавьте поле",
+        },
+    )
+    db.commit()
+    assert events[0]["thread_id"]
 
 
 def test_admin_names_cover_both_spellings() -> None:
@@ -193,6 +210,55 @@ def test_description_stays_on_the_opening_message(db: Session) -> None:
     db.commit()
     ticket = next(item for item in list_support_tickets(db, "david", "all") if item["subject"] == "Кнопка")
     assert ticket["preview"] == "Кнопка не нажимается"
+
+
+def test_author_sees_an_unread_reply_on_the_ticket(db: Session) -> None:
+    thread_id = _send(db, category="wish", subject="Поле", text="Добавьте поле", client_id="author-alert")
+    own = next(item for item in list_my_support_tickets(db, "author") if item["thread_id"] == thread_id)
+    assert own["unread"] == 0
+    handle_command(
+        db,
+        {
+            "type": "send_message",
+            "user_id": "nastya",
+            "thread_id": thread_id,
+            "client_id": "reply-author",
+            "text": "Сделаем",
+        },
+    )
+    db.commit()
+    fresh = next(item for item in list_my_support_tickets(db, "author") if item["thread_id"] == thread_id)
+    assert fresh["unread"] >= 1
+    handle_command(db, {"type": "mark_read", "user_id": "author", "thread_id": thread_id})
+    db.commit()
+    seen = next(item for item in list_my_support_tickets(db, "author") if item["thread_id"] == thread_id)
+    assert seen["unread"] == 0
+
+
+def test_admins_get_an_unread_support_chat(db: Session) -> None:
+    thread_id = _send(db, category="bug", subject="Сигнал", text="Не открывается окно", client_id="alert")
+    item = next(row for row in list_threads(db, "nastya") if row["id"] == thread_id)
+    assert item["unread"] >= 1
+    assert item["title"] == "Сотрудник Тест Тестович"
+    assert item["position"] == "Сигнал"
+    handle_command(db, {"type": "mark_read", "user_id": "nastya", "thread_id": thread_id})
+    db.commit()
+    seen = next(row for row in list_threads(db, "nastya") if row["id"] == thread_id)
+    assert seen["unread"] == 0
+    david = db.execute(
+        select(ChatThreadMember).where(
+            ChatThreadMember.thread_id == thread_id,
+            ChatThreadMember.user_id == "david",
+        )
+    ).scalar_one()
+    db.delete(david)
+    db.commit()
+    again = next(row for row in list_threads(db, "david") if row["id"] == thread_id)
+    assert again["unread"] >= 1
+    handle_command(db, {"type": "mark_read", "user_id": "david", "thread_id": thread_id})
+    db.commit()
+    quiet = next(row for row in list_threads(db, "david") if row["id"] == thread_id)
+    assert quiet["unread"] == 0
 
 
 def test_sector_head_reassigns_and_prompt_engineer_only_claims(db: Session) -> None:

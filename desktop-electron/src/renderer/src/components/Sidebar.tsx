@@ -99,6 +99,10 @@ interface SidebarProps {
   showSupport?: boolean
 }
 
+function visibleThreads(items: ChatThread[], support: boolean): ChatThread[] {
+  return items.filter((item) => item.kind !== 'support' || (support && item.unread > 0))
+}
+
 export function Sidebar({
   active,
   activeThreadId = '',
@@ -133,7 +137,7 @@ export function Sidebar({
     let alive = true
     const load = async (): Promise<void> => {
       const items = await api.listChatThreads()
-      if (alive) setPeers(items.filter((item) => item.kind !== 'support'))
+      if (alive) setPeers(visibleThreads(items, showSupport))
     }
     void load()
     const timer = window.setInterval(() => {
@@ -143,7 +147,19 @@ export function Sidebar({
       alive = false
       window.clearInterval(timer)
     }
-  }, [refreshAt])
+  }, [refreshAt, showSupport])
+
+  useEffect(() => {
+    if (active !== 'support' || !showSupport) return
+    const pending = peers.filter(
+      (peer) => peer.kind === 'support' && peer.unread > 0 && peer.id && peer.id !== 'support'
+    )
+    if (!pending.length) return
+    setPeers((current) =>
+      current.map((peer) => (peer.kind === 'support' && peer.unread > 0 ? { ...peer, unread: 0 } : peer))
+    )
+    for (const peer of pending) void api.markChatRead(peer.id)
+  }, [active, peers, showSupport])
 
   useEffect(() => {
     const unsubscribe = window.api.onChatEvent?.((payload) => {
@@ -168,6 +184,12 @@ export function Sidebar({
       })
       const threadId = String(payload.thread_id ?? incoming.threadId ?? '')
       if (!threadId) return
+      if (showSupport) {
+        void api.listChatThreads().then((items) => {
+          setPeers(visibleThreads(items, true))
+        })
+        return
+      }
       const preview = lastMessagePreview(incoming)
       const mine = incoming.mine || incoming.senderId === currentUserId
       setPeers((current) => {
@@ -187,7 +209,7 @@ export function Sidebar({
       })
     })
     return () => unsubscribe?.()
-  }, [activeThreadId, currentUserId])
+  }, [activeThreadId, currentUserId, showSupport])
 
   useEffect(() => {
     let alive = true
@@ -250,6 +272,9 @@ export function Sidebar({
           : VISIBLE_ITEMS
         ).map((item) => {
           const isActive = item.key === active
+          const supportAlerts = item.key === 'support'
+            ? peers.filter((peer) => peer.kind === 'support' && peer.unread > 0).length
+            : 0
           return (
             <button
               key={item.key}
@@ -272,6 +297,9 @@ export function Sidebar({
                 />
               )}
               {!collapsed && <span className="nav-label">{item.label}</span>}
+              {supportAlerts > 0 ? (
+                <i className="nav-support-badge">{supportAlerts > 9 ? '9+' : supportAlerts}</i>
+              ) : null}
             </button>
           )
         })}
@@ -327,7 +355,7 @@ export function Sidebar({
       <div className="sidebar-divider" />
 
       <div className="sidebar-peers">
-        {peers.map((peer) => {
+        {peers.filter((peer) => peer.kind !== 'support' || peer.unread > 0).map((peer) => {
           const isActive = peer.id === activeThreadId || (peer.peerId !== '' && peer.peerId === activeThreadId)
           const preview = lastMessagePreview(peer.preview)
           const unread = peer.unread > 0 && !isActive

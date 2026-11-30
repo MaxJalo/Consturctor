@@ -178,6 +178,7 @@ input {
   flex-shrink: 0;
 }
 .nav-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -8220,6 +8221,26 @@ button.feed-tool-head:hover {
 .nav-item.active .nav-support-icon {
   color: #06483d;
 }
+.nav-support-badge {
+  margin-left: auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #d64545;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  font-style: normal;
+  line-height: 18px;
+  text-align: center;
+}
+.sidebar.collapsed .nav-support-badge {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  margin: 0;
+}
 
 .support-desk {
   display: flex;
@@ -8510,6 +8531,7 @@ button.feed-tool-head:hover {
   gap: 10px;
 }
 .chat-dock-btn {
+  position: relative;
   border: none;
   background: #06483d;
   color: #fff;
@@ -8518,6 +8540,22 @@ button.feed-tool-head:hover {
   padding: 0 18px;
   font-weight: 700;
   box-shadow: 0 8px 24px rgba(1, 23, 19, 0.28);
+}
+.chat-dock-alert {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #d64545;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  font-style: normal;
+  line-height: 18px;
+  text-align: center;
 }
 .chat-dock-panel {
   width: 360px;
@@ -8689,6 +8727,33 @@ button.feed-tool-head:hover {
 .chat-dock-ticket h3 {
   margin: 0;
   font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.chat-dock-ticket h3 span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-dock-ticket.is-unread {
+  border-color: #e7b4b4;
+  background: #fff8f8;
+}
+.chat-dock-unread {
+  margin-left: auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #d64545;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  font-style: normal;
+  line-height: 18px;
+  text-align: center;
 }
 .chat-dock-ticket p {
   margin: 0;
