@@ -1,8 +1,11 @@
 import { app, BrowserWindow } from 'electron'
 import { spawn } from 'node:child_process'
-import { createWriteStream, existsSync, mkdirSync, unlinkSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { finished } from 'node:stream/promises'
+import { Transform } from 'node:stream'
+import { finished, pipeline } from 'node:stream/promises'
+import { parseShareCatalog, resolveShareFile, updateShareRoot } from './shareUpdate'
 
 export type UpdateState = 'idle' | 'available' | 'downloading' | 'installing' | 'error'
 
@@ -38,6 +41,9 @@ interface GithubRelease {
 interface FoundUpdate {
   version: string
   assets: GithubAsset[]
+  /** Установщик уже лежит в сетевой папке. */
+  localInstaller?: string
+  sha256?: string
 }
 
 const CHECK_INTERVAL_MS = 30 * 60 * 1000
@@ -144,7 +150,7 @@ export function pickInstallers(assets: GithubAsset[]): GithubAsset[] {
   return asset ? [asset] : []
 }
 
-async function fetchLatestRelease(): Promise<GithubRelease> {
+async function fetchLatestRelease(): Promise<GithubRelease | null> {
   const source = sourceLabel() || 'unknown'
   const url = `https://api.github.com/repos/${options.owner}/${options.repo}/releases/latest`
   let response: Response
@@ -154,21 +160,69 @@ async function fetchLatestRelease(): Promise<GithubRelease> {
     const detail = err instanceof Error ? err.message : String(err)
     throw new Error(`Сеть: не удалось проверить ${source} (${detail})`)
   }
-  if (response.status === 404) {
-    throw new Error(`Нет релиза в ${source}`)
-  }
+  if (response.status === 404) return null
   if (!response.ok) {
     throw new Error(`GitHub ${source}: ошибка ${response.status}`)
   }
   return (await response.json()) as GithubRelease
 }
 
+function readShareUpdate(): FoundUpdate | null {
+  const root = updateShareRoot(process.env.UPDATE_SHARE_DIR)
+  if (!root) return null
+  try {
+    const catalogPath = join(root, 'latest.json')
+    if (!existsSync(catalogPath)) return null
+    const catalog = parseShareCatalog(readFileSync(catalogPath, 'utf8'))
+    if (!catalog) return null
+    const installerPath = resolveShareFile(root, catalog.installer)
+    if (!installerPath || !existsSync(installerPath)) return null
+    return {
+      version: catalog.version,
+      assets: [],
+      localInstaller: installerPath,
+      sha256: catalog.sha256
+    }
+  } catch (err) {
+    console.error(`Share update check failed: ${err instanceof Error ? err.message : err}`)
+    return null
+  }
+}
+
+function rememberShare(share: FoundUpdate): void {
+  found = share
+  if (status.state === 'downloading' || status.state === 'installing') {
+    status.availableVersion = share.version
+    status.source = updateShareRoot(process.env.UPDATE_SHARE_DIR)
+    return
+  }
+  setStatus({
+    state: 'available',
+    availableVersion: share.version,
+    percent: 0,
+    error: '',
+    source: updateShareRoot(process.env.UPDATE_SHARE_DIR)
+  })
+  console.log(`Desktop update on share: ${status.currentVersion} -> ${share.version}`)
+}
+
 async function checkForUpdate(): Promise<void> {
   if (busy) return
   status.currentVersion = currentVersion()
   status.devMode = isDevMode()
+  const share = readShareUpdate()
+  if (share && compareVersions(share.version, status.currentVersion) > 0) {
+    rememberShare(share)
+    return
+  }
   status.source = sourceLabel()
   if (!options.owner || !options.repo) {
+    if (share) {
+      found = null
+      if (status.state === 'downloading' || status.state === 'installing') return
+      setStatus({ state: 'idle', availableVersion: share.version, percent: 0, error: '' })
+      return
+    }
     setStatus({
       state: 'error',
       availableVersion: '',
@@ -179,8 +233,23 @@ async function checkForUpdate(): Promise<void> {
   }
   try {
     const release = await fetchLatestRelease()
-    const assets = pickInstallers(release.assets || [])
-    const version = String(release.tag_name || '').trim()
+    const assets = pickInstallers(release?.assets || [])
+    const version = String(release?.tag_name || '').trim()
+    if (!release) {
+      found = null
+      if (status.state === 'downloading' || status.state === 'installing') return
+      if (share) {
+        setStatus({ state: 'idle', availableVersion: share.version, percent: 0, error: '' })
+        return
+      }
+      setStatus({
+        state: 'error',
+        availableVersion: '',
+        percent: 0,
+        error: `Нет релиза в ${sourceLabel()}`
+      })
+      return
+    }
     if (!version) {
       found = null
       if (status.state === 'downloading' || status.state === 'installing') return
@@ -195,6 +264,10 @@ async function checkForUpdate(): Promise<void> {
     if (!assets.length) {
       found = null
       if (status.state === 'downloading' || status.state === 'installing') return
+      if (share) {
+        setStatus({ state: 'idle', availableVersion: share.version, percent: 0, error: '' })
+        return
+      }
       setStatus({
         state: 'error',
         availableVersion: version,
@@ -229,6 +302,13 @@ async function checkForUpdate(): Promise<void> {
   } catch (err) {
     const message = err instanceof Error ? err.message : 'GitHub update check failed'
     console.error(message)
+    if (share) {
+      found = null
+      if (status.state === 'idle' || status.state === 'error') {
+        setStatus({ state: 'idle', availableVersion: share.version, percent: 0, error: '' })
+      }
+      return
+    }
     if (status.state === 'idle' || status.state === 'error') {
       setStatus({ state: found ? 'available' : 'error', error: found ? '' : message })
     }
@@ -236,9 +316,57 @@ async function checkForUpdate(): Promise<void> {
 }
 
 function updateDir(): string {
-  const dir = join(app.getPath('temp'), 'constructor-updates')
+  const dir = join(app.getPath('temp'), 'orchestrator-updates')
   mkdirSync(dir, { recursive: true })
   return dir
+}
+
+function removeFile(path: string): void {
+  try {
+    if (existsSync(path)) unlinkSync(path)
+  } catch {
+    /* overwritten on the next attempt */
+  }
+}
+
+async function fileSha256(path: string): Promise<string> {
+  const hash = createHash('sha256')
+  await pipeline(createReadStream(path), hash)
+  return hash.digest('hex')
+}
+
+async function copyLocalInstaller(source: string, dest: string, sha256: string): Promise<void> {
+  const partial = `${dest}.part`
+  removeFile(partial)
+  removeFile(dest)
+  const total = statSync(source).size
+  const input = createReadStream(source)
+  const file = createWriteStream(partial)
+  let received = 0
+  const progress = new Transform({
+    transform(chunk, _encoding, callback) {
+      received += chunk.length
+      const percent = total > 0 ? Math.max(1, Math.min(99, Math.round((received / total) * 100))) : 0
+      setStatus({ state: 'downloading', percent, error: '' })
+      callback(null, chunk)
+    }
+  })
+  try {
+    await pipeline(input, progress, file)
+  } catch (err) {
+    if (!file.destroyed) file.destroy()
+    removeFile(partial)
+    throw new Error(`Обновление не скопировалось: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  if (total && received !== total) {
+    removeFile(partial)
+    throw new Error(`Обновление скопировалось не полностью (${received} из ${total} байт). Попробуйте ещё раз`)
+  }
+  if ((await fileSha256(partial)) !== sha256) {
+    removeFile(partial)
+    throw new Error('Файл обновления повреждён (не совпала контрольная сумма). Попробуйте ещё раз')
+  }
+  renameSync(partial, dest)
 }
 
 async function downloadInstaller(asset: GithubAsset, dest: string): Promise<void> {
@@ -307,7 +435,9 @@ function launchInstaller(installerPath: string): void {
 export function getUpdateStatus(): UpdateStatus {
   status.currentVersion = currentVersion()
   status.devMode = isDevMode()
-  status.source = sourceLabel() || status.source
+  status.source = found?.localInstaller
+    ? updateShareRoot(process.env.UPDATE_SHARE_DIR)
+    : sourceLabel() || status.source
   return snapshot()
 }
 
@@ -347,6 +477,11 @@ export async function installAvailableUpdate(): Promise<{ ok: boolean; error?: s
   const dir = updateDir()
   try {
     const paths: string[] = []
+    if (target.localInstaller) {
+      const dest = join(dir, 'Orchestrator-Setup.exe')
+      await copyLocalInstaller(target.localInstaller, dest, target.sha256 || '')
+      paths.push(dest)
+    }
     for (const [index, asset] of target.assets.entries()) {
       const name = String(asset.name || '').toLowerCase().includes('orchestrator')
         ? 'Orchestrator-Setup.exe'
