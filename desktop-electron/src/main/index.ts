@@ -984,21 +984,6 @@ function registerMainIpcHandlers(): void {
   })
   ipcHandle('clipboard:saveImage', async () => {
     try {
-      const image = clipboard.readImage()
-      if (image && !image.isEmpty()) {
-        const buffer = image.toPNG()
-        if (buffer.length) {
-          const dir = join(app.getPath('temp'), 'constructor-pastes')
-          mkdirSync(dir, { recursive: true })
-          const file = join(dir, `screenshot-${Date.now()}.png`)
-          writeFileSync(file, buffer)
-          return file
-        }
-      }
-    } catch {
-      /* снимок может лежать в другом формате буфера */
-    }
-    try {
       const items = await clipboard.read()
       for (const item of items) {
         const mime = item.types.find((type) => type.toLowerCase().startsWith('image/'))
