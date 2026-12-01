@@ -7882,6 +7882,23 @@ button.feed-tool-head:hover {
   box-shadow: 0 10px 28px rgba(13, 59, 115, 0.06);
   overflow: hidden;
 }
+.task-stage-embed {
+  margin: 0 -4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(13, 59, 115, 0.08);
+}
+.task-stage-embed .task-stage-head {
+  padding: 8px 4px 0;
+}
+.task-stage-embed .task-stage-scroll {
+  overflow: visible;
+  padding: 4px 0 0;
+}
+.task-stage-embed .task-stage-note,
+.task-stage-embed .task-stage-state {
+  margin-left: 4px;
+  margin-right: 4px;
+}
 .task-stage-head {
   display: flex;
   align-items: flex-start;

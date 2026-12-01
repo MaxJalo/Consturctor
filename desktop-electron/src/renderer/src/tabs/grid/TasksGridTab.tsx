@@ -51,6 +51,7 @@ import { isPlatformTaskMine, needsPlatformReview } from '../../workplace/platfor
 import { acceptPlatformTask, completePlatformTask, PlatformTaskDetail } from './PlatformTaskDetail'
 import { ClosedOneCTasksModal } from './ClosedOneCTasksModal'
 import { TaskDocumentPane } from './TaskDocumentPane'
+import { TaskDocflowRoute, TaskStagePanel, taskRouteTarget, taskRowStageTarget } from '../../pages/TaskStagePanel'
 import { onecRowImportance } from '../../workplace/onecTaskImportance'
 import { usePageSearch } from '../../layout/pageSearchContext'
 import { useRegisterGlobalSearch, type GlobalSearchEntry } from '../../layout/globalSearch'
@@ -427,6 +428,8 @@ export function TasksGridTab({
   useRegisterGlobalSearch('grid:tasks', globalSearchEntries)
   const effectiveId = selectedId || (panelClosed ? '' : liveFocusId)
   const selected = effectiveId ? taskRows.find((item) => item.id === effectiveId) : undefined
+  const stageTarget = selected ? taskRowStageTarget(selected) : null
+  const routeTarget = selected && !stageTarget ? taskRouteTarget(selected) : null
   const closePanel = (): void => {
     setSelectedId('')
     setPanelClosed(true)
@@ -582,6 +585,8 @@ export function TasksGridTab({
                   <SpecPill tone={selected.statusTone}>{selected.status}</SpecPill>
                   <p className="spec-v04-muted">{selected.process}</p>
                   <TaskDocumentPane user={user} row={selected} />
+                  {stageTarget ? <TaskStagePanel user={user} task={stageTarget} embedded /> : null}
+                  {routeTarget ? <TaskDocflowRoute user={user} target={routeTarget} /> : null}
                   <dl className="spec-detail-meta">
                     <div>
                       <dt>Автор</dt>

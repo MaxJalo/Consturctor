@@ -20,6 +20,61 @@ export type TaskStageTarget = {
   statusLabel: string
 }
 
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** Карточка поручения: только предмет «Поручения (ТД) …». Остальные документы идут общим маршрутом. */
+export function taskRowStageTarget(row: {
+  id: string
+  title: string
+  status: string
+  sourceKind?: string
+  documentTitle?: string
+  taskName?: string
+  process?: string
+  targetId?: string
+}): TaskStageTarget | null {
+  if (row.sourceKind !== 'docflow') return null
+  const blob = `${row.documentTitle || ''} ${row.process || ''} ${row.taskName || ''}`
+  const number = /поручения\s*\(тд\)\s+(\S+)/i.exec(blob)?.[1]?.replace(/[.,;]+$/, '') || ''
+  if (!number) return null
+  const targetId = String(row.targetId || '').trim()
+  const refKey = GUID_RE.test(targetId) ? targetId : ''
+  return {
+    id: row.id,
+    kind: 'assignment',
+    text: row.title,
+    number,
+    refKey,
+    statusLabel: row.status
+  }
+}
+
+export type TaskRouteTarget = {
+  targetId: string
+  targetType: string
+  currentId: string
+  title: string
+}
+
+/** Предмет любой задачи документооборота: служебная, приказ, входящее и остальные. */
+export function taskRouteTarget(row: {
+  sourceKind?: string
+  targetId?: string
+  targetType?: string
+  refKey?: string
+  documentTitle?: string
+}): TaskRouteTarget | null {
+  if (row.sourceKind !== 'docflow') return null
+  const targetId = String(row.targetId || '').trim()
+  if (!GUID_RE.test(targetId)) return null
+  return {
+    targetId,
+    targetType: String(row.targetType || '').trim(),
+    currentId: String(row.refKey || '').trim(),
+    title: String(row.documentTitle || '').trim()
+  }
+}
+
 type StageTone = 'run' | 'wait' | 'done' | 'back' | 'other'
 
 type StageNode = {
@@ -218,11 +273,14 @@ function StageGraph({ nodes }: { nodes: StageNode[] }): React.JSX.Element {
 export function TaskStagePanel({
   user,
   task,
-  onClose
+  onClose,
+  embedded = false
 }: {
   user: UserProfile
   task: TaskStageTarget
-  onClose: () => void
+  onClose?: () => void
+  /** В карточке вкладки «Задачи»: без своей рамки и кнопки закрытия. */
+  embedded?: boolean
 }): React.JSX.Element {
   const [card, setCard] = useState<AssignmentCard | null>(null)
   const [loading, setLoading] = useState(false)
@@ -232,11 +290,13 @@ export function TaskStagePanel({
   const isProtocol = task.kind === 'protocol'
 
   useEffect(() => {
+    if (!onClose) return
+    const close = onClose
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
       const target = event.target
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
-      onClose()
+      close()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -254,10 +314,21 @@ export function TaskStagePanel({
     setError('')
     setCard(null)
     void (async () => {
-      let id = refKey
-      if (!id) id = await assignmentRefByNumber(user, number)
+      let missed: unknown = null
+      if (refKey) {
+        try {
+          const result = await loadAssignmentCard(user, refKey, { fresh: true })
+          if (alive) setCard(result)
+          return
+        } catch (err) {
+          missed = err
+        }
+      }
+      if (!alive) return
+      const id = number ? await assignmentRefByNumber(user, number) : ''
       if (!alive) return
       if (!id) {
+        if (missed) throw missed
         setCard(null)
         return
       }
@@ -280,18 +351,20 @@ export function TaskStagePanel({
   const showingAll = Boolean(card && task.text.trim() && matched === 0 && card.tasks.length > 1)
   const shownNumber = number || card?.assignment.number || ''
 
-  return (
-    <aside className="task-stage-panel" aria-label="Ход задачи">
+  const body = (
+    <>
       <div className="task-stage-head">
         <div>
           <div className="task-stage-kicker">Ход задачи</div>
           {shownNumber ? <div className="task-stage-number">Поручение {shownNumber}</div> : null}
         </div>
-        <button type="button" className="task-stage-close" title="Закрыть" aria-label="Закрыть ход задачи" onClick={onClose}>
-          <X size={16} aria-hidden />
-        </button>
+        {onClose ? (
+          <button type="button" className="task-stage-close" title="Закрыть" aria-label="Закрыть ход задачи" onClick={onClose}>
+            <X size={16} aria-hidden />
+          </button>
+        ) : null}
       </div>
-      {task.text ? <p className="task-stage-text">{task.text}</p> : null}
+      {!embedded && task.text ? <p className="task-stage-text">{task.text}</p> : null}
       {isProtocol ? (
         <p className="task-stage-note">У задачи протокола нет цепочки исполнения и проверки в документообороте.</p>
       ) : loading ? (
@@ -299,7 +372,11 @@ export function TaskStagePanel({
       ) : error ? (
         <p className="task-stage-note is-error">{error}</p>
       ) : !card ? (
-        <p className="task-stage-note">Нет ссылки на карточку поручения. Двойной щелчок откроет его в журнале.</p>
+        <p className="task-stage-note">
+          {embedded
+            ? 'Карточка поручения в документообороте не найдена.'
+            : 'Нет ссылки на карточку поручения. Двойной щелчок откроет его в журнале.'}
+        </p>
       ) : !chains.length ? (
         <p className="task-stage-note">
           {card.note || 'По поручению в Документообороте нет задач.'}
@@ -322,11 +399,177 @@ export function TaskStagePanel({
           })}
         </div>
       )}
-      <p className="task-stage-hint">
-        {task.kind === 'protocol' || !task.number.trim()
-          ? 'Двойной щелчок откроет задачу на вкладке «Задачи».'
-          : 'Двойной щелчок откроет поручение в документообороте.'}
-      </p>
+      {embedded ? null : (
+        <p className="task-stage-hint">
+          {task.kind === 'protocol' || !task.number.trim()
+            ? 'Двойной щелчок откроет задачу на вкладке «Задачи».'
+            : 'Двойной щелчок откроет поручение в документообороте.'}
+        </p>
+      )}
+    </>
+  )
+
+  if (embedded) {
+    return (
+      <section className="task-stage-embed" aria-label="Ход задачи">
+        {body}
+      </section>
+    )
+  }
+
+  return (
+    <aside className="task-stage-panel" aria-label="Ход задачи">
+      {body}
     </aside>
+  )
+}
+
+type RouteStep = {
+  id: string
+  step: string
+  name: string
+  performer: string
+  begin: string
+  due: string
+  executed: boolean
+  mark: string
+  comment: string
+  state: string
+}
+
+function routeTitle(step: RouteStep): string {
+  return step.step.trim() || step.name.trim() || 'Задача'
+}
+
+function routeTone(step: RouteStep): StageTone {
+  const text = `${step.step} ${step.name}`.toLowerCase().replace(/ё/g, 'е')
+  if (!step.executed) {
+    if (/провер|соглас|утверд|контрол/.test(text)) return 'wait'
+    return 'run'
+  }
+  if (step.mark === 'ExecutedNegative' || /отклон|возврат/.test(text)) return 'back'
+  return 'done'
+}
+
+function routeState(step: RouteStep): string {
+  if (step.state.trim()) return step.state.trim()
+  if (!step.executed) return routeTone(step) === 'wait' ? 'Ждёт' : 'На исполнении'
+  if (step.mark === 'ExecutedNegative') return 'Возврат'
+  return 'Исполнено'
+}
+
+function sameId(left: string, right: string): boolean {
+  const a = left.trim().toLowerCase().replace(/[{}-]/g, '')
+  const b = right.trim().toLowerCase().replace(/[{}-]/g, '')
+  return Boolean(a) && a === b
+}
+
+function nodesFromRoute(steps: RouteStep[], currentId: string): StageNode[] {
+  const headAt = steps.findIndex((step) => sameId(step.id, currentId))
+  const openAt = steps.findIndex((step) => !step.executed)
+  const head = headAt >= 0 ? headAt : openAt
+  return steps.map((step, index) => {
+    const person = personLabel(step.performer)
+    const due = stamp(step.due, false)
+    return {
+      key: step.id || `route-${index}`,
+      title: routeTitle(step),
+      when: stamp(step.begin, true),
+      meta: [person, routeState(step), due ? `срок ${due}` : ''].filter(Boolean).join(' · '),
+      comment: step.comment,
+      tone: routeTone(step),
+      head: index === head
+    }
+  })
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+}
+
+function readSteps(payload: Record<string, unknown>): RouteStep[] {
+  const raw = Array.isArray(payload.steps) ? payload.steps : []
+  return raw.map((item) => {
+    const row = asRecord(item)
+    return {
+      id: String(row.id || ''),
+      step: String(row.step || ''),
+      name: String(row.name || ''),
+      performer: String(row.performer || ''),
+      begin: String(row.begin || ''),
+      due: String(row.due || ''),
+      executed: row.executed === true,
+      mark: String(row.mark || ''),
+      comment: String(row.comment || ''),
+      state: String(row.state || '')
+    }
+  })
+}
+
+/** Маршрут предмета любой задачи документооборота: те же этапы, что у поручения в чате. */
+export function TaskDocflowRoute({
+  user,
+  target
+}: {
+  user: UserProfile
+  target: TaskRouteTarget
+}): React.JSX.Element {
+  const [steps, setSteps] = useState<RouteStep[] | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let alive = true
+    setLoading(true)
+    setError('')
+    setSteps(null)
+    void api
+      .invokeServerTool(
+        'onec.docflow_target_card',
+        onecGatewayInvokeArgs(user, {
+          action: 'route',
+          target_id: target.targetId,
+          target_type: target.targetType
+        }),
+        90_000
+      )
+      .then((response) => {
+        if (!alive) return
+        if (!response.ok) throw new Error(response.error || 'Не удалось прочитать маршрут')
+        setSteps(readSteps(asRecord(response.result)))
+      })
+      .catch((err: unknown) => {
+        if (alive) setError(err instanceof Error ? err.message : 'Не удалось прочитать маршрут')
+      })
+      .finally(() => {
+        if (alive) setLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [target.currentId, target.targetId, target.targetType, user])
+
+  const nodes = steps ? nodesFromRoute(steps, target.currentId) : []
+
+  return (
+    <section className="task-stage-embed" aria-label="Маршрут документа">
+      <div className="task-stage-head">
+        <div>
+          <div className="task-stage-kicker">Маршрут</div>
+          {target.title ? <div className="task-stage-number">{target.title}</div> : null}
+        </div>
+      </div>
+      {loading ? (
+        <p className="task-stage-note">Читаем маршрут в Документообороте…</p>
+      ) : error ? (
+        <p className="task-stage-note is-error">{error}</p>
+      ) : !nodes.length ? (
+        <p className="task-stage-note">По этому документу в документообороте нет задач маршрута.</p>
+      ) : (
+        <div className="task-stage-scroll">
+          <StageGraph nodes={nodes} />
+        </div>
+      )}
+    </section>
   )
 }
