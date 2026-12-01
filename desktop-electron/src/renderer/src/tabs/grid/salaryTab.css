@@ -3,8 +3,39 @@
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   gap: 16px;
   overflow: hidden;
+}
+
+.salary-company {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+}
+
+.salary-company button {
+  height: 36px;
+  padding: 0 16px;
+  border: 1px solid #e5e5e5;
+  border-radius: 999px;
+  background: #fff;
+  color: #171717;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.salary-company button[aria-checked='true'] {
+  background: #171717;
+  border-color: #171717;
+  color: #fff;
+}
+
+.salary-company button:disabled {
+  color: #b0b0b0;
+  background: #f7f7f7;
+  cursor: not-allowed;
 }
 
 .salary-list,
@@ -150,6 +181,7 @@
 @media (max-width: 860px) {
   .salary-tab {
     grid-template-columns: 1fr;
+    grid-template-rows: auto auto auto;
     overflow: auto;
   }
 }

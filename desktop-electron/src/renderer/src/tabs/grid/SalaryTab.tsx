@@ -2,6 +2,12 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api/client'
 import { OrchSlotMain } from '../../layout/GridSlots'
 import { textMatchesPageSearch, usePageSearchOptional } from '../../layout/pageSearchContext'
+import {
+  DEFAULT_SALARY_COMPANY,
+  SALARY_COMPANIES,
+  selectSalaryCompany,
+  type SalaryCompanyId
+} from './salaryCompany'
 import { subordinateMonthPay } from './salaryPay'
 import './salaryTab.css'
 
@@ -62,6 +68,7 @@ export function SalaryTab(): React.JSX.Element {
   const [error, setError] = useState('')
   const [selectedFio, setSelectedFio] = useState('')
   const [month, setMonth] = useState(currentMonth)
+  const [company, setCompany] = useState<SalaryCompanyId>(DEFAULT_SALARY_COMPANY)
 
   useEffect(() => {
     let alive = true
@@ -101,6 +108,21 @@ export function SalaryTab(): React.JSX.Element {
   return (
     <OrchSlotMain spanAll heavyEmbed>
       <div className="salary-tab">
+        <div className="salary-company" role="radiogroup" aria-label="Организация">
+          {SALARY_COMPANIES.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="radio"
+              aria-checked={item.id === company}
+              disabled={!item.enabled}
+              title={item.enabled ? item.label : 'Пока нельзя выбрать'}
+              onClick={() => setCompany((current) => selectSalaryCompany(current, item.id))}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
         <section className="salary-list" aria-label="Подчинённые">
           <header className="salary-list-head">
             <h2>Подчинённые</h2>
