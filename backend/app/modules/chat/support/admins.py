@@ -135,6 +135,15 @@ def normalize_category(value: str) -> str:
     return _CATEGORIES.get((value or "").strip().lower(), "")
 
 
+def normalize_origin(value: str) -> str:
+    text = (value or "").strip().lower()
+    if text in {"constructor", "конструктор"}:
+        return "constructor"
+    if text in {"orchestrator", "оркестратор"}:
+        return "orchestrator"
+    return ""
+
+
 def support_admin_ids(db: Session) -> list[str]:
     rows = db.execute(
         select(AppUser).where(

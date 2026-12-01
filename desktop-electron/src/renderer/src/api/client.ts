@@ -360,12 +360,15 @@ function parseSupportTicket(value: unknown): SupportTicketItem {
   const data = asRecord(value)
   const categoryRaw = String(data.category ?? '')
   const category = categoryRaw === 'wish' || categoryRaw === 'bug' ? categoryRaw : ''
+  const originRaw = String(data.origin ?? '')
+  const origin = originRaw === 'constructor' || originRaw === 'orchestrator' ? originRaw : ''
   const assigned = data.assignedTo ?? data.assigned_to
   return {
     id: String(data.id ?? ''),
     threadId: String(data.threadId ?? data.thread_id ?? ''),
     status: String(data.status ?? ''),
     category,
+    origin,
     subject: String(data.subject ?? ''),
     priority: String(data.priority ?? ''),
     assignedTo: assigned == null ? '' : String(assigned),

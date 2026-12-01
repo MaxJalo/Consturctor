@@ -80,7 +80,12 @@ def parse_due_on(value: str) -> date | None:
 
 
 def create_support_request(
-    db: Session, author_id: str, category: str, subject: str, due_on: date | None = None
+    db: Session,
+    author_id: str,
+    category: str,
+    subject: str,
+    due_on: date | None = None,
+    origin: str = "",
 ) -> tuple[ChatThread, ChatSupportTicket]:
     """Каждое обращение — отдельная заявка, а не продолжение прошлого диалога."""
     thread = ChatThread(id=f"thr-{uuid4().hex[:16]}", kind="support")
@@ -92,6 +97,7 @@ def create_support_request(
         thread_id=thread.id,
         author_id=author_id,
         category=category,
+        origin=(origin or "")[:16],
         subject=(subject or "").strip()[:200],
         due_on=due_on,
         status="queued",

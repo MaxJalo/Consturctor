@@ -652,6 +652,7 @@ export interface SupportTicketItem {
   threadId: string
   status: string
   category: '' | 'wish' | 'bug'
+  origin: '' | 'constructor' | 'orchestrator'
   subject: string
   priority: string
   assignedTo: string
