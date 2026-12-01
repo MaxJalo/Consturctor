@@ -6,9 +6,13 @@ import pytest
 from app.services.docflow_target_card import (
     DocflowTargetCardError,
     binary_of,
+    document_entity_for,
+    erp_links,
     files_of,
     parse_document,
+    present_erp_document,
     route_steps,
+    tabular_section_names,
 )
 from app.services.onec_tools import ONEC_TOOLS, REAL_HANDLERS, STUB_HANDLERS
 
@@ -66,6 +70,102 @@ def test_parse_directive_card_keeps_text_files_and_requisites() -> None:
     assert card["files"] == [
         {"id": FILE_ID, "name": "Распоряжение", "extension": "pdf", "size": "1200"}
     ]
+
+
+def test_parse_hides_service_flags_and_reads_external_link() -> None:
+    xml = f"""
+    <dm:objects xmlns:dm="http://www.1c.ru/dm">
+      <dm:objectID><dm:id>{DOC_ID}</dm:id><dm:type>DMInternalDocument</dm:type></dm:objectID>
+      <dm:title>Договор</dm:title>
+      <dm:organizationEnabled>true</dm:organizationEnabled>
+      <dm:keyPropertiesValue>77u/PNCe0YD</dm:keyPropertiesValue>
+      <dm:externalObject>
+        <dm:id>cccccccc-cccc-cccc-cccc-cccccccccccc</dm:id>
+        <dm:type>Документ.ПриобретениеУслугПрочихАктивов</dm:type>
+      </dm:externalObject>
+    </dm:objects>
+    """
+    card = parse_document(_root(xml))
+    labels = [field["label"] for field in card["fields"]]
+    assert "Organization enabled" not in labels
+    assert "Key properties value" not in labels
+    assert erp_links(_root(xml)) == [
+        ("Document_ПриобретениеУслугПрочихАктивов", "cccccccc-cccc-cccc-cccc-cccccccccccc")
+    ]
+
+
+def test_tabular_section_names_lists_every_direct_table() -> None:
+    entity = "Document_ПриобретениеУслугПрочихАктивов"
+    names = [
+        entity,
+        f"{entity}_Расходы",
+        f"{entity}_ДополнительныеРеквизиты",
+        f"{entity}_РасшифровкаПлатежа",
+        f"{entity}_Расходы_Серии",
+        "Catalog_ПриобретениеУслугПрочихАктивовПрисоединенныеФайлы",
+    ]
+    assert tabular_section_names(entity, names) == [
+        "Расходы",
+        "ДополнительныеРеквизиты",
+        "РасшифровкаПлатежа",
+    ]
+
+
+def test_document_entity_matches_header_not_tabular_part() -> None:
+    names = [
+        "Document_ПриобретениеТоваровУслуг",
+        "Document_ПриобретениеУслугПрочихАктивов_Расходы",
+        "Document_ПриобретениеУслугПрочихАктивов",
+        "Catalog_ПриобретениеУслугПрочихАктивовПрисоединенныеФайлы",
+    ]
+    assert (
+        document_entity_for("Приобретение услуг и прочих активов", names)
+        == "Document_ПриобретениеУслугПрочихАктивов"
+    )
+
+
+def test_present_erp_document_splits_header_and_table() -> None:
+    view = present_erp_document(
+        {
+            "Ref_Key": DOC_ID,
+            "Number": "НП00-003856",
+            "Date": "2026-11-20T00:00:00",
+            "Posted": True,
+            "Комментарий": "ЮО",
+            "Контрагент_Key": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+            "Контрагент_Name": "СМАРТВЭЙ ООО",
+            "СуммаДокумента": 1500.5,
+            "DeletionMark": False,
+        },
+        {
+            "Document_ПриобретениеУслугПрочихАктивов_РасходыИПрочиеАктивы": [
+                {
+                    "LineNumber": "1",
+                    "Содержание": "Услуга",
+                    "Сумма": 1500.5,
+                    "Контрагент_Key": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+                }
+            ]
+        },
+    )
+    assert view["number"] == "НП00-003856"
+    assert view["date"] == "20.11.2026"
+    assert view["status"] == "Проведён"
+    labels = {field["label"]: field["value"] for field in view["fields"]}
+    assert labels["Контрагент"] == "СМАРТВЭЙ ООО"
+    assert labels["Сумма документа"] == "1500,5"
+    nds = present_erp_document({"Number": "1", "СуммаНДС": 10, "ХозяйственнаяОперация": "ЗакупкаУПоставщика"})
+    nds_labels = {field["label"]: field["value"] for field in nds["fields"]}
+    assert nds_labels["Сумма НДС"] == "10"
+    assert nds_labels["Хозяйственная операция"] == "Закупка у поставщика"
+    with_vat = present_erp_document({"Number": "1", "СуммаСНДС": 135})
+    assert with_vat["fields"][0]["label"] == "Сумма с НДС"
+    assert labels["Комментарий"] == "ЮО"
+    assert "Ref key" not in labels
+    table = view["tables"][0]
+    assert table["title"] == "Расходы и прочие активы"
+    assert [column["label"] for column in table["columns"]] == ["№", "Содержание", "Сумма"]
+    assert table["rows"] == [["1", "Услуга", "1500,5"]]
 
 
 def test_files_skip_the_document_itself() -> None:
