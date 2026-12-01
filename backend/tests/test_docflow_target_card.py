@@ -8,6 +8,7 @@ from app.services.docflow_target_card import (
     binary_of,
     files_of,
     parse_document,
+    route_steps,
 )
 from app.services.onec_tools import ONEC_TOOLS, REAL_HANDLERS, STUB_HANDLERS
 
@@ -97,6 +98,43 @@ def test_binary_of_decodes_file_and_rejects_empty() -> None:
     """
     with pytest.raises(DocflowTargetCardError):
         binary_of(_root(empty))
+
+
+def test_route_steps_keep_executed_and_sort_by_begin() -> None:
+    steps = route_steps(
+        [
+            {
+                "id": "later",
+                "step": "Проверить",
+                "name": "Проверить исполнение",
+                "performer": "Автор",
+                "begin": "2026-03-02T10:00:00",
+                "due": "2026-03-03T18:00:00",
+                "executed": False,
+                "execution_mark": "",
+                "check_comment": "",
+                "comment": "",
+            },
+            {
+                "id": "earlier",
+                "step": "Исполнить",
+                "name": "Исполнить",
+                "performer": "Исполнитель",
+                "begin": "2026-03-01T09:00:00",
+                "due": "2026-03-02T18:00:00",
+                "end": "2026-03-02T11:00:00",
+                "executed": True,
+                "execution_mark": "ExecutedPositive",
+                "comment": "Готово",
+            },
+            {"id": "", "name": "пусто"},
+        ]
+    )
+    assert [step["id"] for step in steps] == ["earlier", "later"]
+    assert steps[0]["comment"] == "Готово"
+    assert steps[0]["executed"] is True
+    assert steps[1]["step"] == "Проверить"
+    assert steps[1]["mark"] == ""
 
 
 def test_target_card_tool_is_registered() -> None:

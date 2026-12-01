@@ -338,6 +338,64 @@ def _retrieve_document(config, object_id: str, types: list[str]) -> tuple[ET.Ele
     raise DocflowTargetCardError(last[:300])
 
 
+def route_steps(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Шаги маршрута документа: задачи ДО по времени, включая уже исполненные."""
+    steps: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        step_id = _clean(row.get("id"))
+        if not step_id:
+            continue
+        comment = _clean(row.get("comment")) or _clean(row.get("check_comment"))
+        steps.append(
+            {
+                "id": step_id,
+                "step": _clean(row.get("step")),
+                "name": _clean(row.get("name")),
+                "performer": _clean(row.get("performer")),
+                "begin": _clean(row.get("begin")),
+                "due": _clean(row.get("due")),
+                "end": _clean(row.get("end")),
+                "executed": bool(row.get("executed")),
+                "mark": _clean(row.get("execution_mark")),
+                "comment": comment,
+                "state": _clean(row.get("state")),
+            }
+        )
+    steps.sort(key=lambda item: (item["begin"], item["name"], item["id"]))
+    return steps
+
+
+def fetch_target_route(args: dict[str, Any]) -> dict[str, Any]:
+    """Все задачи предмета — маршрут любого документа, не только поручения."""
+    object_id = str(args.get("target_id") or args.get("ref_key") or args.get("id") or "").strip()
+    if not _GUID_RE.match(object_id):
+        raise DocflowTargetCardError("У документа нет ссылки 1С")
+    explicit = _clean(args.get("target_type"))
+    types = [explicit] if explicit else list(_FALLBACK_TYPES)
+
+    def work(config) -> dict[str, Any]:
+        from app.tools.onec.dok_soap import tasks_for_target
+
+        found: list[dict[str, Any]] = []
+        used = explicit
+        for type_name in types:
+            found = tasks_for_target(config, object_id, type_name, timeout=40.0)
+            used = type_name
+            if found:
+                break
+        steps = route_steps(found)
+        return {
+            "summary": f"Маршрут: {len(steps)}",
+            "target_id": object_id,
+            "target_type": used,
+            "steps": steps,
+        }
+
+    return _run(args, work)
+
+
 def fetch_target_card(args: dict[str, Any]) -> dict[str, Any]:
     object_id = str(args.get("target_id") or args.get("ref_key") or args.get("id") or "").strip()
     if not _GUID_RE.match(object_id):
@@ -427,7 +485,9 @@ def handle_docflow_target_card(args: dict[str, Any], **_: Any) -> dict[str, Any]
             return fetch_target_card(args)
         if action == "file":
             return fetch_target_file(args)
-        raise DocflowTargetCardError("Нужно действие card или file")
+        if action == "route":
+            return fetch_target_route(args)
+        raise DocflowTargetCardError("Нужно действие card, file или route")
     except DocflowTargetCardError as exc:
         raise OnecToolError(str(exc)) from exc
 
