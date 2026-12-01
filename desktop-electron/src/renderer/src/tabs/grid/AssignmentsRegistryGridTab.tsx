@@ -228,6 +228,7 @@ export function AssignmentsRegistryGridTab({
         columns?: unknown
         org?: string
       }
+      const savedOrg = String(parsed.org || '')
       return {
         from:
           /^\d{4}-\d{2}-\d{2}$/.test(parsed.from || '') && !isLegacyPeriodStart(String(parsed.from))
@@ -238,7 +239,7 @@ export function AssignmentsRegistryGridTab({
           ? (parsed.tile as AssignmentRegistryTileId)
           : ('all' as const),
         columns: readRegistryColumnFilters(parsed.columns),
-        org: isRegistryOrgId(String(parsed.org || '')) ? parsed.org : fallback.org
+        org: isRegistryOrgId(savedOrg) ? savedOrg : fallback.org
       }
     } catch {
       return fallback
