@@ -114,7 +114,9 @@ export function erpTaskToRow(task: Record<string, unknown>, actorFio: string): S
     docflowKind: isDocflow ? docflowTaskKind(step, taskName, String(task.kind || '')) : undefined,
     targetId: String(task.target_id || task.targetId || '').trim() || undefined,
     targetType: String(task.target_type || task.targetType || '').trim() || undefined,
-    documentTitle: String(task.target_name || task.target || task.documentTitle || '').trim() || undefined
+    documentTitle: String(task.target_name || task.target || task.documentTitle || '').trim() || undefined,
+    executorName: String(task.executor_name || task.executorName || '').trim() || undefined,
+    executorComment: String(task.executor_comment || task.executorComment || '').trim() || undefined
   }
 }
 

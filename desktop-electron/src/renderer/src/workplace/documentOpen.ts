@@ -49,6 +49,7 @@ export function journalForDocument(kind: DocflowKindId): JournalId {
 
 export function documentKindLabel(kind: TaskDocumentKind): string {
   if (kind === 'protocol') return 'Протокол'
+  if (kind === 'incentive') return 'Депремирование'
   if (kind === 'memo') return 'Служебная записка'
   if (kind === 'order') return 'Приказ'
   if (kind === 'directive') return 'Распоряжение'
@@ -90,9 +91,16 @@ export function documentHasJournal(kind: TaskDocumentKind | null): boolean {
 /** Вид документа по названию предмета задачи. */
 export function taskDocumentKind(title: string): TaskDocumentKind | null {
   const text = title.toLowerCase().replace(/ё/g, 'е')
+  // «согласно протокола» — ссылка на основание приказа, сам документ про депремирование.
+  if (
+    text.includes('депрем') ||
+    text.includes('стимулир') ||
+    text.includes('неисполнение поставленной задачи')
+  ) {
+    return 'incentive'
+  }
   if (text.includes('протокол')) return 'protocol'
   if (text.includes('служебн')) return 'memo'
-  if (text.includes('стимулир')) return 'incentive'
   if (text.includes('распоряж')) return 'directive'
   if (text.includes('приказ')) return 'order'
   if (text.includes('входящ')) return 'incoming'

@@ -14351,6 +14351,31 @@ button.spec-v04-tile {
   font-size: 11px;
   color: #6b5bb5;
 }
+.spec-row-executor {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1a3a5c;
+}
+.tasks-check-report {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(16, 20, 26, 0.04);
+}
+.tasks-check-report-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #5c6b7a;
+}
+.tasks-check-report p {
+  margin: 0;
+  white-space: pre-wrap;
+}
 .spec-v04-table tbody tr.spec-group-row td {
   padding: 8px 10px;
   background: #f4f7fb;

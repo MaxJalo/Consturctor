@@ -1,5 +1,6 @@
 import { api } from '../api/client'
 import type { UserProfile } from '../api/types'
+import { taskDocumentKind } from './documentOpen'
 import { onecGatewayInvokeArgs } from './userContext'
 
 export type DocflowAttachment = {
@@ -18,6 +19,7 @@ export const ATTACHED_FILES = {
   directive: 'Catalog_ТД_РаспоряжениеПрисоединенныеФайлы',
   payment: 'Catalog_ЗаявкаНаРасходованиеДенежныхСредствПрисоединенныеФайлы',
   forwarding: 'Catalog_ПоручениеЭкспедиторуПрисоединенныеФайлы',
+  assignment: 'Catalog_ТД_ПорученияПрисоединенныеФайлы',
   service_1c: 'Catalog_ТД_ЗаявкаВСлужбуСопровожденияПрисоединенныеФайлы',
   service_it: 'Catalog_ТД_ЗаявкаВСлужбуСопровожденияПрисоединенныеФайлы',
   service_exploitation: 'Catalog_ТД_ЗаявкаВ_АХОПрисоединенныеФайлы',
@@ -27,6 +29,16 @@ export const ATTACHED_FILES = {
   service_pr: 'Catalog_ТД_ЗаявкаВСекторРекламыИPRПрисоединенныеФайлы',
   service_aho: 'Catalog_ТД_ЗаявкаВ_АХОПрисоединенныеФайлы'
 } as const
+
+const PROTOCOL_FILES = 'Catalog_ТД_ПротоколПрисоединенныеФайлы'
+
+/** Каталог присоединённых файлов по названию документа задачи. */
+export function attachedFilesEntity(title: string): string {
+  const kind = taskDocumentKind(title)
+  if (kind === 'protocol') return PROTOCOL_FILES
+  if (kind && kind in ATTACHED_FILES) return ATTACHED_FILES[kind]
+  return ''
+}
 
 function rowsFromResult(result: unknown): Record<string, unknown>[] {
   if (!result || typeof result !== 'object') return []

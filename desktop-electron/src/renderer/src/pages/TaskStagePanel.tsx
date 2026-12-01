@@ -18,6 +18,9 @@ export type TaskStageTarget = {
   number: string
   refKey: string
   statusLabel: string
+  /** Карточка текущей задачи ДО. По ней берётся одна цепочка, а не весь документ. */
+  taskId: string
+  taskNumber: string
 }
 
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -32,6 +35,8 @@ export function taskRowStageTarget(row: {
   taskName?: string
   process?: string
   targetId?: string
+  refKey?: string
+  taskNumber?: string
 }): TaskStageTarget | null {
   if (row.sourceKind !== 'docflow') return null
   const blob = `${row.documentTitle || ''} ${row.process || ''} ${row.taskName || ''}`
@@ -39,13 +44,16 @@ export function taskRowStageTarget(row: {
   if (!number) return null
   const targetId = String(row.targetId || '').trim()
   const refKey = GUID_RE.test(targetId) ? targetId : ''
+  const taskId = String(row.refKey || row.id || '').trim()
   return {
     id: row.id,
     kind: 'assignment',
     text: row.title,
     number,
     refKey,
-    statusLabel: row.status
+    statusLabel: row.status,
+    taskId,
+    taskNumber: String(row.taskNumber || '').trim()
   }
 }
 
@@ -53,6 +61,7 @@ export type TaskRouteTarget = {
   targetId: string
   targetType: string
   currentId: string
+  taskNumber: string
   title: string
 }
 
@@ -62,6 +71,7 @@ export function taskRouteTarget(row: {
   targetId?: string
   targetType?: string
   refKey?: string
+  taskNumber?: string
   documentTitle?: string
 }): TaskRouteTarget | null {
   if (row.sourceKind !== 'docflow') return null
@@ -71,6 +81,7 @@ export function taskRouteTarget(row: {
     targetId,
     targetType: String(row.targetType || '').trim(),
     currentId: String(row.refKey || '').trim(),
+    taskNumber: String(row.taskNumber || '').trim(),
     title: String(row.documentTitle || '').trim()
   }
 }
@@ -105,16 +116,6 @@ const TONE_LABEL: Record<StageTone, string> = {
 
 function fold(value: string): string {
   return value.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim()
-}
-
-function sameText(left: string, right: string): boolean {
-  const a = fold(left)
-  const b = fold(right)
-  if (!a || !b) return false
-  if (a === b) return true
-  const short = a.length <= b.length ? a : b
-  const long = a.length <= b.length ? b : a
-  return short.length >= 12 && long.includes(short)
 }
 
 function stamp(value: string, withTime: boolean): string {
@@ -219,9 +220,28 @@ function nodesFrom(task: AssignmentTask): { nodes: StageNode[]; partial: boolean
   return { nodes, partial: task.steps.length === 0 }
 }
 
-function chainsFor(card: AssignmentCard, text: string): AssignmentTask[] {
-  const matched = card.tasks.filter((item) => sameText(item.title, text))
-  return matched.length ? matched : card.tasks
+function processKey(number: string): string {
+  const value = number.trim()
+  return value.length > 5 && /^\d{5}$/.test(value.slice(-5)) ? value.slice(0, -5) : ''
+}
+
+function chainsFor(card: AssignmentCard, task: TaskStageTarget): AssignmentTask[] {
+  const taskId = task.taskId || task.id
+  const byId = card.tasks.filter(
+    (item) =>
+      sameId(item.id, taskId) ||
+      sameId(item.openCheckTaskId, taskId) ||
+      sameId(item.openExecuteTaskId, taskId) ||
+      item.steps.some((step) => sameId(step.id, taskId))
+  )
+  if (byId.length) return byId
+  const key = processKey(task.taskNumber)
+  if (key) {
+    const byChain = card.tasks.filter((item) => item.chain === key)
+    if (byChain.length) return byChain
+  }
+  if (card.tasks.length === 1) return card.tasks
+  return []
 }
 
 function StageGraph({ nodes }: { nodes: StageNode[] }): React.JSX.Element {
@@ -346,9 +366,7 @@ export function TaskStagePanel({
     }
   }, [isProtocol, number, refKey, user])
 
-  const chains = card ? chainsFor(card, task.text) : []
-  const matched = card ? card.tasks.filter((item) => sameText(item.title, task.text)).length : 0
-  const showingAll = Boolean(card && task.text.trim() && matched === 0 && card.tasks.length > 1)
+  const chains = card ? chainsFor(card, task) : []
   const shownNumber = number || card?.assignment.number || ''
 
   const body = (
@@ -379,11 +397,12 @@ export function TaskStagePanel({
         </p>
       ) : !chains.length ? (
         <p className="task-stage-note">
-          {card.note || 'По поручению в Документообороте нет задач.'}
+          {card.tasks.length
+            ? 'Ход этой задачи в документообороте не найден.'
+            : card.note || 'По поручению в Документообороте нет задач.'}
         </p>
       ) : (
         <div className="task-stage-scroll">
-          {showingAll ? <p className="task-stage-note">В поручении несколько задач — показаны все.</p> : null}
           {chains.map((item) => {
             const graph = nodesFrom(item)
             return (
@@ -529,7 +548,9 @@ export function TaskDocflowRoute({
         onecGatewayInvokeArgs(user, {
           action: 'route',
           target_id: target.targetId,
-          target_type: target.targetType
+          target_type: target.targetType,
+          task_id: target.currentId,
+          task_number: target.taskNumber
         }),
         90_000
       )
@@ -547,7 +568,7 @@ export function TaskDocflowRoute({
     return () => {
       alive = false
     }
-  }, [target.currentId, target.targetId, target.targetType, user])
+  }, [target.currentId, target.taskNumber, target.targetId, target.targetType, user])
 
   const nodes = steps ? nodesFromRoute(steps, target.currentId) : []
 

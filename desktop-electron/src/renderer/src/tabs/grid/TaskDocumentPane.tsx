@@ -11,8 +11,15 @@ import {
   taskDocumentKind,
   type TaskDocumentKind
 } from '../../workplace/documentOpen'
+import { loadIncentiveOrderCard, type IncentiveOrderRow } from '../../workplace/fetchDocflowIncentiveOrders'
 import { loadMemoCard } from '../../workplace/fetchDocflowMemos'
-import { loadProtocolCard, type ProtocolFile } from '../../workplace/fetchDocflowProtocols'
+import {
+  findProtocolByNumber,
+  loadProtocolCard,
+  protocolNumberFromTitle,
+  type ProtocolFile,
+  type ProtocolRef
+} from '../../workplace/fetchDocflowProtocols'
 import type { SpecTaskRow } from '../../workplace/specV04DemoData'
 import { DocflowAttachments, DocflowFileOpenButton } from './DocflowAttachments'
 import { TaskDocumentPreviewModal } from './TaskDocumentPreviewModal'
@@ -27,6 +34,12 @@ function attachmentEntity(kind: TaskDocumentKind): string | null {
   if (kind === 'payment') return ATTACHED_FILES.payment
   if (kind === 'forwarding') return ATTACHED_FILES.forwarding
   return null
+}
+
+function protocolDay(value: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value)
+  if (!match || match[1] === '0001') return ''
+  return `${match[3]}.${match[2]}.${match[1]}`
 }
 
 function ProtocolFiles({ files }: { files: ProtocolFile[] }): React.JSX.Element {
@@ -68,8 +81,12 @@ export function TaskDocumentPane({
   const inJournal = documentHasJournal(kind)
   const [cardOpen, setCardOpen] = useState(false)
   const [content, setContent] = useState('')
+  const [incentive, setIncentive] = useState<IncentiveOrderRow | null>(null)
+  const [basis, setBasis] = useState<ProtocolRef | null>(null)
+  const [basisLookup, setBasisLookup] = useState<'idle' | 'loading' | 'done'>('idle')
   const [protocolFiles, setProtocolFiles] = useState<ProtocolFile[]>([])
-  const [loading, setLoading] = useState(Boolean(refKey && (kind === 'protocol' || kind === 'memo')))
+  const readsCard = kind === 'protocol' || kind === 'memo' || kind === 'incentive'
+  const [loading, setLoading] = useState(Boolean(refKey && readsCard))
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -77,8 +94,9 @@ export function TaskDocumentPane({
   }, [refKey])
 
   useEffect(() => {
-    if (!refKey || (kind !== 'protocol' && kind !== 'memo')) {
+    if (!refKey || !readsCard) {
       setContent('')
+      setIncentive(null)
       setProtocolFiles([])
       setLoading(false)
       setError('')
@@ -88,6 +106,7 @@ export function TaskDocumentPane({
     setLoading(true)
     setError('')
     setContent('')
+    setIncentive(null)
     setProtocolFiles([])
     const load =
       kind === 'protocol'
@@ -97,11 +116,18 @@ export function TaskDocumentPane({
             setContent(text)
             setProtocolFiles(card.files)
           })
-        : loadMemoCard(user, refKey).then((card) => {
-            if (!alive) return
-            const text = [card.memo.subject, card.memo.text].filter((part) => part.trim()).join('\n\n')
-            setContent(text)
-          })
+        : kind === 'incentive'
+          ? loadIncentiveOrderCard(user, refKey).then((card) => {
+              if (!alive) return
+              setIncentive(card)
+              const text = [card.summary, card.task, card.comment].filter((part) => part.trim()).join('\n\n')
+              setContent(text)
+            })
+          : loadMemoCard(user, refKey).then((card) => {
+              if (!alive) return
+              const text = [card.memo.subject, card.memo.text].filter((part) => part.trim()).join('\n\n')
+              setContent(text)
+            })
     void load
       .catch((err: unknown) => {
         if (alive) setError(err instanceof Error ? err.message : 'Не удалось прочитать документ')
@@ -114,6 +140,32 @@ export function TaskDocumentPane({
     }
   }, [user, refKey, kind])
 
+  const basisNumber = protocolNumberFromTitle(`${label} ${row.taskName || ''} ${row.title}`)
+  useEffect(() => {
+    if (kind !== 'incentive' || !basisNumber) {
+      setBasis(null)
+      setBasisLookup('idle')
+      return
+    }
+    let alive = true
+    setBasis(null)
+    setBasisLookup('loading')
+    void findProtocolByNumber(user, basisNumber)
+      .then((found) => {
+        if (!alive) return
+        setBasis(found)
+        setBasisLookup('done')
+      })
+      .catch(() => {
+        if (!alive) return
+        setBasis(null)
+        setBasisLookup('done')
+      })
+    return () => {
+      alive = false
+    }
+  }, [user, kind, basisNumber])
+
   if (!kind && !label && !refKey) return null
   const entity = inJournal && kind && kind !== 'protocol' ? attachmentEntity(kind) : null
   const shownContent = content.trim()
@@ -124,7 +176,9 @@ export function TaskDocumentPane({
         ? 'служебную записку'
         : kind === 'assignment'
           ? 'поручение'
-          : 'карточку документа'
+          : kind === 'incentive'
+            ? 'приказ'
+            : 'карточку документа'
 
   return (
     <div className="task-document-pane">
@@ -150,12 +204,51 @@ export function TaskDocumentPane({
           Открыть {inJournal ? openLabel : 'карточку'}
         </button>
       ) : null}
+      {kind === 'incentive' && basisNumber ? (
+        <>
+          <p className="task-document-title">
+            <FileText size={14} aria-hidden />
+            Протокол: {basis?.number || basisNumber}
+            {basis && protocolDay(basis.date) ? ` от ${protocolDay(basis.date)}` : ''}
+          </p>
+          {basis ? (
+            <button
+              type="button"
+              className="spec-btn-outline spec-btn-outline-block"
+              onClick={() => {
+                const day = protocolDay(basis.date)
+                openTaskDocument('protocol', basis.id, `Протокол ${basis.number}${day ? ` от ${day}` : ''}`)
+              }}
+            >
+              Открыть протокол
+            </button>
+          ) : (
+            <p className="docflow-muted">
+              {basisLookup === 'loading'
+                ? `Ищем протокол ${basisNumber}…`
+                : `Протокол ${basisNumber} в журнале не найден`}
+            </p>
+          )}
+        </>
+      ) : null}
       {inJournal ? (
         <section className="docflow-card-block">
           <h4>Содержание документа</h4>
           {loading ? <p className="docflow-muted">Читаем документ из 1С…</p> : null}
           {error ? <p className="docflow-muted">{error}</p> : null}
-          {!loading ? <p className="docflow-card-text">{shownContent || row.title}</p> : null}
+          {kind === 'incentive' && !loading && !error ? (
+            <div className="tasks-check-report">
+              <span className="tasks-check-report-label">Депремируемый сотрудник</span>
+              <p>{incentive?.employee.trim() || 'В приказе сотрудник не указан'}</p>
+              {incentive?.employeeDepartment.trim() ? (
+                <p className="docflow-muted">{incentive.employeeDepartment.trim()}</p>
+              ) : null}
+              {incentive?.percent ? (
+                <p className="docflow-muted">Процент депремирования: {incentive.percent}%</p>
+              ) : null}
+            </div>
+          ) : null}
+          {!loading && shownContent ? <p className="docflow-card-text">{shownContent}</p> : null}
         </section>
       ) : refKey ? (
         <p className="docflow-muted">Карточка и прикреплённые файлы открываются в окне задачи.</p>

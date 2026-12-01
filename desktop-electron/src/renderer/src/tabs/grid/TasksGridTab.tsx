@@ -51,6 +51,8 @@ import { isPlatformTaskMine, needsPlatformReview } from '../../workplace/platfor
 import { acceptPlatformTask, completePlatformTask, PlatformTaskDetail } from './PlatformTaskDetail'
 import { ClosedOneCTasksModal } from './ClosedOneCTasksModal'
 import { TaskDocumentPane } from './TaskDocumentPane'
+import { DocflowAttachments } from './DocflowAttachments'
+import { attachedFilesEntity } from '../../workplace/docflowAttachments'
 import { TaskDocflowRoute, TaskStagePanel, taskRouteTarget, taskRowStageTarget } from '../../pages/TaskStagePanel'
 import { onecRowImportance } from '../../workplace/onecTaskImportance'
 import { usePageSearch } from '../../layout/pageSearchContext'
@@ -188,7 +190,7 @@ export function TasksGridTab({
         if (barProject && row.project !== barProject) return false
         if (
           q &&
-          !`${row.title} ${row.source} ${row.process} ${row.project} ${row.author || ''} ${row.performer || ''}`
+          !`${row.title} ${row.source} ${row.process} ${row.project} ${row.author || ''} ${row.performer || ''} ${row.executorName || ''}`
             .toLowerCase()
             .includes(q)
         ) {
@@ -407,7 +409,7 @@ export function TasksGridTab({
     if (done) setSelectedId('')
   }
   const [createChannel, setCreateChannel] = useState<CreateTaskChannel | null>(null)
-  const [cardTab, setCardTab] = useState<'task' | 'route'>('task')
+  const [cardTab, setCardTab] = useState<'task' | 'route' | 'files'>('task')
   const visibleRows = groups.flatMap((group) => (collapsedGroups.has(group.key) ? [] : group.rows))
   // groups пересобирается на каждом рендере; по ключу из id поиск не перерегистрируется зря.
   const visibleKey = visibleRows.map((row) => row.id).join('\n')
@@ -432,6 +434,9 @@ export function TasksGridTab({
   const stageTarget = selected ? taskRowStageTarget(selected) : null
   const routeTarget = selected && !stageTarget ? taskRouteTarget(selected) : null
   const hasRoute = Boolean(stageTarget || routeTarget)
+  const filesEntity = attachedFilesEntity(selected?.documentTitle || selected?.taskName || selected?.title || '')
+  const filesOwner = selected?.targetId || ''
+  const hasFiles = Boolean(filesEntity && filesOwner)
   useEffect(() => {
     setCardTab('task')
   }, [selected?.id])
@@ -472,6 +477,9 @@ export function TasksGridTab({
       >
         <td>
           <strong>{row.title}</strong>
+          {kind === 'check' && row.executorName ? (
+            <span className="spec-row-executor">{row.executorName}</span>
+          ) : null}
           {isNew ? <NewOneCTaskMark /> : null}
           {row.role === 'delegate' ? (
             <span className="spec-row-delegate">за {formatSurnameInitials(row.performer || row.executor)}</span>
@@ -586,7 +594,7 @@ export function TasksGridTab({
                 />
               ) : selected ? (
                 <div className="spec-detail-card wp-card">
-                  {hasRoute ? (
+                  {hasRoute || hasFiles ? (
                     <div className="tasks-detail-tabs" role="tablist">
                       <button
                         type="button"
@@ -597,18 +605,38 @@ export function TasksGridTab({
                       >
                         Задача
                       </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={cardTab === 'route'}
-                        className={`tasks-detail-tab${cardTab === 'route' ? ' is-active' : ''}`}
-                        onClick={() => setCardTab('route')}
-                      >
-                        Маршрут ДО
-                      </button>
+                      {hasFiles ? (
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={cardTab === 'files'}
+                          className={`tasks-detail-tab${cardTab === 'files' ? ' is-active' : ''}`}
+                          onClick={() => setCardTab('files')}
+                        >
+                          Файлы
+                        </button>
+                      ) : null}
+                      {hasRoute ? (
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={cardTab === 'route'}
+                          className={`tasks-detail-tab${cardTab === 'route' ? ' is-active' : ''}`}
+                          onClick={() => setCardTab('route')}
+                        >
+                          Маршрут ДО
+                        </button>
+                      ) : null}
                     </div>
                   ) : null}
-                  {hasRoute && cardTab === 'route' ? (
+                  {hasFiles && cardTab === 'files' ? (
+                    <DocflowAttachments
+                      user={user}
+                      entity={filesEntity}
+                      ownerId={filesOwner}
+                      title="Присоединённые файлы"
+                    />
+                  ) : hasRoute && cardTab === 'route' ? (
                     stageTarget ? (
                       <TaskStagePanel user={user} task={stageTarget} embedded />
                     ) : routeTarget ? (
@@ -618,7 +646,14 @@ export function TasksGridTab({
                     <>
                       <h2>{selected.title}</h2>
                       <SpecPill tone={selected.statusTone}>{selected.status}</SpecPill>
-                      <p className="spec-v04-muted">{selected.process}</p>
+                      {kindOf(selected) === 'check' ? (
+                        <div className="tasks-check-report">
+                          <span className="tasks-check-report-label">Комментарий исполнителя</span>
+                          <p>{selected.executorComment?.trim() || 'Исполнитель не оставил комментарий'}</p>
+                        </div>
+                      ) : (
+                        <p className="spec-v04-muted">{selected.process}</p>
+                      )}
                       <TaskDocumentPane user={user} row={selected} />
                       <dl className="spec-detail-meta">
                         <div>
@@ -627,7 +662,11 @@ export function TasksGridTab({
                         </div>
                         <div>
                           <dt>Исполнитель</dt>
-                          <dd>{selected.performer || selected.executor || '—'}</dd>
+                          <dd>
+                            {kindOf(selected) === 'check' && selected.executorName
+                              ? selected.executorName
+                              : selected.performer || selected.executor || '—'}
+                          </dd>
                         </div>
                         <div>
                           <dt>Источник</dt>

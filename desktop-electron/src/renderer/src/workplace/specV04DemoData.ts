@@ -133,6 +133,10 @@ export interface SpecTaskRow {
   targetType?: string
   /** Название документа-основания: протокол, служебная записка и т.п. */
   documentTitle?: string
+  /** Кто исполнил задачу, которую сейчас нужно проверить. */
+  executorName?: string
+  /** Комментарий этого исполнителя. Показывается в карточке, не в строке. */
+  executorComment?: string
   projectId?: string
   taskUid?: string
 }
