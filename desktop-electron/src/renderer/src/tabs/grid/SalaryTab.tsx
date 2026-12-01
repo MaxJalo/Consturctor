@@ -1,0 +1,173 @@
+import { useEffect, useMemo, useState } from 'react'
+import { api } from '../../api/client'
+import { OrchSlotMain } from '../../layout/GridSlots'
+import { textMatchesPageSearch, usePageSearchOptional } from '../../layout/pageSearchContext'
+import { subordinateMonthPay } from './salaryPay'
+import './salaryTab.css'
+
+type Subordinate = {
+  fio: string
+  position: string
+  department: string
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+}
+
+function readSubordinates(result: unknown): Subordinate[] {
+  const root = asRecord(result)
+  const nested = asRecord(root.result)
+  const raw = Array.isArray(root.users) ? root.users : Array.isArray(nested.users) ? nested.users : []
+  const people: Subordinate[] = []
+  for (const item of raw) {
+    const row = asRecord(item)
+    const fio = String(row.fio || '').trim()
+    if (!fio) continue
+    people.push({
+      fio,
+      position: String(row.position || '').trim(),
+      department: String(row.department || '').trim()
+    })
+  }
+  people.sort((left, right) => left.fio.localeCompare(right.fio, 'ru'))
+  return people
+}
+
+function currentMonth(): string {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+}
+
+function monthLabel(value: string): string {
+  const [year, month] = value.split('-')
+  const date = new Date(Number(year), Number(month) - 1, 1)
+  if (Number.isNaN(date.getTime())) return value
+  return new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' }).format(date)
+}
+
+function formatRub(amount: number): string {
+  return new Intl.NumberFormat('ru-RU', {
+    style: 'currency',
+    currency: 'RUB',
+    minimumFractionDigits: 2
+  }).format(amount)
+}
+
+export function SalaryTab(): React.JSX.Element {
+  const pageSearch = usePageSearchOptional()
+  const query = pageSearch?.query ?? ''
+  const [people, setPeople] = useState<Subordinate[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [selectedFio, setSelectedFio] = useState('')
+  const [month, setMonth] = useState(currentMonth)
+
+  useEffect(() => {
+    let alive = true
+    setLoading(true)
+    setError('')
+    void api
+      .invokeServerTool('users.subordinates', {}, 60_000)
+      .then((response) => {
+        if (!alive) return
+        if (!response.ok) {
+          setPeople([])
+          setError(response.error || 'Не удалось прочитать подчинённых')
+          return
+        }
+        setPeople(readSubordinates(response.result))
+      })
+      .catch(() => {
+        if (!alive) return
+        setPeople([])
+        setError('Не удалось прочитать подчинённых')
+      })
+      .finally(() => {
+        if (alive) setLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const visible = useMemo(
+    () => people.filter((person) => textMatchesPageSearch(`${person.fio} ${person.position} ${person.department}`, query)),
+    [people, query]
+  )
+  const selected = people.find((person) => person.fio === selectedFio) ?? null
+  const total = subordinateMonthPay(null, null)
+
+  return (
+    <OrchSlotMain spanAll heavyEmbed>
+      <div className="salary-tab">
+        <section className="salary-list" aria-label="Подчинённые">
+          <header className="salary-list-head">
+            <h2>Подчинённые</h2>
+            <span>{loading ? '…' : people.length}</span>
+          </header>
+          {error ? <p className="salary-note">{error}</p> : null}
+          {!loading && !error && !people.length ? (
+            <p className="salary-note">В erp_pm нет действующих подчинённых.</p>
+          ) : null}
+          {!loading && people.length > 0 && !visible.length ? (
+            <p className="salary-note">Никто не подошёл под поиск.</p>
+          ) : null}
+          <ul>
+            {visible.map((person) => (
+              <li key={person.fio}>
+                <button
+                  type="button"
+                  className={person.fio === selectedFio ? 'is-active' : ''}
+                  onClick={() => setSelectedFio(person.fio)}
+                >
+                  <strong>{person.fio}</strong>
+                  <span>{[person.position, person.department].filter(Boolean).join(' · ') || 'Должность не указана'}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="salary-sheet" aria-label="Расчёт зарплаты">
+          {selected ? (
+            <>
+              <header>
+                <h2>{selected.fio}</h2>
+                <p>{[selected.position, selected.department].filter(Boolean).join(' · ')}</p>
+              </header>
+              <label className="salary-month">
+                Месяц
+                <input
+                  type="month"
+                  value={month}
+                  onChange={(event) => setMonth(event.target.value)}
+                />
+              </label>
+              <p className="salary-period">Расчёт за {monthLabel(month)}</p>
+              <dl>
+                <div>
+                  <dt>Оклад</dt>
+                  <dd>из 1С:ЗУП</dd>
+                </div>
+                <div>
+                  <dt>Базовая премия</dt>
+                  <dd>из 1С:ЗУП</dd>
+                </div>
+                <div className="salary-total">
+                  <dt>К выплате</dt>
+                  <dd>{total == null ? '—' : formatRub(total)}</dd>
+                </div>
+              </dl>
+              <p className="salary-formula">
+                К выплате = оклад + базовая премия. Сумма появляется, когда оба показателя есть на конец месяца.
+              </p>
+            </>
+          ) : (
+            <p className="salary-empty">Выберите подчинённого, чтобы посчитать зарплату за месяц.</p>
+          )}
+        </section>
+      </div>
+    </OrchSlotMain>
+  )
+}

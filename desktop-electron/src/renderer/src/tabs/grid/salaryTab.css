@@ -1,0 +1,155 @@
+.salary-tab {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  gap: 16px;
+  overflow: hidden;
+}
+
+.salary-list,
+.salary-sheet {
+  min-height: 0;
+  border: 1px solid #e5e5e5;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.salary-list {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.salary-list-head,
+.salary-sheet header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 0;
+}
+
+.salary-list-head h2,
+.salary-sheet h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.salary-list-head span,
+.salary-sheet header p,
+.salary-note,
+.salary-formula,
+.salary-period,
+.salary-empty {
+  color: #6b6b6b;
+  font-size: 13px;
+}
+
+.salary-list ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0 8px 8px;
+  overflow: auto;
+}
+
+.salary-list button {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  margin: 0;
+  padding: 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.salary-list button strong {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.salary-list button span {
+  color: #6b6b6b;
+  font-size: 12px;
+}
+
+.salary-list button:hover,
+.salary-list button.is-active {
+  background: #f4f4f4;
+}
+
+.salary-note,
+.salary-empty {
+  margin: 16px;
+}
+
+.salary-sheet {
+  padding: 4px 16px 16px;
+  overflow: auto;
+}
+
+.salary-sheet header p,
+.salary-period,
+.salary-formula {
+  margin: 6px 0 0;
+}
+
+.salary-month {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 16px;
+  font-size: 13px;
+  color: #6b6b6b;
+}
+
+.salary-month input {
+  width: 180px;
+  height: 36px;
+  border: 1px solid #e5e5e5;
+  border-radius: 8px;
+  padding: 0 10px;
+  font: inherit;
+  color: #171717;
+}
+
+.salary-sheet dl {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0 0;
+}
+
+.salary-sheet dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.salary-sheet dt,
+.salary-sheet dd {
+  margin: 0;
+}
+
+.salary-sheet dd {
+  font-variant-numeric: tabular-nums;
+}
+
+.salary-total {
+  font-size: 18px;
+  font-weight: 650;
+}
+
+@media (max-width: 860px) {
+  .salary-tab {
+    grid-template-columns: 1fr;
+    overflow: auto;
+  }
+}

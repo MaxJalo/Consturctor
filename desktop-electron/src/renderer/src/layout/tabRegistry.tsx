@@ -20,6 +20,7 @@ export type WorkplaceTabKey =
   | 'meetings'
   | 'decisions'
   | 'kpi'
+  | 'salary'
   | 'history'
   | 'knowledge'
   | 'onec_chatbot'
@@ -95,6 +96,10 @@ export const TAB_REGISTRY: Record<WorkplaceTabKey, TabRegistryEntry> = {
     title: PAGE_LABELS.kpi,
     subtitle: 'Ключевые показатели сотрудника и ИИ-агентов',
     headerActions: <KpiExportReportButton />
+  },
+  salary: {
+    title: PAGE_LABELS.salary,
+    subtitle: 'Оклад и базовая премия подчинённых за выбранный месяц'
   },
   history: {
     title: PAGE_LABELS.history,
