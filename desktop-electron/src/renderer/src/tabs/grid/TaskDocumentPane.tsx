@@ -63,7 +63,7 @@ export function TaskDocumentPane({
   row: SpecTaskRow
 }): React.JSX.Element | null {
   const label = documentLabelFromTask(row.documentTitle || '', row.taskName || '', row.title)
-  const kind = taskDocumentKind(`${label} ${row.taskName || ''} ${row.title}`)
+  const kind = taskDocumentKind(label) || taskDocumentKind(`${row.taskName || ''} ${row.title}`)
   const refKey = isDocumentRef(row.targetId) ? String(row.targetId) : ''
   const inJournal = documentHasJournal(kind)
   const [cardOpen, setCardOpen] = useState(false)
@@ -118,7 +118,13 @@ export function TaskDocumentPane({
   const entity = inJournal && kind && kind !== 'protocol' ? attachmentEntity(kind) : null
   const shownContent = content.trim()
   const openLabel =
-    kind === 'protocol' ? 'протокол' : kind === 'memo' ? 'служебную записку' : 'карточку документа'
+    kind === 'protocol'
+      ? 'протокол'
+      : kind === 'memo'
+        ? 'служебную записку'
+        : kind === 'assignment'
+          ? 'поручение'
+          : 'карточку документа'
 
   return (
     <div className="task-document-pane">

@@ -59,8 +59,8 @@ export function documentKindLabel(kind: TaskDocumentKind): string {
 }
 
 /**
- * Виды, у которых на вкладке «Документооборот» есть свой журнал.
- * Распоряжение и прочие виды без журнала открываются карточкой прямо из задачи.
+ * Виды, у которых на вкладке «Документооборот» есть свой журнал или форма.
+ * Остальные открываются общей карточкой прямо из задачи.
  */
 const JOURNAL_KINDS = new Set<TaskDocumentKind>([
   'protocol',
@@ -68,6 +68,7 @@ const JOURNAL_KINDS = new Set<TaskDocumentKind>([
   'incoming',
   'outgoing',
   'order',
+  'directive',
   'incentive',
   'assignment',
   'payment',
@@ -98,6 +99,16 @@ export function taskDocumentKind(title: string): TaskDocumentKind | null {
   if (text.includes('исходящ')) return 'outgoing'
   if (text.includes('экспедитор')) return 'forwarding'
   if (text.includes('расход')) return 'payment'
+  if (text.includes('поручен')) return 'assignment'
+  if (!text.includes('заявк')) return null
+  if (text.includes('номенклатур')) return 'service_nomenclature'
+  if (text.includes('рынк')) return 'service_market'
+  if (text.includes('реклам') || text.includes(' pr')) return 'service_pr'
+  if (text.includes('эксплуатац')) return 'service_exploitation'
+  if (text.includes('развит')) return 'service_development'
+  if (text.includes('ахо')) return 'service_aho'
+  if (text.includes(' it')) return 'service_it'
+  if (text.includes('сопровожден') || text.includes('1с')) return 'service_1c'
   return null
 }
 

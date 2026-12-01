@@ -407,6 +407,7 @@ export function TasksGridTab({
     if (done) setSelectedId('')
   }
   const [createChannel, setCreateChannel] = useState<CreateTaskChannel | null>(null)
+  const [cardTab, setCardTab] = useState<'task' | 'route'>('task')
   const visibleRows = groups.flatMap((group) => (collapsedGroups.has(group.key) ? [] : group.rows))
   // groups пересобирается на каждом рендере; по ключу из id поиск не перерегистрируется зря.
   const visibleKey = visibleRows.map((row) => row.id).join('\n')
@@ -430,6 +431,10 @@ export function TasksGridTab({
   const selected = effectiveId ? taskRows.find((item) => item.id === effectiveId) : undefined
   const stageTarget = selected ? taskRowStageTarget(selected) : null
   const routeTarget = selected && !stageTarget ? taskRouteTarget(selected) : null
+  const hasRoute = Boolean(stageTarget || routeTarget)
+  useEffect(() => {
+    setCardTab('task')
+  }, [selected?.id])
   const closePanel = (): void => {
     setSelectedId('')
     setPanelClosed(true)
@@ -581,41 +586,71 @@ export function TasksGridTab({
                 />
               ) : selected ? (
                 <div className="spec-detail-card wp-card">
-                  <h2>{selected.title}</h2>
-                  <SpecPill tone={selected.statusTone}>{selected.status}</SpecPill>
-                  <p className="spec-v04-muted">{selected.process}</p>
-                  <TaskDocumentPane user={user} row={selected} />
-                  {stageTarget ? <TaskStagePanel user={user} task={stageTarget} embedded /> : null}
-                  {routeTarget ? <TaskDocflowRoute user={user} target={routeTarget} /> : null}
-                  <dl className="spec-detail-meta">
-                    <div>
-                      <dt>Автор</dt>
-                      <dd>{selected.author || '—'}</dd>
+                  {hasRoute ? (
+                    <div className="tasks-detail-tabs" role="tablist">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={cardTab === 'task'}
+                        className={`tasks-detail-tab${cardTab === 'task' ? ' is-active' : ''}`}
+                        onClick={() => setCardTab('task')}
+                      >
+                        Задача
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={cardTab === 'route'}
+                        className={`tasks-detail-tab${cardTab === 'route' ? ' is-active' : ''}`}
+                        onClick={() => setCardTab('route')}
+                      >
+                        Маршрут ДО
+                      </button>
                     </div>
-                    <div>
-                      <dt>Исполнитель</dt>
-                      <dd>{selected.performer || selected.executor || '—'}</dd>
-                    </div>
-                    <div>
-                      <dt>Источник</dt>
-                      <dd>{selected.source}</dd>
-                    </div>
-                    {selected.sourceKind === 'docflow' ? (
-                      <div>
-                        <dt>Шаг процесса</dt>
-                        <dd>{selected.step || DOCFLOW_KIND_LABEL[kindOf(selected) ?? 'other']}</dd>
-                      </div>
-                    ) : null}
-                    <div>
-                      <dt>Кто</dt>
-                      <dd>{selected.who}</dd>
-                    </div>
-                  </dl>
-                  <TaskSourceActionsPanel
-                    user={user}
-                    ctx={taskActionContextFromTaskRow(selected)}
-                    onCompleted={() => hideExecuted(selected.id)}
-                  />
+                  ) : null}
+                  {hasRoute && cardTab === 'route' ? (
+                    stageTarget ? (
+                      <TaskStagePanel user={user} task={stageTarget} embedded />
+                    ) : routeTarget ? (
+                      <TaskDocflowRoute user={user} target={routeTarget} />
+                    ) : null
+                  ) : (
+                    <>
+                      <h2>{selected.title}</h2>
+                      <SpecPill tone={selected.statusTone}>{selected.status}</SpecPill>
+                      <p className="spec-v04-muted">{selected.process}</p>
+                      <TaskDocumentPane user={user} row={selected} />
+                      <dl className="spec-detail-meta">
+                        <div>
+                          <dt>Автор</dt>
+                          <dd>{selected.author || '—'}</dd>
+                        </div>
+                        <div>
+                          <dt>Исполнитель</dt>
+                          <dd>{selected.performer || selected.executor || '—'}</dd>
+                        </div>
+                        <div>
+                          <dt>Источник</dt>
+                          <dd>{selected.source}</dd>
+                        </div>
+                        {selected.sourceKind === 'docflow' ? (
+                          <div>
+                            <dt>Шаг процесса</dt>
+                            <dd>{selected.step || DOCFLOW_KIND_LABEL[kindOf(selected) ?? 'other']}</dd>
+                          </div>
+                        ) : null}
+                        <div>
+                          <dt>Кто</dt>
+                          <dd>{selected.who}</dd>
+                        </div>
+                      </dl>
+                      <TaskSourceActionsPanel
+                        user={user}
+                        ctx={taskActionContextFromTaskRow(selected)}
+                        onCompleted={() => hideExecuted(selected.id)}
+                      />
+                    </>
+                  )}
                 </div>
               ) : null}
             </aside>
