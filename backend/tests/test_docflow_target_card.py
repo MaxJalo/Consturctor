@@ -11,6 +11,7 @@ from app.services.docflow_target_card import (
     files_of,
     parse_document,
     present_erp_document,
+    keep_task_chain,
     route_steps,
     tabular_section_names,
 )
@@ -235,6 +236,20 @@ def test_route_steps_keep_executed_and_sort_by_begin() -> None:
     assert steps[0]["executed"] is True
     assert steps[1]["step"] == "Проверить"
     assert steps[1]["mark"] == ""
+
+
+def test_keep_task_chain_drops_other_processes_of_the_document() -> None:
+    steps = [
+        {"id": "old-exec", "number": "ДО00-1000000001"},
+        {"id": "old-check", "number": "ДО00-1000000002"},
+        {"id": "exec", "number": "ДО00-2000000005"},
+        {"id": "check", "number": "ДО00-2000000006"},
+    ]
+    kept = keep_task_chain(steps, task_id="check")
+    assert [step["id"] for step in kept] == ["exec", "check"]
+    by_number = keep_task_chain(steps, task_number="ДО00-2000000006")
+    assert [step["id"] for step in by_number] == ["exec", "check"]
+    assert keep_task_chain(steps) == steps
 
 
 def test_target_card_tool_is_registered() -> None:

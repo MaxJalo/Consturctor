@@ -212,7 +212,61 @@ def _basis_of(row: dict[str, Any], client: _ODataClient) -> str:
     return ""
 
 
+def _read_incentive(ref_key: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Приказ о депремировании живёт в Документообороте, не в OData ERP.
+
+    Справочника Catalog_ВнутренниеДокументы в публикации нет, поэтому карточку
+    читаем SOAP-запросом: сотрудник, процент и невыполненная задача.
+    """
+    from app.services.docflow_incentive_orders import DocflowIncentiveOrdersError, incentive_order_card
+
+    if not _GUID_RE.match(ref_key or ""):
+        raise DocumentCreateError("У документа нет ссылки 1С")
+    try:
+        payload = incentive_order_card({**args, "ref_key": ref_key})
+    except DocflowIncentiveOrdersError as exc:
+        raise DocumentCreateError(str(exc)) from exc
+    order = payload.get("order") if isinstance(payload.get("order"), dict) else {}
+    percent = order.get("percent") or 0
+    values = {
+        "Заголовок": str(order.get("title") or ""),
+        "employee": str(order.get("employee") or ""),
+        "percent": "" if not percent else str(percent),
+        "salary_period": str(order.get("salary_period") or ""),
+        "task": str(order.get("task") or ""),
+        "approver": str(order.get("approver") or ""),
+        "controller": str(order.get("controller") or ""),
+        "Содержание": str(order.get("summary") or order.get("comment") or ""),
+        "Организация_Key": str(order.get("organization") or ""),
+        "Ответственный_Key": str(order.get("responsible") or ""),
+        "Подготовил_Key": str(order.get("author") or ""),
+    }
+    number = str(order.get("number") or "")
+    return {
+        "ok": True,
+        "summary": "Приказ о мерах материального стимулирования" + (f" № {number}" if number else ""),
+        "kind": "incentive",
+        "ref_key": ref_key,
+        "number": number,
+        "date": str(order.get("date") or ""),
+        "status": str(order.get("status") or ""),
+        "posted": False,
+        "deleted": bool(order.get("cancelled")),
+        "editable": False,
+        "readonly_reason": "Приказ из Документооборота, только просмотр. Кого депремируют — в поле «Депремируемый сотрудник».",
+        "edit_warning": "",
+        "values": values,
+        "keys": {},
+        "tables": {},
+        "files": [],
+        "basis_label": "",
+        "web_url": _web_url(KINDS["incentive"], ref_key),
+    }
+
+
 def read_document(kind_id: str, ref_key: str, args: dict[str, Any]) -> dict[str, Any]:
+    if kind_id == "incentive":
+        return _read_incentive(ref_key, args)
     kind, client, row = _load(kind_id, ref_key, args)
     names = _Names(client)
     values: dict[str, str] = {}

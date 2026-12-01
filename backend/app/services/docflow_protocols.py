@@ -233,6 +233,9 @@ def list_protocols(args: dict[str, Any]) -> dict[str, Any]:
     kind = _clean_code(args.get("kind"))
     if kind:
         filters.append(f"ВидСовещания eq '{kind}'")
+    number = " ".join(str(args.get("number") or "").split())
+    if number:
+        filters.append(f"substringof('{number.replace(chr(39), chr(39) * 2)}', Number)")
     raw = [row for row in (_odata(_list_path(filters, top=top, skip=skip, with_parts=False)).get("value") or []) if isinstance(row, dict)]
     fios = _own_fios(args)
     # Конфиденциальный протокол показываем только его автору или ответственному — с пометкой «секретно».

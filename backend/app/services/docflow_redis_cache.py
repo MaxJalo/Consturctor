@@ -46,7 +46,7 @@ def cache_key(
     )
     if delegates:
         flags += ":d" + hashlib.sha256(delegates.encode("utf-8")).hexdigest()[:12]
-    return f"docflow:tasks:v4:{norm}:{_cred_fingerprint(auth_args)}:{flags}"
+    return f"docflow:tasks:v5:{norm}:{_cred_fingerprint(auth_args)}:{flags}"
 
 
 def get_cached_tasks(key: str) -> list[dict[str, Any]] | None:
@@ -83,7 +83,7 @@ def forget_cached_tasks(*task_ids: str) -> None:
     if not wanted or client is None:
         return
     try:
-        keys = list(client.scan_iter(match="docflow:tasks:v4:*", count=100))
+        keys = list(client.scan_iter(match="docflow:tasks:v5:*", count=100))
     except Exception as exc:
         logger.debug("docflow redis scan failed: %s", exc)
         return

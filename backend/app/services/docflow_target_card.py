@@ -844,6 +844,7 @@ def route_steps(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         steps.append(
             {
                 "id": step_id,
+                "number": _clean(row.get("number")),
                 "step": _clean(row.get("step")),
                 "name": _clean(row.get("name")),
                 "performer": _clean(row.get("performer")),
@@ -860,13 +861,40 @@ def route_steps(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return steps
 
 
+def _process_key(number: str) -> str:
+    """Номер процесса ДО: номер задачи без пяти цифр шага."""
+    number = str(number or "").strip()
+    if len(number) > 5 and number[-5:].isdigit():
+        return number[:-5]
+    return ""
+
+
+def keep_task_chain(
+    steps: list[dict[str, Any]], *, task_id: str = "", task_number: str = ""
+) -> list[dict[str, Any]]:
+    """История одной задачи документа, а не всех процессов на этом предмете.
+
+    Номер шага ДО — номер процесса плюс пять цифр. Открытой проверки в списке
+    исполненных может не быть: тогда цепочку узнаём по номеру самой задачи.
+    """
+    wanted = str(task_id or "").strip().casefold()
+    own = next((step for step in steps if wanted and str(step.get("id") or "").casefold() == wanted), None)
+    key = _process_key(str((own or {}).get("number") or "")) or _process_key(task_number)
+    if not key:
+        return steps
+    same = [step for step in steps if _process_key(str(step.get("number") or "")) == key]
+    return same
+
+
 def fetch_target_route(args: dict[str, Any]) -> dict[str, Any]:
-    """Все задачи предмета — маршрут любого документа, не только поручения."""
+    """Задачи предмета. Если передана текущая задача — только её процесс, не весь документ."""
     object_id = str(args.get("target_id") or args.get("ref_key") or args.get("id") or "").strip()
     if not _GUID_RE.match(object_id):
         raise DocflowTargetCardError("У документа нет ссылки 1С")
     explicit = _clean(args.get("target_type"))
     types = [explicit] if explicit else list(_FALLBACK_TYPES)
+    task_id = _clean(args.get("task_id") or args.get("current_id"))
+    task_number = _clean(args.get("task_number") or args.get("number"))
 
     def work(config) -> dict[str, Any]:
         from app.tools.onec.dok_soap import tasks_for_target
@@ -878,7 +906,7 @@ def fetch_target_route(args: dict[str, Any]) -> dict[str, Any]:
             used = type_name
             if found:
                 break
-        steps = route_steps(found)
+        steps = keep_task_chain(route_steps(found), task_id=task_id, task_number=task_number)
         return {
             "summary": f"Маршрут: {len(steps)}",
             "target_id": object_id,

@@ -401,6 +401,29 @@ def test_read_document_resolves_names_and_keys(fake: FakeClient) -> None:
     assert result["values"]["Направление"] == "КоммерческийДиректор"
 
 
+def test_read_incentive_comes_from_docflow_not_odata(monkeypatch: pytest.MonkeyPatch) -> None:
+    def card(args: dict[str, Any]) -> dict[str, Any]:
+        assert args["ref_key"] == CREATED
+        return {
+            "order": {
+                "number": "00-1",
+                "date": "2026-11-30T00:00:00",
+                "title": "За неисполнение поставленной задачи №2",
+                "employee": "Уставицкий Андрей Алексеевич",
+                "percent": 10,
+                "salary_period": "ноябрь 2026",
+                "task": "Задача №2",
+                "status": "На согласовании",
+            }
+        }
+
+    monkeypatch.setattr("app.services.docflow_incentive_orders.incentive_order_card", card)
+    result = dc.handle_docflow_document_create({"action": "read", "kind": "incentive", "ref_key": CREATED})
+    assert result["values"]["employee"] == "Уставицкий Андрей Алексеевич"
+    assert result["values"]["percent"] == "10"
+    assert result["editable"] is False
+
+
 def test_update_patches_only_changed_fields(fake: FakeClient) -> None:
     _stored_outgoing(fake)
     fake.stored[DOC]["Контрагент_Key"] = "deadbeef-dead-beef-dead-beefdeadbeef"

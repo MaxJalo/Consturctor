@@ -270,6 +270,7 @@ def _docflow_tasks(
     tasks = [
         {
             "id": task["open_execute_task_id"] or task["open_check_task_id"] or task["history"][0]["task_id"],
+            "chain": task["chain"],
             "performer": task["performer"],
             "title": task["text"],
             "result": task["executor_report"],
