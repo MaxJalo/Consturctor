@@ -11,6 +11,7 @@ export type DocflowTaskKind =
   | 'consider'
   | 'question'
   | 'resolution'
+  | 'postpone'
   | 'other'
 
 export type DocflowActionId =
@@ -25,6 +26,8 @@ export type DocflowActionId =
   | 'consider'
   | 'close_question'
   | 'process'
+  | 'transfer'
+  | 'refuse'
   | 'done'
 
 export type DocflowActionSpec = {
@@ -49,6 +52,7 @@ const KINDS = new Set<string>([
   'consider',
   'question',
   'resolution',
+  'postpone',
   'other'
 ])
 
@@ -62,6 +66,7 @@ export const DOCFLOW_KIND_LABEL: Record<DocflowTaskKind, string> = {
   consider: 'Рассмотрение',
   question: 'Вопрос',
   resolution: 'Резолюция',
+  postpone: 'Перенос срока',
   other: 'Задача'
 }
 
@@ -75,6 +80,7 @@ export const DOCFLOW_KIND_TONE: Record<DocflowTaskKind, SpecPillTone> = {
   consider: 'yellow',
   question: 'yellow',
   resolution: 'green',
+  postpone: 'orange',
   other: 'gray'
 }
 
@@ -111,6 +117,16 @@ const KIND_ACTIONS: Record<DocflowTaskKind, DocflowActionSpec[]> = {
   consider: [{ id: 'consider', label: 'Рассмотрено', shortLabel: 'Рассмотрено', tone: 'primary' }],
   question: [{ id: 'close_question', label: 'Закрыть вопрос', shortLabel: 'Закрыть вопрос', tone: 'primary' }],
   resolution: [{ id: 'process', label: 'Резолюция обработана', shortLabel: 'Обработано', tone: 'primary' }],
+  postpone: [
+    { id: 'transfer', label: 'Перенести срок', shortLabel: 'Перенести срок', tone: 'primary', needsDue: true },
+    {
+      id: 'refuse',
+      label: 'Отказать в переносе',
+      shortLabel: 'Отказать',
+      tone: 'danger',
+      needsComment: true
+    }
+  ],
   other: [{ id: 'done', label: 'Выполнено', shortLabel: 'Выполнено', tone: 'primary' }]
 }
 
@@ -122,8 +138,26 @@ function normalize(text: string | undefined): string {
     .trim()
 }
 
-/** Тип по шагу процесса (businessProcessStep); имя задачи — запасной вариант. */
-export function docflowTaskKind(step?: string, name?: string, serverKind?: string): DocflowTaskKind {
+/** Запрос переноса срока. Шаг часто «Рассмотреть вопрос», а в заголовке — текст просьбы. */
+export function isDeadlineTransfer(step?: string, name?: string, title?: string): boolean {
+  const text = normalize(`${step || ''} ${name || ''} ${title || ''}`)
+  if (text.includes('ознаком')) return false
+  if (text.includes('перенос срока') && text.includes('соглас')) return true
+  const stepText = normalize(step)
+  const body = normalize(`${name || ''} ${title || ''}`)
+  const asks = body.includes('прошу перенести срок') || body.includes('перенести срок исполнения')
+  const review = stepText.includes('вопрос') || stepText.includes('рассмотр')
+  return asks && review
+}
+
+/** Тип по шагу процесса (businessProcessStep); имя и заголовок — запасные признаки. */
+export function docflowTaskKind(
+  step?: string,
+  name?: string,
+  serverKind?: string,
+  title?: string
+): DocflowTaskKind {
+  if (isDeadlineTransfer(step, name, title)) return 'postpone'
   const fromServer = String(serverKind || '').trim()
   if (KINDS.has(fromServer) && fromServer !== 'other') return fromServer as DocflowTaskKind
   for (const raw of [step, name]) {
@@ -148,6 +182,7 @@ export const DOCFLOW_GROUP_ORDER = [
   'approve',
   'confirm',
   'check',
+  'postpone',
   'consider',
   'resolution',
   'question',

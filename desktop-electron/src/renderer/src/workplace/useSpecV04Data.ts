@@ -56,6 +56,8 @@ export interface SpecV04SourcesState {
   /** Ошибка загрузки 1С (SOAP документооборот). */
   erpError: string
   erpLoading: boolean
+  /** Кнопка «Обновить» ждёт живую выгрузку задач, список на экране при этом остаётся. */
+  erpRefreshing: boolean
   /** Ошибка TurboProject (сессия / API / задачи), не пустой портфель. */
   turboError: string
   turboLoading: boolean

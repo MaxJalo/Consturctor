@@ -106,6 +106,7 @@ const EMPTY: SpecV04SourcesState = {
   meetingsLoading: false,
   erpError: '',
   erpLoading: false,
+  erpRefreshing: false,
   erpSecondaryHint: '',
   sources: { erp: '—', turbo: '—', mail: '—' },
   turboNoSession: false,
@@ -151,6 +152,7 @@ export function SpecV04SourcesProvider({
   })
 
   const [sourcesLoading, setSourcesLoading] = useState(true)
+  const [erpRefreshing, setErpRefreshing] = useState(false)
   const [turboNoSession, setTurboNoSession] = useState(false)
   const [error, setError] = useState('')
   const [erpTasks, setErpTasks] = useState<SpecTaskRow[]>([])
@@ -176,6 +178,7 @@ export function SpecV04SourcesProvider({
   const [newOneCTaskKeys, setNewOneCTaskKeys] = useState<ReadonlySet<string>>(() => new Set())
   const snapshotUserRef = useRef('')
   const hasLoadedSourcesRef = useRef(false)
+  const erpRefreshToken = useRef(0)
   const liveOneCSessionRef = useRef('')
   /** Выгрузка с диска: показываем её только если живая не дошла. */
   const cachedErpRef = useRef<OrchestratorErpLoad | null>(null)
@@ -202,16 +205,19 @@ export function SpecV04SourcesProvider({
       setSourcesLoading(false)
       setTurboNoSession(false)
       setErpLivePending(false)
+      setErpRefreshing(false)
       return
     }
     let alive = true
+    const refreshToken = ++erpRefreshToken.current
     ;(async () => {
       if (!hasLoadedSourcesRef.current) setSourcesLoading(true)
       setError('')
       setTurboTasksError('')
       setOneCAuthFailure(false)
+      const forced = takeHardRefresh()
+      if (forced) setErpRefreshing(true)
       try {
-        const forced = takeHardRefresh()
         const bundle = await fetchOrchestratorCoreSources(user, erpFio, {
           forceRefresh: forced
         })
@@ -263,6 +269,7 @@ export function SpecV04SourcesProvider({
           hasLoadedSourcesRef.current = true
           setSourcesLoading(false)
         }
+        if (erpRefreshToken.current === refreshToken) setErpRefreshing(false)
       }
     })()
     return () => {
@@ -470,6 +477,7 @@ export function SpecV04SourcesProvider({
       erpFio,
       erpError,
       erpLoading,
+      erpRefreshing,
       erpSecondaryHint,
       erpTasks,
       erpTaskCount: erpTasks.length,
@@ -523,6 +531,7 @@ export function SpecV04SourcesProvider({
       outlookMailbox,
       erpFio,
       erpError,
+      erpRefreshing,
       erpSecondaryHint,
       erpTasks,
       turboTasks,

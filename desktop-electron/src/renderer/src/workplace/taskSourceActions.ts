@@ -28,7 +28,7 @@ export type TaskActionResult = {
 }
 
 export function docflowKindOfContext(ctx: TaskActionContext): DocflowTaskKind {
-  return ctx.docflowKind ?? docflowTaskKind(ctx.step, ctx.taskName)
+  return docflowTaskKind(ctx.step, ctx.taskName, ctx.docflowKind, ctx.title)
 }
 
 /** Задачи «от меня» завершает исполнитель, у автора остаётся только карточка. */

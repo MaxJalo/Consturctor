@@ -300,10 +300,10 @@ export function TasksGridTab({
     return row.process
   }
   const kindOf = (row: (typeof taskRows)[number]): DocflowTaskKind | null =>
-    row.sourceKind === 'docflow' ? row.docflowKind ?? docflowTaskKind(row.step, row.taskName) : null
+    row.sourceKind === 'docflow' ? docflowTaskKind(row.step, row.taskName, row.docflowKind, row.title) : null
   const rowAction = (row: (typeof taskRows)[number]) => {
     const kind = kindOf(row)
-    if (!kind || !isDocflowToMe(row) || /выполн|закры|заверш/i.test(row.status)) return null
+    if (!kind || kind === 'postpone' || !isDocflowToMe(row) || /выполн|закры|заверш/i.test(row.status)) return null
     return docflowPrimaryAction(kind)
   }
   const hideExecuted = (id: string): void => {
@@ -338,7 +338,7 @@ export function TasksGridTab({
     const row = catalog.rows.find((item) => item.id === liveFocusId)
     if (!row) return
     const key = docflowGroupKey(
-      row.sourceKind === 'docflow' ? row.docflowKind ?? docflowTaskKind(row.step, row.taskName) : null
+      row.sourceKind === 'docflow' ? docflowTaskKind(row.step, row.taskName, row.docflowKind, row.title) : null
     )
     setCollapsedGroups((current) => {
       if (!current.has(key)) return current

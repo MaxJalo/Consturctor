@@ -164,7 +164,7 @@ function todayRowTone(status: string, deadline: string, urgent?: boolean): Today
 /** Раздел задачи в виджете: вид из Документооборота, остальное — «Прочие». */
 function todayGroupKey(row: SpecTaskRow): DocflowGroupKey {
   const kind =
-    row.sourceKind === 'docflow' ? row.docflowKind ?? docflowTaskKind(row.step, row.taskName) : null
+    row.sourceKind === 'docflow' ? docflowTaskKind(row.step, row.taskName, row.docflowKind, row.title) : null
   return docflowGroupKey(kind)
 }
 
@@ -332,7 +332,8 @@ function todayTaskActions(row: TodayTaskDetailRow | null): { id: string; label: 
   }
   const docflow = row.sourceKind === 'docflow' || /документооборот|1с\s*до/i.test(row.source || '')
   if (!docflow || !isDocflowToMe(row)) return []
-  const kind = row.docflowKind ?? docflowTaskKind(row.step, row.taskName)
+  const kind = docflowTaskKind(row.step, row.taskName, row.docflowKind, row.title)
+  if (kind === 'postpone') return []
   return docflowKindActions(kind).map((action) => ({ id: action.id, label: action.shortLabel }))
 }
 

@@ -14673,6 +14673,13 @@ button.spec-v04-tile {
   font: inherit;
   font-size: 13px;
 }
+.task-postpone-when {
+  display: flex;
+  gap: 8px;
+}
+.task-postpone-when label {
+  flex: 1;
+}
 .task-source-actions-grid {
   display: flex;
   flex-wrap: wrap;

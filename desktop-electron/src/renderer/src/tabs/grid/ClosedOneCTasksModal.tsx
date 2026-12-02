@@ -163,7 +163,7 @@ export function ClosedOneCTasksModal({
                 </tr>
               ) : null}
               {visible.map((row) => {
-                const kind = row.sourceKind === 'docflow' ? row.docflowKind ?? docflowTaskKind(row.step, row.taskName) : null
+                const kind = row.sourceKind === 'docflow' ? docflowTaskKind(row.step, row.taskName, row.docflowKind, row.title) : null
                 return (
                   <tr key={row.id}>
                     <td>
