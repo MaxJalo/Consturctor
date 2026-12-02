@@ -11,6 +11,7 @@ import {
   taskDocumentKind,
   type TaskDocumentKind
 } from '../../workplace/documentOpen'
+import { loadJournalDocumentText } from '../../workplace/fetchDocflowCorrespondence'
 import { loadIncentiveOrderCard, type IncentiveOrderRow } from '../../workplace/fetchDocflowIncentiveOrders'
 import { loadMemoCard } from '../../workplace/fetchDocflowMemos'
 import {
@@ -85,7 +86,9 @@ export function TaskDocumentPane({
   const [basis, setBasis] = useState<ProtocolRef | null>(null)
   const [basisLookup, setBasisLookup] = useState<'idle' | 'loading' | 'done'>('idle')
   const [protocolFiles, setProtocolFiles] = useState<ProtocolFile[]>([])
-  const readsCard = kind === 'protocol' || kind === 'memo' || kind === 'incentive'
+  const readsJournalBody =
+    kind === 'order' || kind === 'directive' || kind === 'incoming' || kind === 'outgoing'
+  const readsCard = kind === 'protocol' || kind === 'memo' || kind === 'incentive' || readsJournalBody
   const [loading, setLoading] = useState(Boolean(refKey && readsCard))
   const [error, setError] = useState('')
 
@@ -123,11 +126,21 @@ export function TaskDocumentPane({
               const text = [card.summary, card.task, card.comment].filter((part) => part.trim()).join('\n\n')
               setContent(text)
             })
-          : loadMemoCard(user, refKey).then((card) => {
-              if (!alive) return
-              const text = [card.memo.subject, card.memo.text].filter((part) => part.trim()).join('\n\n')
-              setContent(text)
-            })
+          : kind === 'memo'
+            ? loadMemoCard(user, refKey).then((card) => {
+                if (!alive) return
+                const text = [card.memo.subject, card.memo.text].filter((part) => part.trim()).join('\n\n')
+                setContent(text)
+              })
+            : loadJournalDocumentText(
+                user,
+                kind === 'order' || kind === 'incoming' || kind === 'outgoing' ? kind : 'directive',
+                refKey,
+                row.targetType || ''
+              ).then((text) => {
+                if (!alive) return
+                setContent(text)
+              })
     void load
       .catch((err: unknown) => {
         if (alive) setError(err instanceof Error ? err.message : 'Не удалось прочитать документ')
@@ -138,7 +151,7 @@ export function TaskDocumentPane({
     return () => {
       alive = false
     }
-  }, [user, refKey, kind])
+  }, [user, refKey, kind, row.targetType])
 
   const basisNumber = protocolNumberFromTitle(`${label} ${row.taskName || ''} ${row.title}`)
   useEffect(() => {
@@ -249,6 +262,9 @@ export function TaskDocumentPane({
             </div>
           ) : null}
           {!loading && shownContent ? <p className="docflow-card-text">{shownContent}</p> : null}
+          {!loading && !error && !shownContent && readsJournalBody ? (
+            <p className="docflow-muted">В документе содержание не заполнено</p>
+          ) : null}
         </section>
       ) : refKey ? (
         <p className="docflow-muted">Карточка и прикреплённые файлы открываются в окне задачи.</p>

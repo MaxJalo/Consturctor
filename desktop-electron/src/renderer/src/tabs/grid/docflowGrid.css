@@ -263,8 +263,9 @@
 }
 
 .docflow-requests .docflow-table {
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
   font-size: 13px;
@@ -273,10 +274,10 @@
 
 .docflow-requests .docflow-table th,
 .docflow-requests .docflow-table td {
-  padding: 8px 12px;
+  padding: 8px 10px;
   vertical-align: middle;
   border-bottom: 1px solid rgba(16, 32, 51, 0.08);
-  max-width: 220px;
+  max-width: none;
 }
 
 .docflow-requests .docflow-table thead th {
@@ -292,7 +293,6 @@
 }
 
 .docflow-requests .docflow-table td.is-wide {
-  max-width: 320px;
   white-space: normal;
 }
 
@@ -397,7 +397,8 @@
 .docflow-table-scroll {
   flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .docflow-row {
@@ -419,19 +420,13 @@
   flex-direction: column;
 }
 
-.docflow-memos .docflow-split {
+.docflow-memos .docflow-split,
+.docflow-memos .docflow-split:has(> .docflow-side) {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.docflow-memo-drawer {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  bottom: 8px;
+.docflow-side.docflow-memo-drawer {
   width: min(420px, 42%);
-  z-index: 5;
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
-  animation: tasks-detail-in 160ms ease-out;
 }
 
 .docflow-memo-drawer .docflow-detail-head,
@@ -440,19 +435,12 @@
 }
 
 .docflow-split {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-}
-
-.docflow-split-orders {
-  grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
-}
-
-.docflow-split-orders .docflow-side {
-  overflow: auto;
 }
 
 .docflow-split-orders.is-protocol-print {
@@ -464,7 +452,14 @@
 }
 
 .docflow-split-orders.is-protocol-print .docflow-side {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: auto;
   overflow: hidden;
+  box-shadow: none;
+  animation: none;
 }
 
 .ready-bar {
@@ -657,6 +652,12 @@
 }
 
 .docflow-side {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  bottom: 8px;
+  width: min(440px, 46%);
+  z-index: 5;
   min-height: 0;
   margin: 0;
   padding: 16px 16px 10px;
@@ -664,6 +665,18 @@
   display: flex;
   flex-direction: column;
   border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+  animation: tasks-detail-in 160ms ease-out;
+}
+
+.docflow-side .docflow-detail-head,
+.docflow-side .docflow-open-form,
+.docflow-side > .docflow-status {
+  padding-right: 32px;
+}
+
+.docflow-split-orders > .docflow-side {
+  width: min(480px, 50%);
 }
 
 .docflow-side-scroll {
@@ -1086,8 +1099,9 @@
 }
 
 .docflow-sort-btn > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .docflow-sort-ico {
@@ -2097,12 +2111,17 @@
   overflow-wrap: anywhere;
 }
 
+.docflow-table {
+  width: 100%;
+  table-layout: fixed;
+}
+
 .docflow-table th,
 .docflow-table td {
-  white-space: nowrap;
-  max-width: 280px;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .docflow-status,

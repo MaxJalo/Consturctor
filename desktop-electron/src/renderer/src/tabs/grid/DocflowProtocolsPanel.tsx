@@ -39,6 +39,7 @@ import { createProtocolOnBasis } from '../../workplace/meetingProtocolCreate'
 import { clearProtocolFocus, peekProtocolFocus } from '../../workplace/protocolFocus'
 import { protocolPrintPreviewHtml } from '../../workplace/protocolPrintXlsx'
 import { DocflowFileOpenButton } from './DocflowAttachments'
+import { DocflowCardFrame } from './DocflowCardFrame'
 import { DocflowOpenFormBar } from './DocflowOpenFormBar'
 import { MeetingProtocolForm } from './MeetingProtocolForm'
 import { formatCorrespondenceDate } from '../../workplace/fetchDocflowCorrespondence'
@@ -1115,6 +1116,14 @@ export function DocflowProtocolsPanel({
       })
   }
 
+  const closeCard = (): void => {
+    cardForRef.current = ''
+    setSelectedId('')
+    setCard(null)
+    setCardError('')
+    setCardLoading(false)
+  }
+
   const focusedProtocolId = useRef(formRef)
   useEffect(() => {
     if (!formRef) return
@@ -1268,12 +1277,13 @@ export function DocflowProtocolsPanel({
                     data-search-id={`protocol:${row.id}`}
                     className={`docflow-row${selectedId === row.id ? ' is-selected' : ''}`}
                     tabIndex={0}
-                    onClick={() => openCard(row)}
+                    onClick={() => (selectedId === row.id ? closeCard() : openCard(row))}
                     onDoubleClick={() => openProtocolForm(row)}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault()
-                        openCard(row)
+                        if (selectedId === row.id) closeCard()
+                        else openCard(row)
                       }
                     }}
                   >
@@ -1305,29 +1315,27 @@ export function DocflowProtocolsPanel({
           {!loading && !hasMore && rows.length ? <p className="docflow-status docflow-end">Показаны все протоколы за период</p> : null}
         </div>
       </div>
-      <aside className="docflow-side wp-card" aria-label="Карточка протокола">
-        {selected ? (
+      {selected ? (
+        <DocflowCardFrame label="Карточка протокола" onClose={closeCard}>
           <DocflowOpenFormBar
             refKey={selected.id}
             hint="Показать и изменить протокол в 1С · или двойной щелчок по строке"
             onOpen={() => openProtocolForm(selected)}
           />
-        ) : null}
-        {!selected ? (
-          <p className="docflow-status">Выберите протокол, чтобы увидеть карточку</p>
-        ) : cardLoading ? (
-          <p className="docflow-status">Загружаем протокол № {selected.number} из 1С…</p>
-        ) : cardError ? (
-          <p className="docflow-status docflow-status-error">
-            {cardError}
-            <button type="button" className="docflow-retry" onClick={() => openCard(selected)}>
-              Повторить
-            </button>
-          </p>
-        ) : card ? (
-          <ProtocolCardView key={card.protocol.id} card={card} onSaved={() => refreshCard(card.protocol.id)} />
-        ) : null}
-      </aside>
+          {cardLoading ? (
+            <p className="docflow-status">Загружаем протокол № {selected.number} из 1С…</p>
+          ) : cardError ? (
+            <p className="docflow-status docflow-status-error">
+              {cardError}
+              <button type="button" className="docflow-retry" onClick={() => openCard(selected)}>
+                Повторить
+              </button>
+            </p>
+          ) : card ? (
+            <ProtocolCardView key={card.protocol.id} card={card} onSaved={() => refreshCard(card.protocol.id)} />
+          ) : null}
+        </DocflowCardFrame>
+      ) : null}
       <MeetingProtocolForm
         open={Boolean(formRef)}
         meeting={formMeeting}

@@ -25,6 +25,7 @@ import {
 import { AssignmentDocflowTasks, AssignmentFileList } from './AssignmentDocflowTasks'
 import type { DocflowKindId } from '../../workplace/docflowDocumentCreate'
 import { clearAssignmentFocus } from '../../workplace/assignmentFocus'
+import { DocflowCardFrame } from './DocflowCardFrame'
 import { DocflowOpenFormBar } from './DocflowOpenFormBar'
 import { SortTh, useDocflowTable } from './docflowTableTools'
 import {
@@ -478,6 +479,14 @@ export function DocflowAssignmentsPanel({
       })
   }
 
+  const closeCard = (): void => {
+    cardForRef.current = ''
+    setSelectedId('')
+    setCard(null)
+    setCardError('')
+    setCardLoading(false)
+  }
+
   const resetFilters = (): void => {
     setHead('')
     setExecutor('')
@@ -568,12 +577,13 @@ export function DocflowAssignmentsPanel({
                     data-search-id={`assignment:${row.id}`}
                     className={`docflow-row${selectedId === row.id ? ' is-selected' : ''}`}
                     tabIndex={0}
-                    onClick={() => openCard(row)}
+                    onClick={() => (selectedId === row.id ? closeCard() : openCard(row))}
                     onDoubleClick={() => onOpenDocument?.('assignment', row.id)}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault()
-                        openCard(row)
+                        if (selectedId === row.id) closeCard()
+                        else openCard(row)
                       }
                     }}
                   >
@@ -596,35 +606,33 @@ export function DocflowAssignmentsPanel({
           {!loading && !hasMore && rows.length ? <p className="docflow-status docflow-end">Показаны все поручения за период</p> : null}
         </div>
       </div>
-      <aside className="docflow-side wp-card" aria-label="Карточка поручения">
-        {selected ? (
+      {selected ? (
+        <DocflowCardFrame label="Карточка поручения" onClose={closeCard}>
           <DocflowOpenFormBar
             refKey={selected.id}
             onOpen={onOpenDocument && (() => onOpenDocument('assignment', selected.id))}
           />
-        ) : null}
-        {!selected ? (
-          <p className="docflow-status">Выберите поручение, чтобы увидеть карточку</p>
-        ) : cardLoading ? (
-          <p className="docflow-status">Загружаем поручение № {selected.number} из 1С…</p>
-        ) : cardError ? (
-          <p className="docflow-status docflow-status-error">
-            {cardError}
-            <button type="button" className="docflow-retry" onClick={() => openCard(selected)}>
-              Повторить
-            </button>
-          </p>
-        ) : card ? (
-          <AssignmentCardView
-            card={card}
-            focusText={focusText}
-            onTaskChanged={() => {
-              forgetAssignmentCard(selected.id)
-              openCard(selected)
-            }}
-          />
-        ) : null}
-      </aside>
+          {cardLoading ? (
+            <p className="docflow-status">Загружаем поручение № {selected.number} из 1С…</p>
+          ) : cardError ? (
+            <p className="docflow-status docflow-status-error">
+              {cardError}
+              <button type="button" className="docflow-retry" onClick={() => openCard(selected)}>
+                Повторить
+              </button>
+            </p>
+          ) : card ? (
+            <AssignmentCardView
+              card={card}
+              focusText={focusText}
+              onTaskChanged={() => {
+                forgetAssignmentCard(selected.id)
+                openCard(selected)
+              }}
+            />
+          ) : null}
+        </DocflowCardFrame>
+      ) : null}
     </div>
   )
 }

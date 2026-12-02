@@ -14358,6 +14358,9 @@ button.spec-v04-tile {
   font-weight: 600;
   color: #1a3a5c;
 }
+.task-statement-doc {
+  color: #0d3b73;
+}
 .tasks-check-report {
   margin: 8px 0 12px;
   padding: 10px 12px;

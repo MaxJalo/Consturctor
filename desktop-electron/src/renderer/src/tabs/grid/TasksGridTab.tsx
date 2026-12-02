@@ -50,6 +50,7 @@ import {
 import { isPlatformTaskMine, needsPlatformReview } from '../../workplace/platformTasks'
 import { acceptPlatformTask, completePlatformTask, PlatformTaskDetail } from './PlatformTaskDetail'
 import { ClosedOneCTasksModal } from './ClosedOneCTasksModal'
+import { TaskStatementText, taskTableStatementLine } from './taskStatementView'
 import { TaskDocumentPane } from './TaskDocumentPane'
 import { DocflowAttachments } from './DocflowAttachments'
 import { attachedFilesEntity } from '../../workplace/docflowAttachments'
@@ -65,6 +66,8 @@ type FocusableTask = {
   refKey?: string
   taskUid?: string
   taskName?: string
+  documentTitle?: string
+  statement?: string
   targetId?: string
   step?: string
   taskNumber?: string
@@ -89,7 +92,9 @@ function folded(value: string): string {
 function textHits(row: FocusableTask, text: string): boolean {
   const needle = folded(text.trim())
   if (needle.length < 4) return false
-  const hay = folded(`${row.title} ${row.process} ${row.taskName || ''} ${row.taskNumber || ''}`)
+  const hay = folded(
+    `${taskTableStatementLine(row)} ${row.title} ${row.process} ${row.taskName || ''} ${row.taskNumber || ''}`
+  )
   return hay.includes(needle)
 }
 
@@ -190,7 +195,7 @@ export function TasksGridTab({
         if (barProject && row.project !== barProject) return false
         if (
           q &&
-          !`${row.title} ${row.source} ${row.process} ${row.project} ${row.author || ''} ${row.performer || ''} ${row.executorName || ''}`
+          !`${taskTableStatementLine(row)} ${row.title} ${row.documentTitle || ''} ${row.source} ${row.process} ${row.project} ${row.author || ''} ${row.performer || ''} ${row.executorName || ''}`
             .toLowerCase()
             .includes(q)
         ) {
@@ -205,7 +210,9 @@ export function TasksGridTab({
       if (focused) filtered.unshift(focused)
     }
     if (barSort === 'name') {
-      return [...filtered].sort((left, right) => left.title.localeCompare(right.title, 'ru'))
+      return [...filtered].sort((left, right) =>
+        taskTableStatementLine(left).localeCompare(taskTableStatementLine(right), 'ru')
+      )
     }
     if (barSort === 'due') {
       return [...filtered].sort((left, right) => {
@@ -476,7 +483,13 @@ export function TasksGridTab({
         onClick={() => toggleTask(row.id)}
       >
         <td>
-          <strong>{row.title}</strong>
+          <strong>
+            <TaskStatementText
+              title={row.title}
+              documentTitle={row.documentTitle}
+              statement={row.statement}
+            />
+          </strong>
           {kind === 'check' && row.executorName ? (
             <span className="spec-row-executor">{row.executorName}</span>
           ) : null}
@@ -644,7 +657,13 @@ export function TasksGridTab({
                     ) : null
                   ) : (
                     <>
-                      <h2>{selected.title}</h2>
+                      <h2>
+                        <TaskStatementText
+                          title={selected.title}
+                          documentTitle={selected.documentTitle}
+                          statement={selected.statement}
+                        />
+                      </h2>
                       <SpecPill tone={selected.statusTone}>{selected.status}</SpecPill>
                       {kindOf(selected) === 'check' ? (
                         <div className="tasks-check-report">

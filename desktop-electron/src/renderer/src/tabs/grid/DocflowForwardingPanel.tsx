@@ -27,6 +27,7 @@ import {
   type ForwardingRow
 } from '../../workplace/fetchDocflowForwarding'
 import type { DocflowKindId } from '../../workplace/docflowDocumentCreate'
+import { DocflowCardFrame } from './DocflowCardFrame'
 import { DocflowOpenFormBar } from './DocflowOpenFormBar'
 import { DocflowSearch, SortTh, useDocflowTable } from './docflowTableTools'
 
@@ -467,6 +468,14 @@ export function DocflowForwardingPanel({
       })
   }
 
+  const closeCard = (): void => {
+    cardForRef.current = ''
+    setSelectedId('')
+    setCard(null)
+    setCardError('')
+    setCardLoading(false)
+  }
+
   const resetFilters = (): void => {
     setWarehouse('')
     setResponsible('')
@@ -605,12 +614,13 @@ export function DocflowForwardingPanel({
                     key={row.id}
                     className={`docflow-row${selectedId === row.id ? ' is-selected' : ''}`}
                     tabIndex={0}
-                    onClick={() => openCard(row)}
+                    onClick={() => (selectedId === row.id ? closeCard() : openCard(row))}
                     onDoubleClick={() => onOpenDocument?.('forwarding', row.id)}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault()
-                        openCard(row)
+                        if (selectedId === row.id) closeCard()
+                        else openCard(row)
                       }
                     }}
                   >
@@ -640,28 +650,26 @@ export function DocflowForwardingPanel({
           ) : null}
         </div>
       </div>
-      <aside className="docflow-side wp-card" aria-label="Карточка поручения экспедитору">
-        {selected ? (
+      {selected ? (
+        <DocflowCardFrame label="Карточка поручения экспедитору" onClose={closeCard}>
           <DocflowOpenFormBar
             refKey={selected.id}
             onOpen={onOpenDocument && (() => onOpenDocument('forwarding', selected.id))}
           />
-        ) : null}
-        {!selected ? (
-          <p className="docflow-status">Выберите поручение, чтобы увидеть карточку</p>
-        ) : cardLoading ? (
-          <p className="docflow-status">Загружаем поручение № {selected.number} из 1С…</p>
-        ) : cardError ? (
-          <p className="docflow-status docflow-status-error">
-            {cardError}
-            <button type="button" className="docflow-retry" onClick={() => openCard(selected)}>
-              Повторить
-            </button>
-          </p>
-        ) : card ? (
-          <ForwardingCardView card={card} user={user} />
-        ) : null}
-      </aside>
+          {cardLoading ? (
+            <p className="docflow-status">Загружаем поручение № {selected.number} из 1С…</p>
+          ) : cardError ? (
+            <p className="docflow-status docflow-status-error">
+              {cardError}
+              <button type="button" className="docflow-retry" onClick={() => openCard(selected)}>
+                Повторить
+              </button>
+            </p>
+          ) : card ? (
+            <ForwardingCardView card={card} user={user} />
+          ) : null}
+        </DocflowCardFrame>
+      ) : null}
     </div>
   )
 }

@@ -28,6 +28,7 @@ import {
   type PaymentRequestRow
 } from '../../workplace/fetchDocflowPaymentRequests'
 import type { DocflowKindId } from '../../workplace/docflowDocumentCreate'
+import { DocflowCardFrame } from './DocflowCardFrame'
 import { DocflowOpenFormBar } from './DocflowOpenFormBar'
 import { DocflowSearch, SortTh, useDocflowTable } from './docflowTableTools'
 
@@ -441,6 +442,14 @@ export function DocflowPaymentRequestsPanel({
       })
   }
 
+  const closeCard = (): void => {
+    cardForRef.current = ''
+    setSelectedId('')
+    setCard(null)
+    setCardError('')
+    setCardLoading(false)
+  }
+
   const resetFilters = (): void => {
     setOrganization('')
     setDepartment('')
@@ -579,12 +588,13 @@ export function DocflowPaymentRequestsPanel({
                     key={row.id}
                     className={`docflow-row${selectedId === row.id ? ' is-selected' : ''}`}
                     tabIndex={0}
-                    onClick={() => openCard(row)}
+                    onClick={() => (selectedId === row.id ? closeCard() : openCard(row))}
                     onDoubleClick={() => onOpenDocument?.('payment', row.id)}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault()
-                        openCard(row)
+                        if (selectedId === row.id) closeCard()
+                        else openCard(row)
                       }
                     }}
                   >
@@ -613,28 +623,26 @@ export function DocflowPaymentRequestsPanel({
           ) : null}
         </div>
       </div>
-      <aside className="docflow-side wp-card" aria-label="Карточка заявки на расходование ДС">
-        {selected ? (
+      {selected ? (
+        <DocflowCardFrame label="Карточка заявки на расходование ДС" onClose={closeCard}>
           <DocflowOpenFormBar
             refKey={selected.id}
             onOpen={onOpenDocument && (() => onOpenDocument('payment', selected.id))}
           />
-        ) : null}
-        {!selected ? (
-          <p className="docflow-status">Выберите заявку, чтобы увидеть карточку</p>
-        ) : cardLoading ? (
-          <p className="docflow-status">Загружаем заявку № {selected.number} из 1С…</p>
-        ) : cardError ? (
-          <p className="docflow-status docflow-status-error">
-            {cardError}
-            <button type="button" className="docflow-retry" onClick={() => openCard(selected)}>
-              Повторить
-            </button>
-          </p>
-        ) : card ? (
-          <PaymentRequestCardView card={card} user={user} />
-        ) : null}
-      </aside>
+          {cardLoading ? (
+            <p className="docflow-status">Загружаем заявку № {selected.number} из 1С…</p>
+          ) : cardError ? (
+            <p className="docflow-status docflow-status-error">
+              {cardError}
+              <button type="button" className="docflow-retry" onClick={() => openCard(selected)}>
+                Повторить
+              </button>
+            </p>
+          ) : card ? (
+            <PaymentRequestCardView card={card} user={user} />
+          ) : null}
+        </DocflowCardFrame>
+      ) : null}
     </div>
   )
 }
