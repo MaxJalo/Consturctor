@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 from app.services.docflow_document_tasks import (
@@ -443,6 +443,7 @@ def test_handle_docflow_tasks_keeps_both_roles_and_warning(monkeypatch) -> None:
 def test_list_docflow_today_and_overdue_drops_future(monkeypatch) -> None:
     from app.services import docflow_tasks
 
+    future_due = (datetime.now() + timedelta(days=30)).strftime("%Y-%m-%d 18:00:00")
     monkeypatch.setattr(docflow_tasks, "_get", lambda *_args, **_kwargs: {})
     monkeypatch.setattr(docflow_tasks, "_list_docflow_via_http", lambda *a, **k: ([], ""))
     monkeypatch.setattr(
@@ -460,7 +461,7 @@ def test_list_docflow_today_and_overdue_drops_future(monkeypatch) -> None:
                     "number": "future",
                     "title": "Потом",
                     "done": False,
-                    "due_at": "2026-12-01 18:00:00",
+                    "due_at": future_due,
                     "created_at": "2026-09-01 10:00:00",
                 },
             ],
