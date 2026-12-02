@@ -47,6 +47,7 @@ def init_db() -> None:
     from app.models import orchestrator as _orchestrator  # noqa: F401
     from app.models import platform_task as _platform_task  # noqa: F401
     from app.models import regulation as _regulation  # noqa: F401
+    from app.models import salary_motivation as _salary_motivation  # noqa: F401
     from app.models import screen_watch as _screen_watch  # noqa: F401
     from app.models import today_news as _today_news  # noqa: F401
     from app.models import trigger as _trigger  # noqa: F401

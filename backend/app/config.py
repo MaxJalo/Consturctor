@@ -149,6 +149,11 @@ class Settings(BaseSettings):
     docflow_odata_base_url: str = ""
     docflow_odata_username: str = ""
     docflow_odata_password: str = ""
+    # Отдельная 1С ИТЦ (сеть Radmin): из неё агенты вкладки «Зарплата» берут план, факт и кадры.
+    itc_onec_odata_url: str = ""
+    itc_onec_odata_user: str = ""
+    itc_onec_odata_password: str = ""
+    itc_onec_odata_timeout: float = 15.0
     dok_http_server: str = "192.168.2.229"
     dok_http_port: int = 81
     dok_http_user: str = ""
