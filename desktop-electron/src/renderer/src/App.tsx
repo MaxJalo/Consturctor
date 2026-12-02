@@ -48,6 +48,7 @@ import { OneCChatPage } from './agentPlatform/OneCChatPage'
 import { OneCVoice } from './agentPlatform/voice/OneCVoice'
 import { TodayGridTab } from './tabs/grid/TodayGridTab'
 import { ChangesTab } from './tabs/grid/ChangesTab'
+import { SalaryTab } from './tabs/grid/SalaryTab'
 import { KpiGridTab } from './tabs/grid/KpiGridTab'
 import { DecisionsGridTab } from './tabs/grid/DecisionsGridTab'
 import { HistoryGridTab } from './tabs/grid/HistoryGridTab'
@@ -110,6 +111,7 @@ const WORKPLACE_TAB_KEYS: WorkplaceTabKey[] = [
   'meetings',
   'decisions',
   'kpi',
+  'salary',
   'history',
   'knowledge',
   'onec_chatbot',
@@ -1017,6 +1019,8 @@ function AppShell(): React.JSX.Element {
         return <DecisionsGridTab user={activeUser} onOpenRun={(workflowId, title, runId) => void openAgentRun(workflowId, runId || '', Boolean(!runId), title)} />
       case 'kpi':
         return <KpiGridTab user={activeUser} onOpenProcesses={() => setView({ kind: 'tab', key: 'processes' })} onOpenDecisions={() => setView({ kind: 'tab', key: 'decisions' })} onRunAgent={(workflowId, title, message) => { setLastTab('kpi'); setView({ kind: 'agentrun', workflowId, title, autoStart: true, initialMessage: message }) }} onOpenRun={(workflowId, title) => { setLastTab('kpi'); void openAgentRun(workflowId, '', false, title) }} />
+      case 'salary':
+        return <SalaryTab />
       case 'knowledge':
         return <KnowledgeGridTab />
       case 'onec_chatbot':

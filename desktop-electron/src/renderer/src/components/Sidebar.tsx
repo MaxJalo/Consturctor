@@ -70,6 +70,7 @@ export type UserPageKey =
   | 'docflow'
   | 'meetings'
   | 'decisions'
+  | 'salary'
   | 'knowledge'
   | 'onec_chatbot'
   | 'extensions'
@@ -117,6 +118,7 @@ export const PAGE_LABELS: Record<PageKey, string> = {
   task_create: 'Создание задачи',
   platform_task_create: 'Задача в платформе',
   kpi: 'KPI',
+  salary: 'Зарплата',
   history: 'История',
   settings: 'Настройки'
 }
@@ -145,6 +147,7 @@ const USER_ITEMS: { key: PageKey; label: string }[] = [
   { key: 'meetings', label: PAGE_LABELS.meetings },
   { key: 'decisions', label: PAGE_LABELS.decisions },
   { key: 'kpi', label: PAGE_LABELS.kpi },
+  { key: 'salary', label: PAGE_LABELS.salary },
   { key: 'history', label: PAGE_LABELS.history },
   { key: 'knowledge', label: PAGE_LABELS.knowledge },
   { key: 'onec_chatbot', label: PAGE_LABELS.onec_chatbot },
@@ -270,6 +273,7 @@ export function Sidebar({
     for (const item of pinnedExtensionNav) picked.add(item.key)
     picked.add('knowledge')
     picked.add('changes')
+    picked.add('salary')
     return availableNavKeys.filter((key) => picked.has(key))
   }, [quickStored, availableNavKeys, pinnedExtensionNav])
   const quickItems = quickKeys.map((key) => itemByKey.get(key)).filter((item): item is SidebarNavItem => Boolean(item))

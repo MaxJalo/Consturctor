@@ -72,5 +72,6 @@ export const PAGE_SEARCH_PLACEHOLDER: Partial<Record<WorkplaceTabKey, string>> =
   subordinate_tasks: 'Поиск по задачам подчинённых…',
   agent_library: 'Поиск агентов…',
   external_order: 'Поиск по внешним заказам…',
-  kpi: 'Поиск на странице KPI…'
+  kpi: 'Поиск на странице KPI…',
+  salary: 'Поиск по подчинённым…'
 }

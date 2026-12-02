@@ -330,6 +330,11 @@ const api = {
     devMode: boolean
   }> => ipcRenderer.invoke('updater:check'),
   installUpdate: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('updater:install'),
+  itcStaff: (): Promise<{
+    ok: boolean
+    people: { fio: string; position: string; department: string }[]
+    error?: string
+  }> => ipcRenderer.invoke('orch:itc-staff'),
   loadOdataExternalEnv: (): Promise<{
     ok: boolean
     path: string

@@ -20,6 +20,7 @@ import {
   isLoopback,
   pingBackendHealth
 } from './ensureBackend'
+import { loadItcEmployees } from './itcOdata'
 import { loadExternalOdataEnv } from './odataExternalEnv'
 import { getUpdateStatus, installAvailableUpdate, requestUpdateCheck, startUpdater, stopUpdater } from './updater'
 import {
@@ -1560,6 +1561,7 @@ function registerMainIpcHandlers(): void {
   ipcHandle('updater:getStatus', () => getUpdateStatus())
   ipcHandle('updater:check', () => requestUpdateCheck())
   ipcHandle('updater:install', () => installAvailableUpdate())
+  ipcHandle('orch:itc-staff', () => loadItcEmployees())
   ipcHandle('orch:load-odata-external-env', () => {
     const loaded = loadExternalOdataEnv()
     return {
