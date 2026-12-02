@@ -15,7 +15,7 @@ import {
  * `close` — основное действие по типу задачи (у проверки — «Принять исполнение»).
  * `close_without_report` — автор закрывает задачу исполнителя и сразу принимает проверку.
  */
-export type DocflowUiAction = DocflowActionId | 'open_card' | 'close' | 'close_without_report'
+export type DocflowUiAction = DocflowActionId | 'open_card' | 'close' | 'close_without_report' | 'shift_due'
 
 export type TurboUiAction = 'open_project' | 'mark_done' | 'refresh'
 
@@ -81,19 +81,22 @@ export async function runDocflowAction(
     return { ok: true, message: 'Карточка задачи открыта в веб-клиенте 1С:Документооборот.' }
   }
   const rework = action === 'return'
+  const shifting = action === 'shift_due'
   const res = await api.invokeServerTool(
     rework ? 'onec.docflow_rework' : 'onec.docflow_task_action',
     onecGatewayInvokeArgs(user, {
       action,
-      task_id: refKey,
+      task_id: shifting ? ctx.executeTaskId || refKey : refKey,
       number: ctx.taskNumber,
       target_id: ctx.targetId,
+      assignment_id: ctx.assignmentId,
+      line: ctx.lineNo,
       step: ctx.step,
       title: ctx.title,
       comment: comment.trim(),
       due: due.trim()
     }),
-    rework || action === 'close_without_report' ? 90_000 : 30_000
+    rework || action === 'close_without_report' || shifting ? 90_000 : 30_000
   )
   if (res.ok) {
     const payload = res.result && typeof res.result === 'object' ? (res.result as Record<string, unknown>) : {}
@@ -101,10 +104,12 @@ export async function runDocflowAction(
     const closed = payload.closed === true
     const needsForm = payload.needs_form === true || payload.needsForm === true
     return {
-      ok: closed,
+      ok: shifting ? payload.ok !== false : closed,
       closed,
       needsForm,
-      message: summary || (closed ? 'Задача закрыта в 1С.' : 'Документооборот не закрыл задачу.')
+      message:
+        summary ||
+        (shifting ? 'Срок перенесён.' : closed ? 'Задача закрыта в 1С.' : 'Документооборот не закрыл задачу.')
     }
   }
   return { ok: false, closed: false, message: res.error || 'Документооборот не принял действие.' }

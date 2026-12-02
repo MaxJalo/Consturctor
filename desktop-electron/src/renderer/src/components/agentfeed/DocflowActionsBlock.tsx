@@ -97,6 +97,74 @@ function ReworkCommentModal({
   )
 }
 
+function DueShiftModal({
+  currentDue,
+  due,
+  busy,
+  error,
+  onDue,
+  onCancel,
+  onConfirm
+}: {
+  currentDue: string
+  due: string
+  busy: boolean
+  error?: string
+  onDue: (value: string) => void
+  onCancel: () => void
+  onConfirm: () => void
+}): React.JSX.Element {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && !busy) onCancel()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [busy, onCancel])
+
+  return createPortal(
+    <div className="rework-modal" role="dialog" aria-modal="true" aria-labelledby="shift-due-title">
+      <button type="button" className="rework-modal-backdrop" aria-label="Закрыть" disabled={busy} onClick={onCancel} />
+      <form
+        className="rework-modal-card"
+        onSubmit={(event) => {
+          event.preventDefault()
+          onConfirm()
+        }}
+      >
+        <h3 id="shift-due-title">Перенести срок</h3>
+        <p className="rework-modal-lead">
+          {currentDue
+            ? `Сейчас у исполнителя срок ${currentDue}. Новая дата запишется в задачу и в строку поручения.`
+            : 'Новая дата запишется в задачу исполнителя и в строку поручения.'}
+        </p>
+        <label className="rework-modal-due">
+          Новый срок
+          <input
+            type="date"
+            value={due}
+            min={localDateInput()}
+            required
+            disabled={busy}
+            autoFocus
+            onChange={(event) => onDue(event.target.value)}
+          />
+        </label>
+        {error ? <p className="rework-modal-error">{error}</p> : null}
+        <div className="rework-modal-actions">
+          <button type="submit" className="closure-btn primary" disabled={busy || !due}>
+            {busy ? 'Переносим…' : 'Перенести срок'}
+          </button>
+          <button type="button" className="closure-btn" disabled={busy} onClick={onCancel}>
+            Отмена
+          </button>
+        </div>
+      </form>
+    </div>,
+    document.body
+  )
+}
+
 function contextOf(item: AgentDocflowAction): TaskActionContext {
   return {
     kind: 'docflow',
@@ -289,6 +357,16 @@ export function DocflowWaitingRow({
 }
 
 /** Закрыть / вернуть на доработку в карточке поручения, пока задача в ДО не принята. */
+function shiftDueSeed(currentDue: string): string {
+  const day = currentDue.slice(0, 10)
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) && day >= localDateInput() ? day : defaultReworkDue()
+}
+
+function shownDue(value: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value)
+  return match ? `${match[3]}.${match[2]}.${match[1]}` : value
+}
+
 export function DocflowReviewButtons({
   taskId,
   closeAction,
@@ -296,6 +374,10 @@ export function DocflowReviewButtons({
   step = '',
   acceptLabel = 'Закрыть',
   commentSeed = '',
+  executeTaskId = '',
+  currentDue = '',
+  assignmentId = '',
+  lineNo = '',
   onDone
 }: {
   taskId: string
@@ -305,13 +387,20 @@ export function DocflowReviewButtons({
   acceptLabel?: string
   /** Заключение агента: подставляется в комментарий возврата, человек может поправить. */
   commentSeed?: string
+  /** Открытая задача исполнителя: её срок можно перенести, не закрывая задачу. */
+  executeTaskId?: string
+  currentDue?: string
+  assignmentId?: string
+  lineNo?: string
   onDone?: (action: DocflowUiAction) => void
 }): React.JSX.Element {
   const [state, setState] = useState<RowState>({})
   const [rework, setRework] = useState(false)
+  const [shifting, setShifting] = useState(false)
   const [note, setNote] = useState(commentSeed)
   const [noteEdited, setNoteEdited] = useState(false)
   const [due, setDue] = useState(defaultReworkDue())
+  const [nextDue, setNextDue] = useState(shiftDueSeed(currentDue))
   const busy = Boolean(state.busy)
   useEffect(() => {
     if (!rework || noteEdited) return
@@ -324,17 +413,28 @@ export function DocflowReviewButtons({
     setState({})
     setRework(true)
   }
-  const ctx: TaskActionContext = { kind: 'docflow', rowId: taskId, title, refKey: taskId, step, taskName: title }
+  const ctx: TaskActionContext = {
+    kind: 'docflow',
+    rowId: taskId,
+    title,
+    refKey: taskId,
+    step,
+    taskName: title,
+    executeTaskId,
+    assignmentId,
+    lineNo
+  }
 
-  const run = async (label: string, action: DocflowUiAction, text = '', nextDue = ''): Promise<void> => {
+  const run = async (label: string, action: DocflowUiAction, text = '', dueValue = ''): Promise<void> => {
     setState({ busy: label })
     try {
       const user = await currentUser()
-      const result = await runDocflowAction(user, ctx, action, text, nextDue)
-      const done = result.ok
-      setState({ message: result.message, error: !done, done })
-      if (done) {
+      const result = await runDocflowAction(user, ctx, action, text, dueValue)
+      const done = result.ok && action !== 'shift_due'
+      setState({ message: result.message, error: !result.ok, done })
+      if (result.ok) {
         setRework(false)
+        setShifting(false)
         onDone?.(action)
       }
     } catch (err) {
@@ -366,6 +466,20 @@ export function DocflowReviewButtons({
         >
           {state.busy === 'close' ? 'Отправляем…' : acceptLabel}
         </button>
+        {executeTaskId ? (
+          <button
+            type="button"
+            className="closure-btn"
+            disabled={busy}
+            onClick={() => {
+              setNextDue(shiftDueSeed(currentDue))
+              setState({})
+              setShifting(true)
+            }}
+          >
+            Перенести срок
+          </button>
+        ) : null}
         <button type="button" className="closure-btn danger" disabled={busy || !taskId} onClick={openRework}>
           Вернуть на доработку
         </button>
@@ -387,6 +501,17 @@ export function DocflowReviewButtons({
           onDue={setDue}
           onCancel={() => setRework(false)}
           onConfirm={() => void run('return', 'return', note, due)}
+        />
+      ) : null}
+      {shifting ? (
+        <DueShiftModal
+          currentDue={shownDue(currentDue)}
+          due={nextDue}
+          busy={busy}
+          error={state.error ? state.message : undefined}
+          onDue={setNextDue}
+          onCancel={() => setShifting(false)}
+          onConfirm={() => void run('shift', 'shift_due', '', nextDue)}
         />
       ) : null}
     </div>

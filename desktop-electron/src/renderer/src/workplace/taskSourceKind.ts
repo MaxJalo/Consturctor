@@ -15,6 +15,11 @@ export type TaskActionContext = {
   /** Роль в задаче ДО: executor | author | both. */
   role?: string
   targetId?: string
+  /** Карточка поручения и номер мероприятия, если срок переносится из поручения. */
+  assignmentId?: string
+  lineNo?: string
+  /** Открытая задача исполнителя, если кнопки закрытия стоят на задаче проверки. */
+  executeTaskId?: string
   projectId?: string
   taskUid?: string
   turboScope?: SpecTaskRow['turboScope']

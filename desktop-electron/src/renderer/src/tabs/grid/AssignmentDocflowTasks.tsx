@@ -144,32 +144,56 @@ function ExecutorAnswer({ task }: { task: AssignmentTask }): React.JSX.Element {
   )
 }
 
+function sameText(left: string, right: string): boolean {
+  const fold = (value: string): string => value.trim().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ')
+  const a = fold(left)
+  const b = fold(right)
+  return Boolean(a && b) && (a === b || a.includes(b) || b.includes(a))
+}
+
+function assignmentLineNo(card: AssignmentCard, task: AssignmentTask): string {
+  const lines = card.assignment.lines
+  const title = task.title.trim()
+  const same = lines.filter((line) => line.n && sameText(line.text, title))
+  if (same.length === 1) return String(same[0].n)
+  const numbered = /^(?:задача|п\.?)\s*(\d+)/i.exec(title)
+  if (numbered && lines.some((line) => line.n === Number(numbered[1]))) return numbered[1]
+  const own = lines.filter((line) => line.n && personKey(line.executor) === personKey(task.performer))
+  return own.length === 1 ? String(own[0].n) : ''
+}
+
 function reviewTaskId(task: AssignmentTask, verdict?: ClosureCheckLine): string {
   const ids = [task.openCheckTaskId, verdict?.action?.taskId, task.openExecuteTaskId, verdict?.openTaskId, task.id]
   return ids.find((id) => GUID_RE.test(id)) || ''
 }
 
 function TaskAuthorActions({
+  card,
   task,
   verdict,
   onDone
 }: {
+  card: AssignmentCard
   task: AssignmentTask
   verdict?: ClosureCheckLine
   onDone?: () => void
 }): React.JSX.Element | null {
   if (taskStage(task) === 'closed') return null
   const taskId = reviewTaskId(task, verdict)
-  if (!taskId) return null
+  if (!taskId && !task.openExecuteTaskId) return null
   const waitingCheck = Boolean(task.openCheckTaskId) || taskStage(task) === 'done'
   return (
     <div className="assignment-task-verdict-actions">
       <DocflowReviewButtons
-        taskId={taskId}
+        taskId={taskId || task.openExecuteTaskId}
         closeAction={waitingCheck ? 'close' : 'close_without_report'}
         title={task.openCheckName || task.title}
         step={task.openCheckStep}
         commentSeed={verdict?.comment || verdict?.evidence || ''}
+        executeTaskId={taskStage(task) === 'work' ? task.openExecuteTaskId : ''}
+        currentDue={task.due}
+        assignmentId={card.assignment.id}
+        lineNo={assignmentLineNo(card, task)}
         onDone={onDone}
       />
     </div>
@@ -212,7 +236,7 @@ export function AssignmentDocflowTasks({
                 <div className="assignment-task-performer">{task.performer || '—'}</div>
                 <ExecutorAnswer task={task} />
                 {verdict ? <AgentVerdict line={verdict} /> : null}
-                <TaskAuthorActions task={task} verdict={verdict} onDone={onTaskChanged} />
+                <TaskAuthorActions card={card} task={task} verdict={verdict} onDone={onTaskChanged} />
               </li>
             )
           })}
