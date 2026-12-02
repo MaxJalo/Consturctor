@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { ChatThread, SupportTicketItem, UserProfile } from '../api/types'
 import { isDefaultSupportAssignee, isKartashova, isSupportLead, isZhalybin } from './supportAdmins'
-import { formatDueDate } from './supportStatus'
+import { formatDueDate, supportOriginLabel } from './supportStatus'
 
 const COLUMNS: { id: 'wish' | 'bug'; title: string }[] = [
   { id: 'wish', title: 'Пожелания' },
@@ -66,6 +66,12 @@ const PEOPLE: { id: PersonFilter; label: string }[] = [
   { id: 'zhalybin', label: 'Жалыбин' },
   { id: 'mangasaryan', label: 'Мангасарян' }
 ]
+
+function originMark(origin: string) {
+  const label = supportOriginLabel(origin)
+  if (!label) return '—'
+  return <span className={`support-origin is-${origin}`}>{label}</span>
+}
 
 function toThread(item: SupportTicketItem): ChatThread {
   return {
@@ -165,6 +171,7 @@ function ManagerDesk({
             <thead>
               <tr>
                 <th>От кого</th>
+                <th>Откуда</th>
                 <th>Дата</th>
                 <th>Тема</th>
                 <th>Содержание</th>
@@ -175,14 +182,14 @@ function ManagerDesk({
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="support-empty">
+                  <td colSpan={7} className="support-empty">
                     Загружаем заявки…
                   </td>
                 </tr>
               ) : null}
               {!loading && fresh.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="support-empty">
+                  <td colSpan={7} className="support-empty">
                     Новых заявок нет
                   </td>
                 </tr>
@@ -190,6 +197,7 @@ function ManagerDesk({
               {fresh.map((item) => (
                 <tr key={item.id}>
                   <td>{item.authorFio || 'Сотрудник'}</td>
+                  <td>{originMark(item.origin)}</td>
                   <td>{formatWhen(item.queuedAt)}</td>
                   <td>
                     <button type="button" className="support-subject" onClick={() => onOpenThread(toThread(item))}>
@@ -292,6 +300,7 @@ function ManagerDesk({
                 <th>Тема</th>
                 <th>Описание</th>
                 <th>От кого</th>
+                <th>Откуда</th>
                 <th>У кого в работе</th>
                 <th>Дата поступления</th>
                 <th>Срок</th>
@@ -301,14 +310,14 @@ function ManagerDesk({
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="support-empty">
+                  <td colSpan={8} className="support-empty">
                     Загружаем заявки…
                   </td>
                 </tr>
               ) : null}
               {!loading && register.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="support-empty">
+                  <td colSpan={8} className="support-empty">
                     {sheet === 'fact' ? 'Выполненных заявок нет' : sheet === 'plan' ? 'Заявок нет' : 'В работе ничего нет'}
                   </td>
                 </tr>
@@ -322,6 +331,7 @@ function ManagerDesk({
                   </td>
                   <td className="support-clip">{item.preview || '—'}</td>
                   <td>{item.authorFio || 'Сотрудник'}</td>
+                  <td>{originMark(item.origin)}</td>
                   <td>{holderLabel(item)}</td>
                   <td>{formatWhen(item.queuedAt)}</td>
                   <td>{item.dueOn ? formatDueDate(item.dueOn) : '—'}</td>

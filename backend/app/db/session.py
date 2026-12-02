@@ -686,6 +686,13 @@ def _ensure_support_ticket_columns(conn) -> None:
         )
     if existing and "due_on" not in existing:
         conn.execute(text("ALTER TABLE chat_support_tickets ADD COLUMN due_on DATE"))
+    if existing and "origin" not in existing:
+        conn.execute(
+            text(
+                "ALTER TABLE chat_support_tickets "
+                "ADD COLUMN origin VARCHAR(16) NOT NULL DEFAULT ''"
+            )
+        )
 
 
 def _ensure_kpi_run_subject(conn) -> None:

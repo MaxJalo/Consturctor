@@ -21,6 +21,7 @@ from app.modules.chat.models import ChatSupportTicket, ChatThread
 from app.modules.chat.support.admins import (
     is_support_lead,
     normalize_category,
+    normalize_origin,
     resolve_support_assignee,
     support_admin_ids,
 )
@@ -118,7 +119,12 @@ def _thread_for(db: Session, user_id: str, command: dict[str, Any]) -> ChatThrea
         if not str(command.get("text") or "").strip():
             raise ValueError("Напишите комментарий")
         thread, _ticket = create_support_request(
-            db, user_id, category, subject, parse_due_on(str(command.get("due_on") or ""))
+            db,
+            user_id,
+            category,
+            subject,
+            parse_due_on(str(command.get("due_on") or "")),
+            normalize_origin(str(command.get("origin") or "")),
         )
         return thread
     if str(command.get("kind") or "") == "support":

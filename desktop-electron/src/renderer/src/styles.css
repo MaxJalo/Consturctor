@@ -8504,6 +8504,24 @@ button.feed-tool-head:hover {
   font-size: 13px;
   font-weight: 650;
 }
+.support-origin {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.support-origin.is-constructor {
+  background: #e7f0fb;
+  color: #1565c0;
+}
+.support-origin.is-orchestrator {
+  background: #ececec;
+  color: #171717;
+}
 .support-priority {
   font-size: 13px;
   font-weight: 650;

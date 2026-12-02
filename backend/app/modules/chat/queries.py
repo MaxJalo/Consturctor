@@ -323,6 +323,7 @@ def _ticket_payload(
         "thread_id": row.thread_id,
         "status": row.status,
         "category": row.category or "",
+        "origin": row.origin or "",
         "subject": row.subject or "",
         "priority": support_priority(
             position=author.position if author else "",

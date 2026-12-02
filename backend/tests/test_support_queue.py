@@ -289,6 +289,40 @@ def test_sector_head_reassigns_and_prompt_engineer_only_claims(db: Session) -> N
     assert row.assigned_to == "max"
 
 
+def test_ticket_keeps_product_origin(db: Session) -> None:
+    handle_command(
+        db,
+        {
+            "type": "send_message",
+            "user_id": "author",
+            "kind": "support",
+            "category": "bug",
+            "origin": "orchestrator",
+            "subject": "Из оркестратора",
+            "client_id": "orch-origin",
+            "text": "кнопка не та",
+        },
+    )
+    handle_command(
+        db,
+        {
+            "type": "send_message",
+            "user_id": "author",
+            "kind": "support",
+            "category": "wish",
+            "origin": "constructor",
+            "subject": "Из конструктора",
+            "client_id": "con-origin",
+            "text": "нужен фильтр",
+        },
+    )
+    db.commit()
+    tickets = list_support_tickets(db, "nastya", "all")
+    by_subject = {item["subject"]: item["origin"] for item in tickets}
+    assert by_subject["Из оркестратора"] == "orchestrator"
+    assert by_subject["Из конструктора"] == "constructor"
+
+
 def test_author_sets_desired_due_date(db: Session) -> None:
     from datetime import date, timedelta
 

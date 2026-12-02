@@ -104,6 +104,8 @@ class ChatSupportTicket(Base):
     author_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     # wish — пожелание, bug — ошибка. Пусто у старых обращений оркестратора.
     category: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    # constructor | orchestrator. Пусто у заявок, созданных до метки продукта.
+    origin: Mapped[str] = mapped_column(String(16), nullable=False, default="")
     subject: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     priority: Mapped[str] = mapped_column(String(16), nullable=False, default="")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued", index=True)

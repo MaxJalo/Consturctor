@@ -155,6 +155,7 @@ export function SupportBubble({
         client_id: clientId,
         kind: 'support',
         category,
+        origin: 'constructor',
         subject: title,
         due_on: dueOn,
         text,
