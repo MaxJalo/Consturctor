@@ -23,7 +23,13 @@ from app.tools.onec.docflow_task_kinds import (
         ("Ознакомиться с результатом согласования", "", "acquaint_result"),
         ("Ознакомиться с результатом рассмотрения", "", "acquaint_result"),
         ("", 'Ознакомиться: перенос срока по задаче "Исполнить задачу №7"', "acquaint_result"),
-        ("Согласовать", "Согласовать перенос срока по задаче", "approve"),
+        ("Согласовать", "Согласовать перенос срока по задаче", "postpone"),
+        (
+            "Рассмотреть вопрос",
+            "Согласовать перенос срока по задаче: Исполнить задачу №5 от 13.11.2026 9:23:46",
+            "postpone",
+        ),
+        ("Рассмотреть вопрос", "Старый срок: 03.12.2026 23:59:59 Прошу перенести срок исполнения по причине тест", "postpone"),
         ("Утвердить", "", "confirm"),
         ("Рассмотреть", "", "consider"),
         ("Рассмотреть вопрос", "", "question"),
@@ -54,6 +60,8 @@ def test_action_button_matches_route_point() -> None:
     assert action_button("execute", "execute") == 1
     assert action_button("check", "accept") == 1
     assert action_button("check", "return") == 2
+    assert action_button("postpone", "transfer") == 1
+    assert action_button("postpone", "refuse") == 2
 
 
 def test_web_client_task_url_reorders_uuid() -> None:
@@ -105,4 +113,76 @@ def test_action_not_matching_task_kind_is_refused(monkeypatch) -> None:
     _http_monkeypatch(monkeypatch, sent)
     with pytest.raises(DocflowError, match="недоступно"):
         handle_docflow_task_action(_args("decline", step="Ознакомиться", comment="x"))
+    assert sent == []
+
+
+def test_transfer_writes_new_due_then_presses_first_button(monkeypatch) -> None:
+    sent: list[dict[str, object]] = []
+    saved: list[str] = []
+    _http_monkeypatch(monkeypatch, sent)
+
+    def save(_user: str, _password: str, task_id: str, due: object) -> None:
+        saved.append(f"{task_id}:{due:%Y-%m-%dT%H:%M}")
+
+    monkeypatch.setattr("app.services.docflow_task_action._save_requested_postpone_due", save)
+    result = handle_docflow_task_action(
+        _args(
+            "transfer",
+            step="Рассмотреть вопрос",
+            title="Согласовать перенос срока по задаче: Исполнить задачу №5",
+            due="2026-12-04T23:59",
+        )
+    )
+    assert saved == ["t-1:2026-12-04T23:59"]
+    assert sent == [{"id": "t-1", "button": 1, "comment": ""}]
+    assert result["kind"] == "postpone"
+    assert result["action"] == "transfer"
+
+
+def test_refuse_presses_second_button_without_changing_due(monkeypatch) -> None:
+    sent: list[dict[str, object]] = []
+    _http_monkeypatch(monkeypatch, sent)
+
+    def fail_save(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("отказ не меняет срок")
+
+    monkeypatch.setattr("app.services.docflow_task_action._save_requested_postpone_due", fail_save)
+    handle_docflow_task_action(
+        _args(
+            "refuse",
+            step="Рассмотреть вопрос",
+            title="Согласовать перенос срока по задаче",
+            comment="срок остаётся",
+        )
+    )
+    assert sent == [{"id": "t-1", "button": 2, "comment": "срок остаётся"}]
+
+
+def test_issues_solution_exposes_requested_new_due() -> None:
+    import xml.etree.ElementTree as ET
+
+    from app.services.docflow_task_action import _postpone_dates, _postpone_write
+    from app.tools.onec.dok_soap import DM_NS
+
+    tag = f"{{{DM_NS}}}"
+    process = ET.Element(f"{tag}objects")
+    ET.SubElement(process, f"{tag}dueDate").text = "2026-12-03T23:59:59"
+    ET.SubElement(process, f"{tag}newDueDate").text = "2026-12-04T23:59:59"
+    description = "Старый срок: 03.12.2026 23:59:59\nПрошу перенести срок исполнения по причине тест"
+    old_due, new_due, reason = _postpone_dates(process, description)
+    assert old_due == "2026-12-03T23:59:59"
+    assert new_due == "2026-12-04T23:59:59"
+    assert reason == "тест"
+    field, order = _postpone_write(process, "DMBusinessProcessIssuesSolution")
+    assert field == "newDueDate"
+    assert order[-1] == "newDueDate"
+
+
+def test_transfer_requires_new_due(monkeypatch) -> None:
+    sent: list[dict[str, object]] = []
+    _http_monkeypatch(monkeypatch, sent)
+    with pytest.raises(DocflowError, match="новый срок"):
+        handle_docflow_task_action(
+            _args("transfer", step="Согласовать", title="Согласовать перенос срока по задаче")
+        )
     assert sent == []

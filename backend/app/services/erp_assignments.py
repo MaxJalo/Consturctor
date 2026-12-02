@@ -1304,8 +1304,23 @@ def build_update_body(args: dict[str, Any]) -> dict[str, Any]:
     return body
 
 
+def raised_full_due(current: str, line_dues: list[str]) -> str:
+    """Срок поручения — самая поздняя дата мероприятия, если перенос уводит её дальше текущей.
+
+    Пустая строка значит, что «срок полного устранения нарушений» не меняется:
+    новый максимум не позже уже записанного срока.
+    """
+    latest = max((day for day in line_dues if day), default="")
+    header = (current or "")[:10]
+    if header.startswith("0001"):
+        header = ""
+    if latest and (not header or latest > header):
+        return latest
+    return ""
+
+
 def build_line_due_args(document: dict[str, Any], *, line_no: str, due: str) -> dict[str, Any]:
-    """Тело update_due: срок одной строки поручения, остальные строки как в карточке."""
+    """Тело update_due: срок одной строки и, если он стал самым поздним, срок всего поручения."""
     ref_key = str(document.get("Ref_Key") or "").strip()
     day = assignment_due_day(due)
     marker = str(line_no or "").strip()
@@ -1339,6 +1354,13 @@ def build_line_due_args(document: dict[str, Any], *, line_no: str, due: str) -> 
         args["lines"] = lines
     if marker in {"", "header"} or len(lines) <= 1:
         args["due"] = day
+    else:
+        raised = raised_full_due(
+            _due_prefix(document.get("СрокПолногоУстраненияНарушений")),
+            [str(item.get("due") or "") for item in lines],
+        )
+        if raised:
+            args["due"] = raised
     if not args.get("lines") and "due" not in args:
         raise AssignmentError("В поручении нечего обновлять")
     return args

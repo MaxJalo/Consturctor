@@ -21,6 +21,7 @@ KIND_CONFIRM = "confirm"
 KIND_CONSIDER = "consider"
 KIND_QUESTION = "question"
 KIND_RESOLUTION = "resolution"
+KIND_POSTPONE = "postpone"
 KIND_OTHER = "other"
 
 
@@ -49,6 +50,8 @@ ACTIONS: dict[str, DocflowAction] = {
     "consider": DocflowAction(EXECUTED_POSITIVE, "Рассмотрено"),
     "close_question": DocflowAction(EXECUTED_POSITIVE, "Вопрос закрыт"),
     "process": DocflowAction(EXECUTED_POSITIVE, "Резолюция обработана"),
+    "transfer": DocflowAction(EXECUTED_POSITIVE, "Срок перенесён"),
+    "refuse": DocflowAction(EXECUTED_NEGATIVE, "В переносе срока отказано", needs_comment=True),
     "done": DocflowAction(EXECUTED_POSITIVE, "Задача выполнена"),
 }
 
@@ -62,6 +65,7 @@ KIND_ACTIONS: dict[str, tuple[str, ...]] = {
     KIND_CONSIDER: ("consider",),
     KIND_QUESTION: ("close_question",),
     KIND_RESOLUTION: ("process",),
+    KIND_POSTPONE: ("transfer", "refuse"),
     KIND_OTHER: ("done",),
 }
 
@@ -69,8 +73,32 @@ KIND_ACTIONS: dict[str, tuple[str, ...]] = {
 LEGACY_ACTIONS = {"reject": "decline"}
 
 
-def docflow_task_kind(step: str, name: str = "") -> str:
+def _fold_kind(raw: str) -> str:
+    return " ".join(str(raw or "").lower().replace("ё", "е").split())
+
+
+def is_deadline_transfer(step: str, name: str = "", description: str = "") -> bool:
+    """Запрос переноса срока: «Перенести срок» / «Отказать в переносе», не «Закрыть вопрос».
+
+    В списке заголовок часто равен описанию («Старый срок… Прошу перенести срок…»),
+    а шаг процесса — «Рассмотреть вопрос». Ознакомление с уже решённым переносом сюда не входит.
+    """
+    text = _fold_kind(f"{step} {name} {description}")
+    if "ознаком" in text:
+        return False
+    if "перенос срока" in text and "соглас" in text:
+        return True
+    step_text = _fold_kind(step)
+    body = _fold_kind(f"{name} {description}")
+    asks = "прошу перенести срок" in body or "перенести срок исполнения" in body
+    review = "вопрос" in step_text or "рассмотр" in step_text
+    return asks and review
+
+
+def docflow_task_kind(step: str, name: str = "", description: str = "") -> str:
     """Шаг бизнес-процесса (businessProcessStep); имя задачи — запасной вариант."""
+    if is_deadline_transfer(step, name, description):
+        return KIND_POSTPONE
     for raw in (step, name):
         text = " ".join(str(raw or "").lower().replace("ё", "е").split())
         if not text:

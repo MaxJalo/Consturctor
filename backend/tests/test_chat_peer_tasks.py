@@ -329,7 +329,51 @@ def test_line_due_keeps_the_other_measure() -> None:
         due="2026-12-01",
     )
     assert args["action"] == "update_due"
-    assert "due" not in args
+    assert args["due"] == "2026-12-01"
     assert args["lines"][0]["due"] == "2026-11-01"
     assert args["lines"][1]["due"] == "2026-12-01"
     assert args["lines"][1]["text"] == "Вторая"
+
+
+def _two_measures(header: str) -> dict:
+    return {
+        "Ref_Key": REF,
+        "СрокПолногоУстраненияНарушений": header,
+        "Поручения": [
+            {
+                "LineNumber": "1",
+                "Мероприятие": "Первая",
+                "ОтветственноеЛицо_Key": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                "СрокИсполнения": "2026-12-03T23:59:59",
+            },
+            {
+                "LineNumber": "2",
+                "Мероприятие": "Вторая",
+                "ОтветственноеЛицо_Key": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+                "СрокИсполнения": "2026-12-10T23:59:59",
+            },
+        ],
+    }
+
+
+def test_transfer_before_latest_keeps_assignment_due() -> None:
+    args = build_line_due_args(_two_measures("2026-12-10T00:00:00"), line_no="1", due="2026-12-05")
+
+    assert "due" not in args
+    assert args["lines"][0]["due"] == "2026-12-05"
+    assert args["lines"][1]["due"] == "2026-12-10"
+
+
+def test_transfer_past_latest_raises_assignment_due() -> None:
+    args = build_line_due_args(_two_measures("2026-12-10T00:00:00"), line_no="1", due="2026-12-12")
+
+    assert args["due"] == "2026-12-12"
+    assert args["lines"][0]["due"] == "2026-12-12"
+    assert args["lines"][1]["due"] == "2026-12-10"
+
+
+def test_transfer_does_not_shorten_a_later_assignment_due() -> None:
+    args = build_line_due_args(_two_measures("2026-12-20T00:00:00"), line_no="1", due="2026-12-15")
+
+    assert "due" not in args
+    assert args["lines"][0]["due"] == "2026-12-15"

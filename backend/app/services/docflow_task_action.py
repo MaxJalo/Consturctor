@@ -295,6 +295,16 @@ def _complete_docflow_task(
         return _return_for_rework(
             args, user=user, password=password, comment=comment, kind=kind, author_user_id=author_user_id
         )
+    if resolved == "transfer":
+        from app.tools.onec.dok_create import parse_due
+
+        try:
+            due = parse_due(str(args.get("due") or args.get("new_due") or "").strip())
+        except ValueError as exc:
+            raise DocflowError(str(exc)) from exc
+        if due is None:
+            raise DocflowError("Укажите новый срок")
+        _save_requested_postpone_due(user, password, task_id, due)
     button = action_button(kind, resolved)
     actual = str(args.get("actual_performer") or args.get("factual_performer") or "").strip()
 
@@ -364,6 +374,13 @@ def handle_docflow_task_action(
         if not user or not password:
             raise DocflowError("Нужны учётные данные сеанса 1С (ФИО и пароль)")
         return _close_without_report(args, user=user, password=password)
+    if action == "postpone_card":
+        user, password = _session_credentials(args)
+        if not password:
+            user = user or actor_fio.strip()
+        if not user or not password:
+            raise DocflowError("Нужны учётные данные сеанса 1С (ФИО и пароль)")
+        return _postpone_card(task_id, user=user, password=password)
     if action not in {"retrieve", "web_url"}:
         if action not in ACTIONS and action not in {"close", "reject"}:
             raise DocflowError(f"Неизвестное действие: {action}. Доступно: {_ACTION_NAMES}")
@@ -417,6 +434,131 @@ def handle_docflow_rework(
     return _return_for_rework(
         args, user=user, password=password, comment=comment, kind=kind, author_user_id=actor_user_id
     )
+
+
+_OLD_DUE_RE = re.compile(
+    r"старый срок:\s*(\d{2}\.\d{2}\.\d{4}(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?)",
+    re.IGNORECASE,
+)
+_REASON_RE = re.compile(r"по причине\s+(.+)", re.IGNORECASE)
+
+
+def _due_text(raw: str) -> str:
+    text = " ".join(str(raw or "").split())
+    if not text or text.startswith("0001-01-01"):
+        return ""
+    return text
+
+
+def _child_names(node: Any) -> list[str]:
+    return [str(child.tag).split("}")[-1] for child in list(node)]
+
+
+def _postpone_dates(process: Any, description: str) -> tuple[str, str, str]:
+    """Старый срок, запрошенный новый срок и причина.
+
+    Согласование переноса в этой базе — процесс «Решение вопросов».
+    Запрошенная дата лежит в newDueDate, а не в TD_NewDateExecution.
+    """
+    from app.tools.onec.dok_soap import xml_text
+
+    requested = _due_text(xml_text(process, "m:newDueDate"))
+    new_due = requested or _due_text(xml_text(process, "m:TD_NewDateExecution"))
+    old_due = _due_text(xml_text(process, "m:TD_OldDateExecution"))
+    if not old_due and requested:
+        old_due = _due_text(xml_text(process, "m:dueDate"))
+    reason = " ".join(xml_text(process, "m:TD_ReasonForPostponement").split())
+    if not old_due:
+        found = _OLD_DUE_RE.search(description)
+        old_due = found.group(1) if found else ""
+    if not reason:
+        found = _REASON_RE.search(description)
+        reason = found.group(1).strip() if found else ""
+    return old_due, new_due, reason
+
+
+def _postpone_write(process: Any, process_type: str) -> tuple[str, list[str]]:
+    """Куда записать срок, который согласующий поправил на карточке."""
+    names = _child_names(process)
+    if "newDueDate" in names or process_type == "DMBusinessProcessIssuesSolution":
+        if "newDueDate" not in names:
+            names.append("newDueDate")
+        return "newDueDate", names
+    from app.tools.onec.dok_create import PROCESS_FIELD_ORDER
+
+    order = PROCESS_FIELD_ORDER.get(process_type) or PROCESS_FIELD_ORDER["DMBusinessProcessConsideration"]
+    return "TD_NewDateExecution", order
+
+
+def _retrieve_process(config: Any, process_id: str, process_type: str) -> Any:
+    from app.tools.onec.dok_soap import NS, execute_dm
+
+    root = execute_dm(
+        config,
+        '<dm:request xsi:type="dm:DMRetrieveRequest">'
+        "<dm:objectIds>"
+        f"<dm:id>{process_id}</dm:id>"
+        f"<dm:type>{process_type}</dm:type>"
+        "</dm:objectIds>"
+        "</dm:request>",
+        timeout=float(config.timeout),
+    )
+    process = root.find(".//m:objects", NS)
+    if process is None:
+        raise DocflowError("Документооборот не вернул процесс переноса срока")
+    return process
+
+
+def _process_of_task(config: Any, task_id: str) -> tuple[Any, Any, str]:
+    from app.tools.onec.dok_rework import business_process_ref
+    from app.tools.onec.dok_soap import _retrieve_task_node
+
+    if not task_id:
+        raise DocflowError("Нужен UID задачи")
+    task = _retrieve_task_node(config, task_id, timeout=float(config.timeout))
+    process_id, process_type = business_process_ref(task)
+    if not process_id:
+        raise DocflowError("У запроса на перенос нет бизнес-процесса")
+    return task, _retrieve_process(config, process_id, process_type), process_type
+
+
+def _postpone_card(task_id: str, *, user: str, password: str) -> dict[str, Any]:
+    """Старый и новый срок формы «Согласовать перенос срока»."""
+    from app.tools.onec.dok_soap import load_config, xml_text
+
+    config = load_config(username=user, password=password, require_user=True)
+    task, process, _process_type = _process_of_task(config, task_id)
+    description = xml_text(task, "m:description")
+    old_due, new_due, reason = _postpone_dates(process, description)
+    return {
+        "ok": True,
+        "task_id": task_id,
+        "description": description.strip(),
+        "reason": reason,
+        "old_due": old_due,
+        "new_due": new_due,
+    }
+
+
+def _save_requested_postpone_due(user: str, password: str, task_id: str, due: Any) -> None:
+    """Записать новый срок в процесс до нажатия «Перенести срок», если его поправили."""
+    from app.tools.onec.dok_create import set_child, soap_datetime
+    from app.tools.onec.dok_soap import _object_xml, execute_dm, load_config
+
+    config = load_config(username=user, password=password, require_user=True)
+    _task, process, process_type = _process_of_task(config, task_id)
+    field, order = _postpone_write(process, process_type)
+    set_child(process, field, order, soap_datetime(due))
+    try:
+        execute_dm(
+            config,
+            '<dm:request xsi:type="dm:DMUpdateRequest">'
+            f"{_object_xml(process)}"
+            "</dm:request>",
+            timeout=float(config.timeout),
+        )
+    except RuntimeError as exc:
+        raise DocflowError(f"Документооборот не записал новый срок. {exc}") from exc
 
 
 def stub_docflow_rework(args: dict[str, Any], **_: Any) -> dict[str, Any]:
