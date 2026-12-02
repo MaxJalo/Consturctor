@@ -203,6 +203,10 @@ def enrich_check_tasks(
             task["executor_name"] = found["executor"]
         if found["comment"]:
             task["executor_comment"] = found["comment"]
+        # Постановка проверяемой задачи: в списке она идёт после документа и номера.
+        subject = str(found.get("subject") or "").strip()
+        if subject:
+            task["statement"] = subject
         task["check_context"] = "ready"
     logger.info(
         "check context: %s задач, %s документов, %.1f с",

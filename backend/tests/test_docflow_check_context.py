@@ -118,5 +118,6 @@ def test_enrich_puts_subject_and_executor_on_open_checks_only():
     assert execute_row["title"] == "Подать заявление"
     assert "executor_name" not in execute_row
     assert check_row["title"] == "Служебная записка"
+    assert check_row["statement"] == "Подать заявление в ИФНС"
     assert check_row["executor_name"] == "Иванова Мария Сергеевна"
     assert check_row["executor_comment"] == "сделано"
