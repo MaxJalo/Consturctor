@@ -1811,8 +1811,29 @@ def create_document(
             basis=_basis_arg(args.get("basis")),
             post=post,
         )
-        data = _post_document(client, kind, body)
-        created = {"ref_key": str(data.get("Ref_Key") or ""), "number": str(data.get("Number") or data.get("Code") or ""), "body": body}
+        shared = ""
+        if kind_id == "assignment":
+            from app.services.assignment_task_dispatch import (
+                release_shared_assignment_document,
+                share_assignment_document,
+            )
+
+            shared = share_assignment_document(body, actor_fio=actor_fio, args=args)
+            if shared:
+                body["Ref_Key"] = shared
+        try:
+            data = _post_document(client, kind, body)
+        except Exception:
+            if shared:
+                release_shared_assignment_document(shared, actor_fio=actor_fio, args=args)
+            raise
+        created = {
+            "ref_key": str(data.get("Ref_Key") or ""),
+            "number": str(data.get("Number") or data.get("Code") or ""),
+            "body": body,
+            "shared_document": shared,
+            "date": str(data.get("Date") or body.get("Date") or ""),
+        }
     ref_key = created["ref_key"]
     number = created["number"]
     title = kind["title"]
@@ -1828,8 +1849,18 @@ def create_document(
         from app.services.assignment_task_dispatch import (
             dispatch_assignment_tasks,
             release_assignment_task_cache,
+            settle_shared_assignment_document,
         )
 
+        settle_shared_assignment_document(
+            str(created.get("shared_document") or ""),
+            actual_ref=ref_key,
+            number=number,
+            topic=str(written.get("ОЧем") or ""),
+            when=str(created.get("date") or ""),
+            actor_fio=actor_fio,
+            args=args,
+        )
         dispatched = dispatch_assignment_tasks(
             written,
             ref_key=ref_key,

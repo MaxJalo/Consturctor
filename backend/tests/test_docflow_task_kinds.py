@@ -178,6 +178,106 @@ def test_issues_solution_exposes_requested_new_due() -> None:
     assert order[-1] == "newDueDate"
 
 
+def test_approved_postpone_writes_due_onto_source_task(monkeypatch) -> None:
+    import xml.etree.ElementTree as ET
+    from datetime import datetime
+
+    from app.services.docflow_task_action import _write_postponed_task_due
+    from app.tools.onec.dok_soap import DM_NS
+
+    tag = f"{{{DM_NS}}}"
+    process = ET.Element(f"{tag}objects")
+    issue = ET.SubElement(process, f"{tag}issueTask")
+    object_id = ET.SubElement(issue, f"{tag}objectID")
+    ET.SubElement(object_id, f"{tag}id").text = "task-5"
+    seen: dict[str, object] = {}
+
+    def fake_shift(_config: object, task_id: str, due: datetime, *, timeout: float) -> None:
+        seen["task_id"] = task_id
+        seen["due"] = due
+        seen["timeout"] = timeout
+
+    monkeypatch.setattr("app.tools.onec.dok_rework.shift_open_task_due", fake_shift)
+    due = datetime(2026, 12, 4, 23, 59, 59)
+    _write_postponed_task_due(type("Cfg", (), {"timeout": 30})(), process, due)
+    assert seen == {"task_id": "task-5", "due": due, "timeout": 30.0}
+
+
+def test_assignment_shift_due_writes_task_and_line(monkeypatch) -> None:
+    from app.services.docflow_task_action import _shift_assignment_due
+
+    seen: dict[str, str] = {}
+
+    def fake_shift(_config: object, task_id: str, due: object, *, timeout: float) -> None:
+        seen["task"] = task_id
+        seen["task_due"] = due.strftime("%Y-%m-%d")
+        seen["timeout"] = str(timeout)
+
+    def fake_line(*, ref_key: str, line_no: str, due: str) -> dict[str, str]:
+        seen["ref"] = ref_key
+        seen["line"] = line_no
+        seen["line_due"] = due
+        return {"ok": "1"}
+
+    monkeypatch.setattr("app.services.docflow_task_action.docflow_soap_ready", lambda: True)
+    monkeypatch.setattr(
+        "app.services.docflow_task_action.load_config",
+        lambda **_kwargs: type("Cfg", (), {"timeout": 40})(),
+    )
+    monkeypatch.setattr("app.tools.onec.dok_rework.shift_open_task_due", fake_shift)
+    monkeypatch.setattr("app.services.erp_assignments.shift_assignment_line_due", fake_line)
+    result = _shift_assignment_due(
+        {"task_id": "exec-1", "due": "2026-12-10", "assignment_id": "assign-1", "line": "2"},
+        user="Автор",
+        password="secret",
+    )
+    assert result["ok"] is True
+    assert result["closed"] is False
+    assert seen == {
+        "task": "exec-1",
+        "task_due": "2026-12-10",
+        "timeout": "40.0",
+        "ref": "assign-1",
+        "line": "2",
+        "line_due": "2026-12-10",
+    }
+
+
+def test_approved_postpone_updates_protocol_register(monkeypatch) -> None:
+    from datetime import datetime
+
+    from app.services.docflow_task_action import _sync_protocol_due
+
+    seen: dict[str, str] = {}
+
+    def fake_retrieve(_config: object, _task_id: str, *, timeout: float) -> object:
+        return object()
+
+    def fake_ref(_task: object) -> tuple[str, str]:
+        return "process-1", "DMBusinessProcessPerformance"
+
+    def fake_get(_args: dict[str, object]) -> dict[str, object]:
+        return {
+            "value": [
+                {"Протокол": "protocol-1", "ИдентификаторЗадачи": "line-5"},
+            ]
+        }
+
+    def fake_shift(*, ref_key: str, marker: str, due: str) -> dict[str, str]:
+        seen["ref"] = ref_key
+        seen["marker"] = marker
+        seen["due"] = due
+        return {"id": marker, "due": due[:10]}
+
+    monkeypatch.setattr("app.tools.onec.dok_soap._retrieve_task_node", fake_retrieve)
+    monkeypatch.setattr("app.tools.onec.dok_rework.business_process_ref", fake_ref)
+    monkeypatch.setattr("app.services.meeting_protocol_write._odata_get", fake_get)
+    monkeypatch.setattr("app.services.meeting_protocol_write.shift_protocol_task_due", fake_shift)
+    monkeypatch.setattr("app.services.meeting_protocol_write._rows", lambda payload: payload["value"])
+    _sync_protocol_due(type("Cfg", (), {"timeout": 15})(), "task-5", datetime(2026, 12, 4, 23, 59, 59))
+    assert seen == {"ref": "protocol-1", "marker": "line-5", "due": "2026-12-04T23:59:59"}
+
+
 def test_transfer_requires_new_due(monkeypatch) -> None:
     sent: list[dict[str, object]] = []
     _http_monkeypatch(monkeypatch, sent)

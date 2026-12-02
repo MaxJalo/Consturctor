@@ -272,6 +272,75 @@ def test_launch_measure_targets_the_assignment_document(monkeypatch: pytest.Monk
     assert seen["node"] is node
 
 
+SHARED = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
+
+
+def test_share_creates_the_document_before_the_assignment(monkeypatch: pytest.MonkeyPatch) -> None:
+    created: dict = {}
+
+    def create(_config, **kwargs):
+        created.update(kwargs)
+        return {"id": SHARED}
+
+    monkeypatch.setattr(dispatch, "_open_config", lambda args, actor: object())
+    monkeypatch.setattr("app.tools.onec.dok_create.create_internal_document", create)
+    document_id = dispatch.share_assignment_document(
+        _body(),
+        actor_fio=CUSTOMER_FIO,
+        args={"password": "secret"},
+    )
+    assert document_id == SHARED
+    assert created["title"] == "Подготовить справку"
+    assert "reg_number" not in created
+
+
+def test_share_skips_probe_and_session_without_password() -> None:
+    body = _body()
+    body["ОЧем"] = "CONSTRUCTOR_PROBE 1"
+    assert dispatch.share_assignment_document(body, actor_fio=CUSTOMER_FIO, args={"password": "secret"}) == ""
+    assert dispatch.share_assignment_document(_body(), actor_fio=CUSTOMER_FIO, args={}) == ""
+
+
+def test_settle_signs_the_card_with_the_assignment_number(monkeypatch: pytest.MonkeyPatch) -> None:
+    renamed: dict = {}
+
+    def rename(_config, document_id, *, title, reg_number, timeout):
+        renamed.update(document_id=document_id, title=title, reg_number=reg_number)
+
+    monkeypatch.setattr(dispatch, "_open_config", lambda args, actor: object())
+    monkeypatch.setattr("app.tools.onec.dok_create.rename_internal_document", rename)
+    dispatch.settle_shared_assignment_document(
+        SHARED,
+        actual_ref=SHARED,
+        number="АСТ00-00140",
+        topic="Подготовить справку",
+        when="2026-12-02T11:40:00",
+        actor_fio=CUSTOMER_FIO,
+        args={"password": "secret"},
+    )
+    assert renamed["document_id"] == SHARED
+    assert renamed["reg_number"] == "АСТ00-00140"
+    assert renamed["title"] == "Поручения (ТД) АСТ00-00140 от 02.12.2026 11:40:00"
+
+
+def test_settle_discards_a_card_the_assignment_did_not_keep(monkeypatch: pytest.MonkeyPatch) -> None:
+    discarded: list[str] = []
+    monkeypatch.setattr(dispatch, "_open_config", lambda args, actor: object())
+    monkeypatch.setattr(
+        "app.tools.onec.dok_create.discard_internal_document",
+        lambda _config, document_id, *, timeout: discarded.append(document_id),
+    )
+    dispatch.settle_shared_assignment_document(
+        SHARED,
+        actual_ref=REF,
+        number="АСТ00-00140",
+        topic="Подготовить справку",
+        actor_fio=CUSTOMER_FIO,
+        args={"password": "secret"},
+    )
+    assert discarded == [SHARED]
+
+
 def test_release_drops_cached_absence() -> None:
     remember_execution_task(REF, EXECUTOR_FIO, "")
     dispatch.release_assignment_task_cache(REF)

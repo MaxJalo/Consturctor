@@ -20,6 +20,7 @@ from xml.etree import ElementTree as ET
 from app.tools.onec.dok_create import (
     PROCESS_FIELD_ORDER,
     _PARTICIPANT_ORDER,
+    mark_exact_due,
     set_child,
     soap_datetime,
 )
@@ -129,24 +130,6 @@ def apply_checkup_return(checkup: ET.Element, due: datetime, *, comment: str = "
         set_child(result, "checkComment", _CHECK_RESULT_ORDER, note)
 
 
-def _zero_relative_due(node: ET.Element) -> None:
-    """«Точный срок» не должен остаться длительностью в днях: маршрут тогда не копирует дату."""
-    for name in ("dueDateDays", "dueDateHours", "dueDateMinutes"):
-        found = node.find(f"m:{name}", NS)
-        if found is not None:
-            found.text = "0"
-
-
-def _exact_due_option(node: ET.Element) -> None:
-    option = node.find("m:dueDateSpecificationOption", NS)
-    if option is None:
-        return
-    name = option.find("m:name", NS)
-    if name is None:
-        name = ET.SubElement(option, f"{{{DM_NS}}}name")
-    name.text = "Точный срок"
-
-
 def apply_task_due(task: ET.Element, due: datetime) -> None:
     """Срок карточки «Исполнить». Пустая дата 1С — 0001-01-01, её колонка «Срок» не показывает."""
     node = task.find("m:dueDate", NS)
@@ -163,8 +146,7 @@ def shift_performer_due(performer: ET.Element, due: datetime) -> None:
     text = soap_datetime(due)
     set_child(performer, "personalDueDate", _PARTICIPANT_ORDER, text)
     set_child(performer, "dueDate", _PARTICIPANT_ORDER, text)
-    _zero_relative_due(performer)
-    _exact_due_option(performer)
+    mark_exact_due(performer)
 
 
 def _select_performer(process: ET.Element, execute_task: ET.Element) -> ET.Element:
@@ -234,10 +216,8 @@ def shift_open_task_due(config: DokConfig, task_id: str, due: datetime, *, timeo
     source = _retrieve_task_node(config, task_id, timeout=timeout)
     if xml_text(source, "m:executed") == "true":
         raise ReworkError("Задача уже закрыта, срок не меняется")
-    due_node = source.find("m:dueDate", NS)
-    if due_node is None:
-        raise ReworkError("У задачи нет срока")
-    due_node.text = soap_datetime(due)
+    # Пустая дата 1С — 0001-01-01, иногда ещё и xsi:nil. Без снятия nil колонка «Срок» её не показывает.
+    apply_task_due(source, due)
     _update_task_with_retry(config, source, timeout=timeout)
     _shift_process_due(config, source, due=due, timeout=timeout)
 

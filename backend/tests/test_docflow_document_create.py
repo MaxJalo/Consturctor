@@ -674,6 +674,85 @@ def test_assignment_create_notifies_participants(fake: FakeClient, monkeypatch: 
     assert seen["number"]
 
 
+def test_assignment_create_writes_the_document_id(fake: FakeClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    shared = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
+    monkeypatch.setattr(dc, "ensure_probe", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "app.services.assignment_task_dispatch.share_assignment_document",
+        lambda body, *, actor_fio, args: shared,
+    )
+    settled: dict = {}
+
+    def settle(document_id, **kwargs):
+        settled["id"] = document_id
+        settled.update(kwargs)
+
+    monkeypatch.setattr("app.services.assignment_task_dispatch.settle_shared_assignment_document", settle)
+    monkeypatch.setattr("app.services.assignment_notifications.notify_assignment_created", lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        "app.services.assignment_task_dispatch.dispatch_assignment_tasks",
+        lambda *args, **kwargs: {"sent": [], "failed": [], "summary": "", "execution": []},
+    )
+
+    def post(entity: str, body: dict[str, Any]) -> dict[str, Any]:
+        fake.posted.append(body)
+        key = str(body.get("Ref_Key") or CREATED)
+        row = {**body, "Ref_Key": key, "Number": body.get("Number") or "АСТ00-00001"}
+        return row
+
+    monkeypatch.setattr(fake, "post", post)
+    result = dc.create_document(
+        "assignment",
+        {
+            "password": "secret",
+            "values": {
+                "Организация_Key": ORG,
+                "ОЧем": "Подготовить справку",
+                "СрокПолногоУстраненияНарушений": "2026-04-01",
+            },
+        },
+        actor_fio="Жалыбин Максим Дмитриевич",
+    )
+    assert fake.posted[-1]["Ref_Key"] == shared
+    assert result["ref_key"] == shared
+    assert settled["id"] == shared
+    assert settled["actual_ref"] == shared
+    assert settled["number"].startswith("АСТ00-")
+
+
+def test_assignment_create_drops_the_document_when_erp_rejects(
+    fake: FakeClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
+    monkeypatch.setattr(dc, "ensure_probe", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "app.services.assignment_task_dispatch.share_assignment_document",
+        lambda body, *, actor_fio, args: shared,
+    )
+    released: list[str] = []
+    monkeypatch.setattr(
+        "app.services.assignment_task_dispatch.release_shared_assignment_document",
+        lambda document_id, **kwargs: released.append(document_id),
+    )
+    def reject(client, kind, body):
+        raise dc.DocumentCreateError("занят")
+
+    monkeypatch.setattr(dc, "_post_document", reject)
+    with pytest.raises(dc.DocumentCreateError):
+        dc.create_document(
+            "assignment",
+            {
+                "values": {
+                    "Организация_Key": ORG,
+                    "ОЧем": "Подготовить справку",
+                    "СрокПолногоУстраненияНарушений": "2026-04-01",
+                }
+            },
+            actor_fio="Жалыбин Максим Дмитриевич",
+        )
+    assert released == [shared]
+
+
 def test_assignment_gets_default_event_row(fake: FakeClient) -> None:
     body = dc.build_body(
         "assignment",

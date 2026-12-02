@@ -33,7 +33,7 @@ from app.tools.onec.dok_soap import (
 
 logger = logging.getLogger(__name__)
 
-_ACTION_NAMES = ", ".join(["retrieve", "web_url", "close", "close_without_report", *ACTIONS])
+_ACTION_NAMES = ", ".join(["retrieve", "web_url", "close", "close_without_report", "shift_due", *ACTIONS])
 
 
 def _session_credentials(args: dict[str, Any]) -> tuple[str, str]:
@@ -374,6 +374,11 @@ def handle_docflow_task_action(
         if not user or not password:
             raise DocflowError("Нужны учётные данные сеанса 1С (ФИО и пароль)")
         return _close_without_report(args, user=user, password=password)
+    if action == "shift_due":
+        user, password = _session_credentials(args)
+        if not user or not password:
+            raise DocflowError("Нужны учётные данные сеанса 1С (ФИО и пароль)")
+        return _shift_assignment_due(args, user=user, password=password)
     if action == "postpone_card":
         user, password = _session_credentials(args)
         if not password:
@@ -540,6 +545,97 @@ def _postpone_card(task_id: str, *, user: str, password: str) -> dict[str, Any]:
     }
 
 
+def _shift_assignment_due(args: dict[str, Any], *, user: str, password: str) -> dict[str, Any]:
+    """Автор переносит срок открытой задачи исполнителя и строки поручения."""
+    from app.services.erp_assignments import AssignmentError, shift_assignment_line_due
+    from app.tools.onec.dok_create import parse_due
+    from app.tools.onec.dok_rework import ReworkError, shift_open_task_due
+
+    task_id = str(args.get("task_id") or "").strip()
+    if not task_id:
+        raise DocflowError("Нет задачи исполнителя")
+    due = parse_due(str(args.get("due") or ""))
+    if due is None:
+        raise DocflowError("Укажите новый срок")
+    if not docflow_soap_ready():
+        raise DocflowError("SOAP документооборота не настроен (DOK_HTTP_*)")
+    config = load_config(username=user, password=password, require_user=True)
+    try:
+        shift_open_task_due(config, task_id, due, timeout=float(config.timeout or 60))
+    except ReworkError as exc:
+        raise DocflowError(str(exc)) from exc
+    warning = ""
+    ref = str(args.get("assignment_id") or "").strip()
+    line = str(args.get("line") or "").strip()
+    if ref and line:
+        try:
+            shift_assignment_line_due(ref_key=ref, line_no=line, due=due.strftime("%Y-%m-%d"))
+        except AssignmentError as exc:
+            warning = str(exc)
+        except Exception as exc:  # noqa: BLE001 — срок в задаче уже записан
+            warning = str(exc) or "Строка поручения не приняла новый срок"
+    shown = due.strftime("%d.%m.%Y")
+    summary = f"Срок исполнителя перенесён на {shown}"
+    if warning:
+        summary = f"{summary}. В карточке поручения срок не изменился: {warning}"
+    return {
+        "ok": True,
+        "closed": False,
+        "summary": summary,
+        "due": due.strftime("%Y-%m-%d"),
+        "task_id": task_id,
+        "warning": warning,
+    }
+
+
+def _write_postponed_task_due(config: Any, process: Any, due: Any) -> None:
+    """Кнопка «Перенести срок» закрывает рассмотрение, но срок в «Исполнить» не копирует."""
+    from app.tools.onec.dok_rework import ReworkError, shift_open_task_due
+    from app.tools.onec.dok_soap import xml_text
+
+    task_id = xml_text(process, "m:issueTask/m:objectID/m:id")
+    if not task_id:
+        raise DocflowError("У переноса срока нет задачи, которой меняют срок")
+    try:
+        shift_open_task_due(config, task_id, due, timeout=float(config.timeout))
+    except ReworkError as exc:
+        raise DocflowError(f"Документооборот не записал срок в задачу исполнителя. {exc}") from exc
+    try:
+        _sync_protocol_due(config, task_id, due)
+    except Exception as exc:  # noqa: BLE001 — срок в задаче уже записан
+        logger.warning("Срок пункта протокола не обновлён: %s", exc)
+
+
+def _sync_protocol_due(config: Any, task_id: str, due: Any) -> None:
+    """Строка «Поставленные задачи» читается из регистра, не из карточки ДО."""
+    from urllib.parse import quote
+
+    from app.services.meeting_protocol_write import (
+        TASK_REGISTER,
+        _odata_get,
+        _rows,
+        shift_protocol_task_due,
+    )
+    from app.tools.onec.dok_rework import business_process_ref
+    from app.tools.onec.dok_soap import _retrieve_task_node
+
+    task = _retrieve_task_node(config, task_id, timeout=float(config.timeout))
+    process_id, _process_type = business_process_ref(task)
+    if not process_id:
+        return
+    path = (
+        f"{TASK_REGISTER}?$format=json&$top=5"
+        f"&$filter={quote(f"ПроцессID eq guid'{process_id}'", safe="=,'")}"
+    )
+    rows = _rows(_odata_get({"entity": TASK_REGISTER, "path": path, "top": 5, "resolve_navigation": False}))
+    stamp = due.strftime("%Y-%m-%dT%H:%M:%S") if hasattr(due, "strftime") else str(due)
+    for row in rows:
+        ref = str(row.get("Протокол") or "").strip()
+        marker = str(row.get("ИдентификаторЗадачи") or "").strip()
+        if ref and marker:
+            shift_protocol_task_due(ref_key=ref, marker=marker, due=stamp)
+
+
 def _save_requested_postpone_due(user: str, password: str, task_id: str, due: Any) -> None:
     """Записать новый срок в процесс до нажатия «Перенести срок», если его поправили."""
     from app.tools.onec.dok_create import set_child, soap_datetime
@@ -559,6 +655,7 @@ def _save_requested_postpone_due(user: str, password: str, task_id: str, due: An
         )
     except RuntimeError as exc:
         raise DocflowError(f"Документооборот не записал новый срок. {exc}") from exc
+    _write_postponed_task_due(config, process, due)
 
 
 def stub_docflow_rework(args: dict[str, Any], **_: Any) -> dict[str, Any]:

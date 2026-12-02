@@ -194,6 +194,39 @@ def _insert_ordered(node: ET.Element, child: ET.Element, order: list[str]) -> No
     node.append(child)
 
 
+def mark_exact_due(node: ET.Element) -> None:
+    """Вариант срока «Точный срок»: маршрут копирует дату в задачу исполнителя."""
+    option = node.find("m:dueDateSpecificationOption", NS)
+    if option is None:
+        option = ET.Element(_tag("dueDateSpecificationOption"))
+        _insert_ordered(node, option, _PARTICIPANT_ORDER)
+    name = option.find("m:name", NS)
+    if name is None:
+        name = ET.Element(_tag("name"))
+        option.insert(0, name)
+    name.text = "Точный срок"
+    object_id = option.find("m:objectID", NS)
+    if object_id is None:
+        object_id = ET.SubElement(option, _tag("objectID"))
+    ident = object_id.find("m:id", NS)
+    if ident is None:
+        ident = ET.Element(_tag("id"))
+        object_id.insert(0, ident)
+    ident.text = "ТочныйСрок"
+    presentation = object_id.find("m:presentation", NS)
+    if presentation is None:
+        presentation = ET.SubElement(object_id, _tag("presentation"))
+    presentation.text = "Точный срок"
+    kind = object_id.find("m:type", NS)
+    if kind is None:
+        kind = ET.SubElement(object_id, _tag("type"))
+    kind.text = "DMDueDateSpecificationOption"
+    for field in ("dueDateDays", "dueDateHours", "dueDateMinutes"):
+        found = node.find(f"m:{field}", NS)
+        if found is not None:
+            found.text = "0"
+
+
 def performance_participant(
     user: dict[str, str],
     *,
@@ -217,6 +250,9 @@ def performance_participant(
     personal_due = set_child(node, "personalDueDate", _PARTICIPANT_ORDER, due_text)
     if due:
         set_child(node, "dueDate", _PARTICIPANT_ORDER, due_text)
+        # Образец процесса часто «Относительный срок». Без «Точный срок» ДО не копирует
+        # дату в задачу, и у исполнителя в колонке «Срок» остаётся пустая дата 0001-01-01.
+        mark_exact_due(node)
     else:
         personal_due.set(_XSI_NIL, "true")
     set_child(node, "personalDescription", _PARTICIPANT_ORDER, note)
@@ -872,9 +908,63 @@ def create_internal_document(
     return {"id": doc_id, "type": xml_text(obj, "m:objectID/m:type") or "DMInternalDocument", "name": xml_text(obj, "m:name") or heading}
 
 
+def _internal_document(config: DokConfig, document_id: str, timeout: float) -> ET.Element:
+    root = execute_dm(
+        config,
+        '<dm:request xsi:type="dm:DMRetrieveRequest">'
+        "<dm:objectIds>"
+        f"<dm:id>{xml_escape(document_id.strip())}</dm:id>"
+        "<dm:type>DMInternalDocument</dm:type>"
+        "</dm:objectIds>"
+        "</dm:request>",
+        timeout=timeout,
+    )
+    node = root.find(".//m:objects", NS)
+    if node is None:
+        raise RuntimeError("Документооборот не вернул внутренний документ")
+    return node
+
+
+def _update_document(config: DokConfig, node: ET.Element, timeout: float) -> None:
+    execute_dm(
+        config,
+        '<dm:request xsi:type="dm:DMUpdateRequest">'
+        f"{_object_xml(node)}"
+        "</dm:request>",
+        timeout=timeout,
+    )
+
+
+def rename_internal_document(
+    config: DokConfig,
+    document_id: str,
+    *,
+    title: str,
+    reg_number: str,
+    timeout: float,
+) -> None:
+    """Номер поручения появляется только после записи в ERP — им подписываем уже созданную карточку."""
+    node = _internal_document(config, document_id, timeout)
+    heading = title.strip()[:150] or "Поручение"
+    _ensure_text(node, "name", heading, before="objectID")
+    _ensure_text(node, "title", heading, before="organizationEnabled")
+    number = reg_number.strip()
+    if number:
+        _ensure_text(node, "regNumber", number, before="status")
+    _update_document(config, node, timeout)
+
+
+def discard_internal_document(config: DokConfig, document_id: str, *, timeout: float) -> None:
+    """Карточка, под которую ERP не записала поручение, не должна оставаться в списке."""
+    node = _internal_document(config, document_id, timeout)
+    _ensure_text(node, "deletionMark", "true", before="titleBlockedByTemplate")
+    _update_document(config, node, timeout)
+
+
 __all__ = [
     "PROCESS_FIELD_ORDER",
     "create_internal_document",
+    "discard_internal_document",
     "fill_process",
     "find_internal_document",
     "link_assignment_document",
@@ -883,6 +973,7 @@ __all__ = [
     "list_internal_document_types",
     "new_business_process",
     "process_target_missing",
+    "rename_internal_document",
     "parse_due",
     "response_object",
     "sample_performer",

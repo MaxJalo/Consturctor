@@ -103,6 +103,33 @@ def test_performer_template_keeps_structure_and_drops_old_task() -> None:
     assert node.find(f"{{{DM}}}personalDueDate").get(f"{{{XSI}}}nil") == "true"
 
 
+def test_performer_due_switches_relative_option_to_exact_date() -> None:
+    template = ET.fromstring(
+        f'<m:performers xmlns:m="{DM}">'
+        "<m:dueDateSpecificationOption>"
+        "<m:name>Относительный срок</m:name>"
+        "<m:objectID><m:id>ОтносительныйСрок</m:id>"
+        "<m:presentation>Относительный срок</m:presentation>"
+        "<m:type>DMDueDateSpecificationOption</m:type></m:objectID>"
+        "</m:dueDateSpecificationOption>"
+        "<m:dueDateDays>3</m:dueDateDays>"
+        "</m:performers>"
+    )
+    node = dok_create.performance_participant(
+        COLLEAGUE,
+        due=datetime(2026, 12, 7, 23, 59, 59),
+        note="",
+        task_name="Задача 2",
+        responsible=False,
+        template=template,
+    )
+    assert node.findtext(f"{{{DM}}}dueDate") == "2026-12-07T23:59:59"
+    assert node.findtext(f"{{{DM}}}personalDueDate") == "2026-12-07T23:59:59"
+    assert node.findtext(f"{{{DM}}}dueDateSpecificationOption/{{{DM}}}name") == "Точный срок"
+    assert node.findtext(f"{{{DM}}}dueDateSpecificationOption/{{{DM}}}objectID/{{{DM}}}id") == "ТочныйСрок"
+    assert node.findtext(f"{{{DM}}}dueDateDays") is None
+
+
 def test_launch_request_wraps_process_with_type(monkeypatch) -> None:
     sent: list[str] = []
 

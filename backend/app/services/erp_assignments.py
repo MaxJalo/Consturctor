@@ -1523,13 +1523,33 @@ def handle_assignments_write(
             actor_fio=actor_fio,
             actor_onec_ref=actor_onec_ref,
         )
-        result = _odata_post({"entity": ASSIGNMENT_ENTITY, "body": body})
-        data = result.get("data") if isinstance(result.get("data"), dict) else {}
-        number = str(data.get("Number") or result.get("number") or "")
-        document_key = str(data.get("Ref_Key") or result.get("erp_document_id") or "")
         from app.services.assignment_task_dispatch import (
             dispatch_assignment_tasks,
             release_assignment_task_cache,
+            release_shared_assignment_document,
+            settle_shared_assignment_document,
+            share_assignment_document,
+        )
+
+        shared = share_assignment_document(body, actor_fio=actor_fio, args=args)
+        if shared:
+            body["Ref_Key"] = shared
+        try:
+            result = _odata_post({"entity": ASSIGNMENT_ENTITY, "body": body})
+        except Exception:
+            release_shared_assignment_document(shared, actor_fio=actor_fio, args=args)
+            raise
+        data = result.get("data") if isinstance(result.get("data"), dict) else {}
+        number = str(data.get("Number") or result.get("number") or "")
+        document_key = str(data.get("Ref_Key") or result.get("erp_document_id") or "")
+        settle_shared_assignment_document(
+            shared,
+            actual_ref=document_key,
+            number=number,
+            topic=str(body.get("ОЧем") or ""),
+            when=str(data.get("Date") or body.get("Date") or ""),
+            actor_fio=actor_fio,
+            args=args,
         )
 
         dispatched = dispatch_assignment_tasks(

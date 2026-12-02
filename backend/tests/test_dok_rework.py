@@ -47,6 +47,7 @@ def test_shift_performer_due_replaces_duration_with_exact_date():
     assert xml_text(performer, "m:personalDueDate") == "2026-11-13T23:59:59"
     assert xml_text(performer, "m:dueDateDays") == "0"
     assert xml_text(performer, "m:dueDateSpecificationOption/m:name") == "Точный срок"
+    assert xml_text(performer, "m:dueDateSpecificationOption/m:objectID/m:id") == "ТочныйСрок"
 
 
 def test_apply_task_due_replaces_empty_1c_date():

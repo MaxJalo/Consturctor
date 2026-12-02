@@ -2,7 +2,8 @@
 
 Карточка АСТ00 пишется в ERP. Исполнитель строки сам задачу в Документообороте
 не получает: её выпускает процесс «Исполнение» по внутреннему документу.
-Сначала берём документ с тем же GUID: вкладка «Документооборот» открывает именно его.
+Чтобы из задачи открывалось поручение, а не внутренний документ, документ ДО
+создаётся до записи ERP и поручение получает тот же идентификатор.
 Если ДО отвечает «объект не найден», ищем карточку по номеру или создаём её и
 связываем с поручением, иначе вкладка останется пустой при уже отправленных задачах.
 Здесь — одна задача на мероприятие, проверяющий — руководитель поручения.
@@ -133,15 +134,116 @@ def _subject_opens(config: Any, ref_key: str) -> bool:
     return not process_target_missing(node)
 
 
-def _card_title(number: str, topic: str) -> str:
+def _stamp(when: str) -> str:
+    text = (when or "").strip()
+    if len(text) >= 19 and text[4] == "-" and "T" in text[:19]:
+        try:
+            return datetime.fromisoformat(text[:19]).strftime("%d.%m.%Y %H:%M:%S")
+        except ValueError:
+            pass
+    from app.services.moscow_time import moscow_now
+
+    return moscow_now().strftime("%d.%m.%Y %H:%M:%S")
+
+
+def _card_title(number: str, topic: str, when: str = "") -> str:
     """Как у карточки, которую 1С показывает на вкладке «Документооборот»."""
     number = number.strip()
     if number:
-        from app.services.moscow_time import moscow_now
-
-        stamp = moscow_now().strftime("%d.%m.%Y %H:%M:%S")
-        return f"Поручения (ТД) {number} от {stamp}"[:150]
+        return f"Поручения (ТД) {number} от {_stamp(when)}"[:150]
     return topic.strip() or "Поручение"
+
+
+def share_assignment_document(body: dict[str, Any], *, actor_fio: str, args: dict[str, Any] | None) -> str:
+    """Карточка ДО до записи поручения. Её id становится Ref_Key, и 1С открывает форму поручения.
+
+    Пустая строка — проба, нет пароля сеанса или ДО недоступен. Тогда поручение
+    записывается как раньше, своим идентификатором.
+    """
+    from app.services.erp_assignments import is_probe_topic
+
+    topic = str(body.get("ОЧем") or "")
+    basis = str(body.get("Основание") or "")
+    if is_probe_topic(topic) or is_probe_topic(basis):
+        return ""
+    if not _password(args or {}):
+        return ""
+    try:
+        config = _open_config(args or {}, actor_fio)
+        from app.tools.onec.dok_create import create_internal_document
+
+        created = create_internal_document(
+            config,
+            title=_card_title("", topic),
+            summary=topic.strip() or "Поручение",
+            timeout=_LOOKUP_TIMEOUT,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Общая карточка поручения в ДО не создана: %s", exc)
+        return ""
+    document_id = str(created.get("id") or "").strip()
+    if not _GUID_RE.match(document_id):
+        logger.warning("ДО вернул не идентификатор карточки поручения: %s", document_id)
+        return ""
+    return document_id
+
+
+def settle_shared_assignment_document(
+    document_id: str,
+    *,
+    actual_ref: str,
+    number: str,
+    topic: str,
+    when: str = "",
+    actor_fio: str,
+    args: dict[str, Any] | None,
+) -> None:
+    """Подписывает карточку номером АСТ00 либо убирает её, если ERP сохранила другой id."""
+    shared = str(document_id or "").strip()
+    actual = str(actual_ref or "").strip()
+    if not shared:
+        return
+    if actual.casefold() != shared.casefold():
+        logger.error(
+            "Поручение записано с идентификатором %s, карточка ДО %s останется помеченной на удаление",
+            actual or "—",
+            shared,
+        )
+        release_shared_assignment_document(shared, actor_fio=actor_fio, args=args)
+        return
+    if not number.strip():
+        return
+    try:
+        config = _open_config(args or {}, actor_fio)
+        from app.tools.onec.dok_create import rename_internal_document
+
+        rename_internal_document(
+            config,
+            shared,
+            title=_card_title(number, topic, when),
+            reg_number=number.strip(),
+            timeout=_LOOKUP_TIMEOUT,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Карточка %s не подписана номером %s: %s", shared, number, exc)
+
+
+def release_shared_assignment_document(
+    document_id: str,
+    *,
+    actor_fio: str,
+    args: dict[str, Any] | None,
+) -> None:
+    shared = str(document_id or "").strip()
+    if not shared:
+        return
+    try:
+        config = _open_config(args or {}, actor_fio)
+        from app.tools.onec.dok_create import discard_internal_document
+
+        discard_internal_document(config, shared, timeout=_LOOKUP_TIMEOUT)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Лишняя карточка ДО %s не помечена на удаление: %s", shared, exc)
 
 
 def _remember_link(config: Any, assignment_id: str, document_id: str, title: str) -> None:
