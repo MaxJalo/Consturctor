@@ -1,8 +1,59 @@
+x-backend: &backend
+  build:
+    context: ./backend
+    dockerfile: Dockerfile
+  image: constructor-backend:local
+  env_file:
+    - path: ./backend/.env
+      required: false
+  environment: &backend-env
+    DATABASE_URL: postgresql+psycopg://constructor:constructor@constructor-postgres:5432/constructor
+    REDIS_URL: redis://constructor-redis:6379/0
+    RABBITMQ_URL: amqp://constructor:constructor@constructor-rabbit:5672/
+    ERP_SQL_SERVER: ${ERP_SQL_SERVER:-ii1}
+    ERP_SQL_DATABASE: ${ERP_SQL_DATABASE:-erp_pm}
+    ERP_SQL_DRIVER: ${ERP_SQL_DRIVER:-ODBC Driver 18 for SQL Server}
+    ERP_SQL_ENCRYPT: ${ERP_SQL_ENCRYPT:-no}
+    ERP_SQL_TRUSTED_CONNECTION: ${ERP_SQL_TRUSTED_CONNECTION:-yes}
+    ERP_SQL_USER: ${ERP_SQL_USER:-}
+    ERP_SQL_PASSWORD: ${ERP_SQL_PASSWORD:-}
+  # erp_pm: ii1 = 192.168.1.157. В контейнере нет DNS локальной сети.
+  extra_hosts:
+    - "ii1:192.168.1.157"
+  volumes:
+    - constructor-storage:/app/storage
+    - constructor-logs:/app/logs
+  restart: unless-stopped
+
 services:
+  constructor-postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: constructor
+      POSTGRES_PASSWORD: constructor
+      POSTGRES_DB: constructor
+    ports:
+      - "5435:5432"
+    volumes:
+      - constructor-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U constructor -d constructor"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
   constructor-redis:
     image: redis:7-alpine
     ports:
       - "6382:6379"
+    volumes:
+      - constructor-redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
     restart: unless-stopped
 
   constructor-rabbit:
@@ -13,54 +64,62 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: constructor
       RABBITMQ_DEFAULT_PASS: constructor
+    volumes:
+      - constructor-rabbit:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
     restart: unless-stopped
+
+  constructor-api:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      API_HOST: 0.0.0.0
+      API_PORT: "7812"
+    ports:
+      - "7812:7812"
+    depends_on:
+      constructor-postgres:
+        condition: service_healthy
+      constructor-redis:
+        condition: service_healthy
+      constructor-rabbit:
+        condition: service_healthy
+    command: python -m app.main
 
   constructor-chat-worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    env_file:
-      - ./backend/.env
-    environment:
-      REDIS_URL: redis://constructor-redis:6379/0
-      RABBITMQ_URL: amqp://constructor:constructor@constructor-rabbit:5672/
-      DATABASE_URL: postgresql+psycopg://constructor:constructor@host.docker.internal:5435/constructor
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    <<: *backend
     depends_on:
-      - constructor-redis
-      - constructor-rabbit
+      constructor-api:
+        condition: service_started
+      constructor-rabbit:
+        condition: service_healthy
     command: python -m app.modules.chat.worker
-    restart: unless-stopped
 
   constructor-worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    env_file:
-      - ./backend/.env
-    environment:
-      REDIS_URL: redis://constructor-redis:6379/0
-      DATABASE_URL: postgresql+psycopg://constructor:constructor@host.docker.internal:5435/constructor
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    <<: *backend
     depends_on:
-      - constructor-redis
+      constructor-api:
+        condition: service_started
+      constructor-redis:
+        condition: service_healthy
     command: celery -A app.celery_app worker --loglevel=info --concurrency=2
-    restart: unless-stopped
 
   constructor-beat:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    env_file:
-      - ./backend/.env
-    environment:
-      REDIS_URL: redis://constructor-redis:6379/0
-      DATABASE_URL: postgresql+psycopg://constructor:constructor@host.docker.internal:5435/constructor
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    <<: *backend
     depends_on:
-      - constructor-redis
-    command: celery -A app.celery_app beat --loglevel=info
-    restart: unless-stopped
+      constructor-api:
+        condition: service_started
+      constructor-redis:
+        condition: service_healthy
+    command: celery -A app.celery_app beat --loglevel=info --schedule /app/storage/celerybeat-schedule
+
+volumes:
+  constructor-pgdata:
+  constructor-redis:
+  constructor-rabbit:
+  constructor-storage:
+  constructor-logs:
