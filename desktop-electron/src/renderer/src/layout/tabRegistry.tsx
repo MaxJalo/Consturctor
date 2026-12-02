@@ -115,7 +115,7 @@ export const TAB_REGISTRY: Record<WorkplaceTabKey, TabRegistryEntry> = {
   },
   assignments_registry: {
     title: 'Реестр поручений',
-    subtitle: 'Журнал поручений АСТ00: контроль сроков, статусов и проверка закрытия через ИИ'
+    subtitle: 'НПО, ИТЦ, Авион и другие организации: сроки, статусы и проверка закрытия'
   },
   subordinate_tasks: {
     title: PAGE_LABELS.subordinate_tasks,

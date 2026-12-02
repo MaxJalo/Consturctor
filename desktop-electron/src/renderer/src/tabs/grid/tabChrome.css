@@ -21,6 +21,61 @@
     'board';
 }
 
+.orch-slot-tab-canvas:has(.registry-org-switch) {
+  grid-template-rows: auto auto 40px minmax(0, 1fr);
+  grid-template-areas:
+    'orgs'
+    'tiles'
+    'filters'
+    'board';
+}
+
+.registry-org-switch {
+  grid-area: orgs;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 2px 8px;
+}
+
+.registry-org-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(21, 101, 192, 0.28);
+  background: #fff;
+  color: #0d3b73;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.registry-org-switch-btn.is-active {
+  background: #1565c0;
+  border-color: #1565c0;
+  color: #fff;
+}
+
+.registry-org-switch-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.registry-org-switch-file {
+  margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--content-muted, #64748b);
+  font-size: 12px;
+}
+
 .orch-grid:has(.orch-slot-tab-canvas) {
   grid-template-rows: auto minmax(0, 1fr);
 }

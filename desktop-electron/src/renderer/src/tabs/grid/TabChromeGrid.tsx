@@ -446,7 +446,8 @@ export function StandardTabChrome({
   chromeTiles,
   filterToolbarExtra,
   hideGlobalPeriod,
-  overlay
+  overlay,
+  lead
 }: {
   tabId: string
   userId: string
@@ -456,6 +457,8 @@ export function StandardTabChrome({
   chromeTiles?: ChromeTileSpec[]
   /** Кнопки справа в полосе фильтров (перед «Редактировать виджеты»). */
   filterToolbarExtra?: React.ReactNode
+  /** Полоса над плитками, например переключение организации реестра. */
+  lead?: React.ReactNode
   /** Скрыть общий KPI-календарь (редко — если дублируется). */
   hideGlobalPeriod?: boolean
   /** Карточка поверх таблицы: видна только когда родитель её передал. */
@@ -491,6 +494,7 @@ export function StandardTabChrome({
   }
   return (
     <div className="orch-slot-tab-canvas">
+      {lead}
       {chromeTiles?.length || widgets.tiles ? (
         <div className="tab-chrome-tiles-bar">
           {chromeTiles?.length
