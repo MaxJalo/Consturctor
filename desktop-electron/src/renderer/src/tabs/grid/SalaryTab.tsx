@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react'
-import { api } from '../../api/client'
 import { OrchSlotMain } from '../../layout/GridSlots'
 import { textMatchesPageSearch, usePageSearchOptional } from '../../layout/pageSearchContext'
 import {
@@ -8,6 +7,7 @@ import {
   selectSalaryCompany,
   type SalaryCompanyId
 } from './salaryCompany'
+import { MotivationPanel } from './MotivationPanel'
 import { subordinateMonthPay } from './salaryPay'
 import './salaryTab.css'
 
@@ -15,29 +15,6 @@ type Subordinate = {
   fio: string
   position: string
   department: string
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
-}
-
-function readSubordinates(result: unknown): Subordinate[] {
-  const root = asRecord(result)
-  const nested = asRecord(root.result)
-  const raw = Array.isArray(root.users) ? root.users : Array.isArray(nested.users) ? nested.users : []
-  const people: Subordinate[] = []
-  for (const item of raw) {
-    const row = asRecord(item)
-    const fio = String(row.fio || '').trim()
-    if (!fio) continue
-    people.push({
-      fio,
-      position: String(row.position || '').trim(),
-      department: String(row.department || '').trim()
-    })
-  }
-  people.sort((left, right) => left.fio.localeCompare(right.fio, 'ru'))
-  return people
 }
 
 function currentMonth(): string {
@@ -69,21 +46,22 @@ export function SalaryTab(): React.JSX.Element {
   const [selectedFio, setSelectedFio] = useState('')
   const [month, setMonth] = useState(currentMonth)
   const [company, setCompany] = useState<SalaryCompanyId>(DEFAULT_SALARY_COMPANY)
+  const [section, setSection] = useState<'staff' | 'motivation'>('staff')
 
   useEffect(() => {
     let alive = true
     setLoading(true)
     setError('')
-    void api
-      .invokeServerTool('users.subordinates', {}, 60_000)
+    void window.api
+      .itcStaff()
       .then((response) => {
         if (!alive) return
         if (!response.ok) {
           setPeople([])
-          setError(response.error || 'Не удалось прочитать подчинённых')
+          setError(response.error || 'Не удалось прочитать сотрудников 1С ИТЦ')
           return
         }
-        setPeople(readSubordinates(response.result))
+        setPeople(response.people)
       })
       .catch(() => {
         if (!alive) return
@@ -104,6 +82,7 @@ export function SalaryTab(): React.JSX.Element {
   )
   const selected = people.find((person) => person.fio === selectedFio) ?? null
   const total = subordinateMonthPay(null, null)
+  const companyLabel = SALARY_COMPANIES.find((item) => item.id === company)?.label ?? ''
 
   return (
     <OrchSlotMain spanAll heavyEmbed>
@@ -123,6 +102,22 @@ export function SalaryTab(): React.JSX.Element {
             </button>
           ))}
         </div>
+        <div className="salary-sections" role="tablist" aria-label="Разделы зарплаты">
+          <button type="button" role="tab" aria-selected={section === 'staff'} onClick={() => setSection('staff')}>
+            Подчинённые
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={section === 'motivation'}
+            onClick={() => setSection('motivation')}
+          >
+            Мотивация
+          </button>
+        </div>
+        {section === 'motivation' ? <MotivationPanel company={companyLabel} /> : null}
+        {section === 'staff' ? (
+        <>
         <section className="salary-list" aria-label="Подчинённые">
           <header className="salary-list-head">
             <h2>Подчинённые</h2>
@@ -130,7 +125,7 @@ export function SalaryTab(): React.JSX.Element {
           </header>
           {error ? <p className="salary-note">{error}</p> : null}
           {!loading && !error && !people.length ? (
-            <p className="salary-note">В erp_pm нет действующих подчинённых.</p>
+            <p className="salary-note">В 1С ИТЦ нет действующих сотрудников.</p>
           ) : null}
           {!loading && people.length > 0 && !visible.length ? (
             <p className="salary-note">Никто не подошёл под поиск.</p>
@@ -189,6 +184,8 @@ export function SalaryTab(): React.JSX.Element {
             <p className="salary-empty">Выберите подчинённого, чтобы посчитать зарплату за месяц.</p>
           )}
         </section>
+        </>
+        ) : null}
       </div>
     </OrchSlotMain>
   )

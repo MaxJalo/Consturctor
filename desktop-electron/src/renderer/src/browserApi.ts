@@ -215,6 +215,11 @@ function installBrowserApi(): void {
     }),
     installUpdate: async () => ({ ok: false, error: 'Только в Electron' }),
     onUpdateStatus: noopUnsub,
+    itcStaff: async () => ({
+      ok: false,
+      people: [],
+      error: 'Список ИТЦ доступен в приложении Оркестратор'
+    }),
     loadOdataExternalEnv: async () => ({
       ok: false,
       path: '',

@@ -75,6 +75,8 @@ import type {
   ExternalOrderBrief,
   ExternalOrderMeta
 } from '../extensions/externalOrder/externalOrderTypes'
+import type { MotivationResponse, MotivationUpload } from '../tabs/grid/salaryMotivation'
+import type { AnalysisStart, PositionState } from '../tabs/grid/salaryKpi'
 import { decodeAgentMessage, previewText } from './chatCodec'
 import { loadSession } from '../store/session'
 import { formatGatewayToolError } from '../workplace/onecSessionHints'
@@ -3051,6 +3053,67 @@ export class ApiClient {
       { timeoutMs: 30_000 }
     )
     return parsePositionKpiMethodology(data ?? {})
+  }
+
+  // ---------- Salary motivation ----------
+  async getSalaryMotivation(company: string, uploadId = 0): Promise<MotivationResponse> {
+    return this.request<MotivationResponse>('GET', '/api/v1/salary/motivation', {
+      params: { company, upload_id: uploadId || undefined },
+      timeoutMs: 30_000
+    })
+  }
+
+  async uploadSalaryMotivation(company: string, filePath: string): Promise<MotivationUpload> {
+    const res = await window.api.upload<MotivationUpload>({
+      endpoint: '/api/v1/salary/motivation/uploads',
+      filePath,
+      fieldName: 'file',
+      token: this.resolveToken(),
+      extraFields: { company },
+      timeoutMs: 120_000
+    })
+    if (!res.ok || !res.data) throw new ApiError(res.error || 'Не удалось загрузить положение', res.status)
+    return res.data
+  }
+
+  async cancelSalaryMotivation(uploadId: number): Promise<MotivationUpload> {
+    return this.request<MotivationUpload>('POST', `/api/v1/salary/motivation/uploads/${uploadId}/cancel`, {
+      timeoutMs: 30_000
+    })
+  }
+
+  async getSalaryPosition(uploadId: number, cardNo: number): Promise<PositionState> {
+    return this.request<PositionState>('GET', `/api/v1/salary/motivation/uploads/${uploadId}/positions/${cardNo}`, {
+      timeoutMs: 30_000
+    })
+  }
+
+  async analyseSalaryPosition(uploadId: number, cardNo: number, force = false): Promise<AnalysisStart> {
+    return this.request<AnalysisStart>(
+      'POST',
+      `/api/v1/salary/motivation/uploads/${uploadId}/positions/${cardNo}/analysis`,
+      { body: { force }, timeoutMs: 60_000 }
+    )
+  }
+
+  async cancelSalaryAnalysis(analysisId: number): Promise<PositionState> {
+    return this.request<PositionState>('POST', `/api/v1/salary/motivation/analyses/${analysisId}/cancel`, {
+      timeoutMs: 30_000
+    })
+  }
+
+  async calculateSalaryKpi(analysisId: number, kpiNo: number, period: string): Promise<PositionState> {
+    return this.request<PositionState>(
+      'POST',
+      `/api/v1/salary/motivation/analyses/${analysisId}/kpis/${kpiNo}/calcs`,
+      { body: { period }, timeoutMs: 60_000 }
+    )
+  }
+
+  async cancelSalaryCalc(calcId: number): Promise<PositionState> {
+    return this.request<PositionState>('POST', `/api/v1/salary/motivation/calcs/${calcId}/cancel`, {
+      timeoutMs: 30_000
+    })
   }
 
   async getPositionKpiCompensation(to = ''): Promise<PositionKpiCompensation> {
