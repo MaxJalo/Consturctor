@@ -17,7 +17,6 @@ interface ChatDockProps {
   userId: string
   pageKey: PageKey | null
   onNavigate: (key: PageKey) => void
-  onOpenSupport: () => void
 }
 
 type ChatLine = {
@@ -45,10 +44,9 @@ function applyActions(actions: AssistantAction[]): void {
   }
 }
 
-export function ChatDock({ userId, pageKey, onOpenSupport }: ChatDockProps): React.JSX.Element {
+export function ChatDock({ userId, pageKey }: ChatDockProps): React.JSX.Element {
   const runs = useRuns()
   const [open, setOpen] = useState(false)
-  const [tab, setTab] = useState<'orch' | 'support'>('orch')
   const [draft, setDraft] = useState('')
   const [lines, setLines] = useState<ChatLine[]>([])
   const [awaitingRun, setAwaitingRun] = useState('')
@@ -100,11 +98,6 @@ export function ChatDock({ userId, pageKey, onOpenSupport }: ChatDockProps): Rea
   }
 
   function send(text: string): void {
-    if (tab === 'support') {
-      setLines((prev) => [...prev, { id: lineId(), role: 'user', text }])
-      onOpenSupport()
-      return
-    }
     setLines((prev) => [...prev, { id: lineId(), role: 'user', text }])
     if (pending?.requestId) {
       runs.answer(workflowId, pending.requestId, text)
@@ -139,22 +132,6 @@ export function ChatDock({ userId, pageKey, onOpenSupport }: ChatDockProps): Rea
     <div className="chat-dock">
       {open && (
         <div className="chat-dock-panel is-assistant" role="dialog" aria-label="Помощник">
-          <div className="chat-dock-tabs">
-            <button
-              type="button"
-              className={`chat-dock-tab${tab === 'orch' ? ' is-active' : ''}`}
-              onClick={() => setTab('orch')}
-            >
-              Оркестратор
-            </button>
-            <button
-              type="button"
-              className={`chat-dock-tab${tab === 'support' ? ' is-active' : ''}`}
-              onClick={() => setTab('support')}
-            >
-              Поддержка
-            </button>
-          </div>
           <div className="chat-dock-log" ref={logRef}>
             {lines.map((line) => (
               <p key={line.id} className={`chat-dock-line is-${line.role}`}>

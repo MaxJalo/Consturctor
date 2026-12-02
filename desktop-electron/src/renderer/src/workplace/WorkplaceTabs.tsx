@@ -11,6 +11,9 @@ import type {
 import { HistoryWorkplace } from './HistoryWorkplace'
 import { SettingsWorkplace } from './SettingsWorkplace'
 import { TICKET_STATUS_LABEL } from './labels'
+import { SupportDeskPage } from '../support/SupportDeskPage'
+import { canOpenSupportDesk } from '../support/supportAdmins'
+import { formatDueDate, supportStatusLabel } from '../support/supportStatus'
 import { TodayWorkplace } from './WorkplaceBoard'
 import { humanWhen, parseIso, windowFor } from '../utils/calendar'
 
@@ -36,17 +39,18 @@ function Head({
   )
 }
 
-function ticketToThread(item: SupportTicketItem): ChatThread {
+function ticketToThread(item: SupportTicketItem, meId: string): ChatThread {
+  const mine = item.authorId === meId
   return {
-    id: item.threadId || 'support',
+    id: item.threadId,
     kind: 'support',
-    title: item.authorFio || 'Техническая поддержка',
-    position: item.authorPosition,
+    title: mine ? item.assigneeFio || 'Поддержка' : item.authorFio || 'Поддержка',
+    position: item.subject || item.authorPosition || 'Поддержка',
     preview: item.preview,
     lastMessageAt: item.queuedAt,
     unread: 0,
     pinned: true,
-    peerId: item.authorId,
+    peerId: mine ? item.assignedTo : item.authorId,
     activityStatus: '',
     online: false,
     ticketStatus: item.status,
@@ -137,77 +141,73 @@ export function TicketsPage({
   onBack: () => void
   onOpenThread: (thread: ChatThread) => void
 }): React.JSX.Element {
+  const desk = canOpenSupportDesk(user)
   const [items, setItems] = useState<SupportTicketItem[]>([])
-  const [threads, setThreads] = useState<ChatThread[]>([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(!desk)
   const [error, setError] = useState('')
 
   useEffect(() => {
+    if (desk) return
     let alive = true
-    ;(async () => {
-      try {
-        if (user.isSupport) {
-          const rows = await api.listSupportTickets('all')
-          if (alive) setItems(rows)
-        } else {
-          const all = await api.listChatThreads()
-          if (alive) setThreads(all.filter((item) => item.kind === 'support'))
-        }
-        if (alive) setError('')
-      } catch (err) {
-        if (alive) {
-          setError(err instanceof Error ? err.message : 'Не удалось загрузить заявки')
-          const all = await api.listChatThreads().catch(() => [])
-          if (alive) setThreads(all.filter((item) => item.kind === 'support'))
-        }
-      } finally {
+    void api
+      .listMySupportTickets()
+      .then((rows) => {
+        if (!alive) return
+        setItems(rows)
+        setError('')
+      })
+      .catch((err: unknown) => {
+        if (alive) setError(err instanceof Error ? err.message : 'Не удалось загрузить заявки')
+      })
+      .finally(() => {
         if (alive) setLoading(false)
-      }
-    })()
+      })
     return () => {
       alive = false
     }
-  }, [user.isSupport])
+  }, [desk])
 
-  const count = user.isSupport ? items.length : threads.length
+  if (desk) {
+    return (
+      <div className="wp-page">
+        <button className="btn-ghost" type="button" onClick={onBack}>
+          Назад
+        </button>
+        <SupportDeskPage me={user} onOpenThread={onOpenThread} />
+      </div>
+    )
+  }
 
   return (
     <div className="wp-page">
       <button className="btn-ghost" type="button" onClick={onBack}>
         Назад к настройкам
       </button>
-      <Head title="Журнал заявок" count={count} badge={user.isSupport ? 'поддержка' : 'мои обращения'} />
+      <Head title="Журнал заявок" count={items.length} badge="мои обращения" />
       {error ? <div className="wp-banner wp-banner-warn">{error}</div> : null}
       <div className="wp-list">
         {loading ? <article className="wp-card">Загружаем заявки с сервера…</article> : null}
-        {!loading && !count ? (
-          <article className="wp-card">Открытых заявок нет. Новое обращение создаётся через чат поддержки.</article>
+        {!loading && !items.length ? (
+          <article className="wp-card">Заявок пока нет. Новое обращение создаётся кнопкой «Поддержка».</article>
         ) : null}
         {items.map((item) => (
           <article key={item.id} className="wp-card">
             <div className="wp-code">
-              {item.id} · {TICKET_STATUS_LABEL[item.status] || item.status}
+              {item.category === 'bug' ? 'Ошибка' : 'Пожелание'}
+              {' · '}
+              {supportStatusLabel(item.status, item.assigneeFio) || TICKET_STATUS_LABEL[item.status] || item.status}
             </div>
-            <h2>{item.authorFio || 'Обращение'}</h2>
-            <p>{item.authorPosition}</p>
+            <h2>{item.subject || 'Без темы'}</h2>
             <p>{item.preview || 'Нет текста'}</p>
+            {item.dueOn ? <p>Срок: {formatDueDate(item.dueOn)}</p> : null}
             <p>{item.queuedAt && parseIso(item.queuedAt) ? humanWhen(parseIso(item.queuedAt) as Date) : ''}</p>
             <div className="wp-actions">
-              <button className="btn-primary" type="button" onClick={() => onOpenThread(ticketToThread(item))}>
-                Открыть диалог
-              </button>
-            </div>
-          </article>
-        ))}
-        {threads.map((thread) => (
-          <article key={thread.id} className="wp-card">
-            <div className="wp-code">
-              {thread.id} · {TICKET_STATUS_LABEL[thread.ticketStatus] || thread.ticketStatus || 'чат'}
-            </div>
-            <h2>{thread.title}</h2>
-            <p>{thread.preview || 'Диалог поддержки'}</p>
-            <div className="wp-actions">
-              <button className="btn-primary" type="button" onClick={() => onOpenThread(thread)}>
+              <button
+                className="btn-primary"
+                type="button"
+                disabled={!item.threadId}
+                onClick={() => onOpenThread(ticketToThread(item, user.id))}
+              >
                 Открыть диалог
               </button>
             </div>
