@@ -169,15 +169,22 @@ def pause_campaign(
 def analyze_campaign(
     campaign_id: str, auth: AuthContext = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> dict[str, Any]:
+    """«Разобрать сейчас» — новые фрагменты. Если новых нет — «Разобрать заново»: все расшифровки с нуля."""
     try:
-        campaigns.owned(db, auth.user_id, campaign_id)
+        row = campaigns.owned(db, auth.user_id, campaign_id)
     except Exception as exc:
         raise _fail(exc) from None
     problem = access_advisor.runner_problem()
     if problem:
         raise HTTPException(status_code=400, detail=f"Агент процессов недоступен: {problem}")
-    analyst.analyze_soon(campaign_id)
-    return {"ok": True}
+    fresh = not analyst.has_news(db, campaign_id)
+    if fresh:
+        try:
+            analyst.rebuild(db, row)
+        except Exception as exc:
+            raise _fail(exc) from None
+    analyst.analyze_soon(campaign_id, fresh=fresh)
+    return {"ok": True, "fresh": fresh}
 
 
 @router.post("/campaigns/{campaign_id}/documents")

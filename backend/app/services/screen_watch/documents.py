@@ -2,7 +2,8 @@
 
 Открывается, только когда прошёл весь выбранный период (все дни записаны и последний закончился)
 или сотрудник, остановив запись, попросил регламент сейчас, Gemini расшифровал очередь и агент процессов разобрал последние фрагменты. По кнопке «Далее»
-заводится очередь документов: сначала инструкции по процессам, последним — регламент. Каждый
+заводится очередь документов: сначала инструкции по процессам, последним — регламент. Если сотрудник
+остановил запись ответом «Да, создать регламент», очередь заводится сама, без «Далее». Каждый
 документ пишет конфигурация 2 (Cursor SDK) по расшифровкам именно этого сотрудника.
 """
 
@@ -88,6 +89,8 @@ def settle(db: Session, row: ScreenWatchCampaign) -> None:
     last = analyst._utc(row.analysis_started_at)
     if not transcribing and unanalyzed and (last is None or last < _now() - SETTLE_RETRY):
         analyst.analyze_soon(row.id)
+    elif row.documents_requested:
+        start_requested(row.id)
 
 
 def readiness(db: Session, row: ScreenWatchCampaign) -> dict[str, Any]:
@@ -164,6 +167,7 @@ def state_out(db: Session, row: ScreenWatchCampaign) -> dict[str, Any]:
         status = "done"
     return {
         **readiness(db, row),
+        "requested": bool(row.documents_requested),
         "status": status,
         "items": [
             {
@@ -224,6 +228,56 @@ def start(db: Session, row: ScreenWatchCampaign) -> None:
     )
     db.commit()
     kick(row.id)
+
+
+def discard(db: Session, row: ScreenWatchCampaign) -> None:
+    """Перед разбором заново: прежние инструкции и регламент собраны по старым процессам.
+
+    Если период уже закончился, после нового разбора они соберутся сами. Изменения коммитит вызывающий.
+    """
+    items = _rows(db, row.id)
+    if any(item.status in {"pending", "running"} for item in items):
+        raise campaigns.WatchError("Инструкции и регламент ещё формируются — разобрать заново можно после них")
+    for item in items:
+        if item.path:
+            Path(item.path).unlink(missing_ok=True)
+        db.delete(item)
+    if period_over(row):
+        row.documents_requested = True
+
+
+def start_requested(campaign_id: str) -> bool:
+    """«Да, создать регламент»: завести очередь документов, как только закончился разбор процессов."""
+    db = SessionLocal()
+    try:
+        row = db.get(ScreenWatchCampaign, campaign_id, with_for_update=True)
+        if row is None or not row.documents_requested or _rows(db, row.id) or not readiness(db, row)["ready"]:
+            db.rollback()
+            return False
+        start(db, row)
+        return True
+    finally:
+        db.close()
+
+
+def start_all_requested() -> None:
+    """Из тика: регламент, о котором попросили, пока страница была закрыта."""
+    db = SessionLocal()
+    try:
+        has_documents = (
+            select(ScreenWatchDocument.id).where(ScreenWatchDocument.campaign_id == ScreenWatchCampaign.id).exists()
+        )
+        waiting = db.scalars(
+            select(ScreenWatchCampaign.id).where(
+                ScreenWatchCampaign.documents_requested.is_(True),
+                ScreenWatchCampaign.status == campaigns.FINISHED,
+                ~has_documents,
+            )
+        ).all()
+    finally:
+        db.close()
+    for campaign_id in waiting:
+        start_requested(campaign_id)
 
 
 def kick(campaign_id: str) -> None:

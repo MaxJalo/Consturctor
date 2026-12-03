@@ -565,7 +565,9 @@ const DocumentsPanel = forwardRef<HTMLElement, DocumentsPanelProps>(function Doc
               'Нажмите «Далее»: по каждому процессу сформируется инструкция лично для вас и общий регламент по всем ' +
               'процессам — в формате Word.'
             : docs.stage === 'settling'
-              ? `${docs.reason}. Как только закончится, появится кнопка «Далее».`
+              ? docs.requested
+                ? `${docs.reason}. Как только закончится, инструкции и регламент начнут формироваться сами.`
+                : `${docs.reason}. Как только закончится, появится кнопка «Далее».`
               : docs.reason}
         </p>
       ) : (
@@ -674,8 +676,9 @@ function ControlBar({ line, paused, resting, busy, onPause, onRest, onFinish }: 
           Создать регламент сейчас?
           <span className="sw-confirm-hint">
             {resting
-              ? 'Запись завершится, и ИИ разберёт бизнес-процессы по уже записанному.'
-              : 'Да — запись завершится, и ИИ разберёт бизнес-процессы по уже записанному. Нет — запись остановится ' +
+              ? 'Запись завершится, ИИ разберёт бизнес-процессы по уже записанному и сформирует инструкции и регламент.'
+              : 'Да — запись завершится, ИИ разберёт бизнес-процессы по уже записанному и сформирует инструкции и ' +
+                'регламент. Нет — запись остановится ' +
                 'до завтра, а завтра после включения компьютера начнётся сама.'}
           </span>
         </div>
@@ -843,6 +846,11 @@ function CampaignPanel({
   const todayIndex = campaign.days.indexOf(campaign.today)
   const dayNo = todayIndex >= 0 ? todayIndex + 1 : campaign.days.length
   const analysis = campaign.analysis
+  // Новых фрагментов нет — кнопка разбирает всё заново и пересобирает документы.
+  const again = !fragments.waitingAnalysis && fragments.done > 0
+  const docItems = campaign.documents.items
+  const hasDocs = docItems.length > 0
+  const docsBusy = docItems.some((item) => item.status === 'pending' || item.status === 'running')
 
   return (
     <section className="bp-panel">
@@ -958,11 +966,19 @@ function CampaignPanel({
         <button
           className="bp-btn secondary"
           type="button"
-          disabled={busy !== '' || analysisRunning || !canAnalyze || !fragments.waitingAnalysis}
-          onClick={onAnalyze}
-          title={fragments.waitingAnalysis ? '' : 'Новых расшифрованных фрагментов нет'}
+          disabled={busy !== '' || analysisRunning || !canAnalyze || (!fragments.waitingAnalysis && !fragments.done) || docsBusy}
+          onClick={() => {
+            if (!again || !hasDocs || window.confirm('Процессы, инструкции и регламент будут собраны заново. Продолжить?')) onAnalyze()
+          }}
+          title={
+            docsBusy
+              ? 'Инструкции и регламент ещё формируются'
+              : again
+                ? 'Разобрать все расшифровки заново и пересобрать инструкции и регламент'
+                : ''
+          }
         >
-          Разобрать сейчас
+          {again ? 'Разобрать заново' : 'Разобрать сейчас'}
         </button>
       </div>
     </section>

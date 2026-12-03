@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.db.session import SessionLocal
 from app.models.screen_watch import ScreenWatchCampaign, ScreenWatchFragment, ScreenWatchPause
@@ -68,21 +69,61 @@ def tick_screen_watch_analyst() -> None:
             if not analyze(campaign_id):
                 logger.warning("screen watch analyst: разбор остановился, остальные наблюдения ждут следующего запуска")
                 break
+        documents.start_all_requested()
     except Exception:
         logger.exception("screen watch analyst tick failed")
     finally:
         _LOCK.release()
 
 
-def analyze_soon(campaign_id: str) -> bool:
+def analyze_soon(campaign_id: str, *, fresh: bool = False) -> bool:
     """Разобрать наблюдение вне расписания — по кнопке на странице."""
     if access_advisor.runner_problem():
         return False
     with _busy_lock:
         if campaign_id in _busy:
             return True
-    threading.Thread(target=analyze, args=(campaign_id,), name="screen-watch-analyze", daemon=True).start()
+    threading.Thread(
+        target=analyze, args=(campaign_id,), kwargs={"fresh": fresh}, name="screen-watch-analyze", daemon=True
+    ).start()
     return True
+
+
+def has_news(db: Session, campaign_id: str) -> bool:
+    return (
+        db.scalar(
+            select(ScreenWatchFragment.id)
+            .where(
+                ScreenWatchFragment.campaign_id == campaign_id,
+                ScreenWatchFragment.status == "done",
+                ScreenWatchFragment.analyzed.is_(False),
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def rebuild(db: Session, row: ScreenWatchCampaign) -> None:
+    """«Разобрать заново»: все расшифровки ещё раз. Процессы заменяются, только когда новый разбор удался."""
+    from app.services.screen_watch import documents
+
+    started = _utc(row.analysis_started_at)
+    if row.analysis_status == "running" and started and started > _now() - RUN_LEASE:
+        raise campaigns.WatchError("Разбор уже идёт")
+    done = db.scalars(
+        select(ScreenWatchFragment).where(
+            ScreenWatchFragment.campaign_id == row.id, ScreenWatchFragment.status == "done"
+        )
+    ).all()
+    if not done:
+        raise campaigns.WatchError("Расшифрованных фрагментов ещё нет")
+    documents.discard(db, row)
+    for item in done:
+        item.analyzed = False
+    # Страница, открытая в это время, не должна начать обычный разбор поверх старых процессов.
+    row.analysis_started_at = _now()
+    db.commit()
 
 
 def _finish_expired() -> None:
@@ -168,7 +209,7 @@ def _claim(campaign_id: str) -> tuple[ScreenWatchCampaign | None, list[ScreenWat
         db.close()
 
 
-def analyze(campaign_id: str) -> bool:
+def analyze(campaign_id: str, *, fresh: bool = False) -> bool:
     with _busy_lock:
         if campaign_id in _busy:
             return True
@@ -180,7 +221,7 @@ def analyze(campaign_id: str) -> bool:
         run_id = str(uuid.uuid4())
         workspace = WORK_ROOT / run_id
         try:
-            result = _execute(run_id, workspace, campaign, fragments)
+            result = _execute(run_id, workspace, campaign, fragments, fresh=fresh)
         except Exception as exc:
             logger.exception("screen watch analysis failed for %s", campaign_id)
             _remember(campaign_id, error=str(exc))
@@ -215,6 +256,12 @@ def analyze(campaign_id: str) -> bool:
             len(fragments),
             len(result["data"].get("processes") or []),
         )
+        from app.services.screen_watch import documents
+
+        try:
+            documents.start_requested(campaign_id)
+        except Exception:
+            logger.exception("screen watch documents did not start for %s", campaign_id)
         return True
     finally:
         with _busy_lock:
@@ -222,10 +269,19 @@ def analyze(campaign_id: str) -> bool:
 
 
 def _execute(
-    run_id: str, workspace: Path, campaign: ScreenWatchCampaign, fragments: list[ScreenWatchFragment]
+    run_id: str,
+    workspace: Path,
+    campaign: ScreenWatchCampaign,
+    fragments: list[ScreenWatchFragment],
+    *,
+    fresh: bool = False,
 ) -> dict[str, Any]:
     workspace.mkdir(parents=True, exist_ok=True)
-    known = {"summary": campaign.summary or "", "processes": list(campaign.processes or [])}
+    known = (
+        {"summary": "", "processes": []}
+        if fresh
+        else {"summary": campaign.summary or "", "processes": list(campaign.processes or [])}
+    )
     (workspace / "processes.json").write_text(json.dumps(known, ensure_ascii=False, indent=2), encoding="utf-8")
     timeline = [_timeline_item(item) for item in fragments]
     (workspace / "timeline.json").write_text(json.dumps(timeline, ensure_ascii=False, indent=2), encoding="utf-8")

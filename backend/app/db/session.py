@@ -612,6 +612,13 @@ def _ensure_columns() -> None:
                         f"ALTER TABLE screen_watch_campaigns ADD COLUMN {column} VARCHAR(10) NOT NULL DEFAULT ''"
                     )
                 )
+        if watch_cols and "documents_requested" not in watch_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE screen_watch_campaigns "
+                    "ADD COLUMN documents_requested BOOLEAN NOT NULL DEFAULT FALSE"
+                )
+            )
         _ensure_external_order_columns(conn)
         key_rows = conn.execute(
             text(
