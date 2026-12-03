@@ -1592,6 +1592,22 @@ def _post_file(
         client.patch(entity, file_key, {"Редактирует_Key": EMPTY_GUID})
     except Exception:  # noqa: BLE001
         pass
+    binary = str(body.get("ФайлХранилище_Base64Data") or "")
+    if binary:
+        try:
+            # Вид хранения на создании ещё «в томах», и 1С не сохраняет байты.
+            # Повторная запись, когда вид уже «в базе», кладёт содержимое — файл открывается.
+            client.patch(
+                entity,
+                file_key,
+                {
+                    "ТипХраненияФайла": "ВИнформационнойБазе",
+                    "ФайлХранилище_Type": str(body.get("ФайлХранилище_Type") or "application/octet-stream"),
+                    "ФайлХранилище_Base64Data": binary,
+                },
+            )
+        except Exception:  # noqa: BLE001
+            pass
     return file_key
 
 

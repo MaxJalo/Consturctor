@@ -1,6 +1,8 @@
-"""Download attached 1C files over HTTP only (hs/dtw/files/{id}).
+"""Download attached 1C files.
 
-Listing cards may still use OData. Bytes never do.
+Bytes come from HTTP hs/dtw/files/{id}. If that service does not know the
+catalog (it was wired for assignment and protocol files), the same bytes are
+read from the attached-file catalog in OData. Listing cards may use OData too.
 """
 
 from __future__ import annotations
@@ -22,6 +24,26 @@ from app.config import BACKEND_ROOT, settings
 
 ASSIGNMENT_FILES_ENTITY = "Catalog_ТД_ПорученияПрисоединенныеФайлы"
 PROTOCOL_FILES_ENTITY = "Catalog_ТД_ПротоколПрисоединенныеФайлы"
+# Справочники присоединённых файлов, куда пишет форма документа. HTTP-сервис
+# hs/dtw/files знает не каждый из них — тогда байты читаем из OData.
+_ATTACHED_FILE_CATALOGS = (
+    ASSIGNMENT_FILES_ENTITY,
+    PROTOCOL_FILES_ENTITY,
+    "Catalog_ТД_ВходящаяКорреспонденцияПрисоединенныеФайлы",
+    "Catalog_ТД_ИсходящаяКорреспонденцияПрисоединенныеФайлы",
+    "Catalog_ТД_СлужебнаяЗапискаПрисоединенныеФайлы",
+    "Catalog_ТД_ПриказПрисоединенныеФайлы",
+    "Catalog_ТД_РаспоряжениеПрисоединенныеФайлы",
+    "Catalog_ЗаявкаНаРасходованиеДенежныхСредствПрисоединенныеФайлы",
+    "Catalog_ПоручениеЭкспедиторуПрисоединенныеФайлы",
+    "Catalog_ТД_ЗаявкаВСлужбуСопровожденияПрисоединенныеФайлы",
+    "Catalog_ТД_ЗаявкаВ_АХОПрисоединенныеФайлы",
+    "Catalog_ТД_ЗаявкаВСлужбуРазвитияПрисоединенныеФайлы",
+    "Catalog_ТД_ЗаявкаНаСозданиеНоменклатурыПрисоединенныеФайлы",
+    "Catalog_ТД_ЗаявкаОПотребностиРынкаПрисоединенныеФайлы",
+    "Catalog_ТД_ЗаявкаВСекторРекламыИPRПрисоединенныеФайлы",
+)
+_FILE_CATALOG_RE = re.compile(r"^Catalog_[\w]+ПрисоединенныеФайлы$")
 _GUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
@@ -225,8 +247,50 @@ def _is_purged_file_error(raw: bytes | None) -> bool:
     return "помечен на удаление" in _onec_error_text(raw).casefold()
 
 
+def _catalogs_to_try(hint: str) -> list[str]:
+    name = str(hint or "").strip()
+    catalogs = list(_ATTACHED_FILE_CATALOGS)
+    if _FILE_CATALOG_RE.match(name):
+        if name in catalogs:
+            catalogs.remove(name)
+        catalogs.insert(0, name)
+    return catalogs
+
+
+def _odata_attached_bytes(file_id: str, entity: str) -> tuple[bytes, str, str] | None:
+    """Байты из справочника присоединённых файлов, если hs/dtw/files их не отдал."""
+    from app.services.onec_tools import _odata_url
+
+    if not str(getattr(settings, "odata_base_url", "") or "").strip():
+        return None
+    select = "Description,Расширение,ФайлХранилище_Base64Data"
+    for catalog in _catalogs_to_try(entity):
+        path = f"{catalog}(guid'{file_id}')?$format=json&$select={select}"
+        try:
+            status, raw, _disposition = http_bytes(_odata_url(path))
+        except ArtifactError:
+            return None
+        if status != 200 or not raw:
+            continue
+        try:
+            row = json.loads(raw.decode("utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if not isinstance(row, dict):
+            continue
+        content = _decode_base64_bytes(row.get("ФайлХранилище_Base64Data"))
+        if not content:
+            continue
+        name = str(row.get("Description") or "").strip()
+        extension = str(row.get("Расширение") or "").strip().lstrip(".")
+        hinted = name
+        if name and extension and not name.casefold().endswith(f".{extension.casefold()}"):
+            hinted = f"{name}.{extension}"
+        return content, hinted, catalog
+    return None
+
+
 def download_artifact_file(file_id: str, *, entity: str = "") -> ArtifactDownload:
-    _ = entity
     normalized = str(file_id or "").strip()
     if not normalized:
         raise ArtifactError("file_id required")
@@ -248,16 +312,30 @@ def download_artifact_file(file_id: str, *, entity: str = "") -> ArtifactDownloa
         raise ArtifactError(
             f"Файл удалён в 1С (помечен на удаление и очищен), скачать нельзя: {normalized}"
         )
+
+    content: bytes | None = None
+    hinted = ""
+    method = "http"
+    source_entity = ""
+    http_error: ArtifactError | None = None
     if status == 404 or not raw:
-        raise ArtifactError(f"1C file not found: {normalized}")
-    if status != 200:
+        http_error = ArtifactError(f"1C file not found: {normalized}")
+    elif status != 200:
         reason = _onec_error_text(raw)
         suffix = f" — {reason}" if reason else ""
-        raise ArtifactError(f"1C HTTP {status}: could not download {normalized}{suffix}")
+        http_error = ArtifactError(f"1C HTTP {status}: could not download {normalized}{suffix}")
+    else:
+        content, hinted = _parse_dtw_response(raw, disposition=disposition)
+        if content is None:
+            http_error = ArtifactError(f"Could not read 1C file bytes: {normalized}")
 
-    content, hinted = _parse_dtw_response(raw, disposition=disposition)
     if content is None:
-        raise ArtifactError(f"Could not read 1C file bytes: {normalized}")
+        stored = _odata_attached_bytes(normalized, entity)
+        if stored is None:
+            raise http_error or ArtifactError(f"Could not read 1C file bytes: {normalized}")
+        content, hinted, source_entity = stored
+        method = "odata"
+
     filename = _filename_from_bytes(normalized, content, hinted)
     content_type = _guess_content_type(Path(filename).suffix, filename)
     saved = _write_cached_bytes(normalized, filename, content)
@@ -266,8 +344,8 @@ def download_artifact_file(file_id: str, *, entity: str = "") -> ArtifactDownloa
         filename=filename,
         content_type=content_type,
         content=content,
-        source_entity="",
-        method="http",
+        source_entity=source_entity,
+        method=method,
         saved_path=str(saved),
     )
 

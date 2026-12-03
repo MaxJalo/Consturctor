@@ -227,6 +227,10 @@ def test_create_attaches_files(fake: FakeClient) -> None:
     assert real_file["Description"] == "счёт"
     assert real_file["Расширение"] == "pdf"
     assert real_file["ТипХраненияФайла"] == "ВИнформационнойБазе"
+    assert real_file["Редактирует_Key"] == dc.EMPTY_GUID
+    assert real_file["СтатусИзвлеченияТекста"] == "НеИзвлечен"
+    stored = next(row for row in fake.stored.values() if row.get("Description") == "счёт")
+    assert stored["ФайлХранилище_Base64Data"] == real_file["ФайлХранилище_Base64Data"]
     assert "Файлов прикреплено: 1" in result["summary"]
 
 

@@ -429,8 +429,8 @@ def _build_attached_file_body(
     type_field = str(fields.get("storage_binary_type") or "ФайлХранилище_Type")
     # Base64 POST: 1С падает с 500 на application/vnd.ms-outlook — как agent-pochta.
     payload[type_field] = str(defaults.get("storage_binary_type") or "application/octet-stream")
-    # Вид «в информационной базе» нужен поручениям: без него 1С оставляет «в томах»
-    # с пустым путём и не сохраняет байты. Почта вид не передаёт — её каталог сам кладёт файл в том.
+    # Без вида «в информационной базе» 1С оставляет «в томах» с пустым путём:
+    # карточка файла есть, открыть его нельзя. Почта вид не передаёт — её каталог сам кладёт файл в том.
     if in_database or not defaults.get("omit_storage_kind"):
         if kind_field := fields.get("storage_kind"):
             payload[str(kind_field)] = str(defaults.get("storage_kind") or "ВИнформационнойБазе")
@@ -445,6 +445,12 @@ def _build_attached_file_body(
     author = (author_key or str(_load_incoming_defaults().get("Ответственный_Key") or "")).strip()
     if author and _GUID_RE.match(author) and (author_field := fields.get("author_key")):
         payload[str(author_field)] = author
+    if in_database:
+        # БСП не открывает файл, пока он «занят» или статус извлечения текста пустой.
+        payload["Редактирует_Key"] = _EMPTY_GUID
+        payload["СтатусИзвлеченияТекста"] = "НеИзвлечен"
+        if author and _GUID_RE.match(author):
+            payload["Изменил_Key"] = author
     return payload
 
 

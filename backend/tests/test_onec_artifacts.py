@@ -149,6 +149,46 @@ def test_download_uses_raw_http_bytes(
     assert Path(artifact.saved_path).read_bytes() == payload
 
 
+def test_download_reads_odata_when_http_misses_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+    payload = b"%PDF-1.4 payment"
+    catalog = "Catalog_ЗаявкаНаРасходованиеДенежныхСредствПрисоединенныеФайлы"
+    calls: list[str] = []
+
+    def fake(url: str, timeout: float | None = None) -> tuple[int, bytes, str]:
+        del timeout
+        calls.append(url)
+        if "/hs/dtw/files/" in url:
+            return 404, b"", ""
+        body = json.dumps(
+            {
+                "Description": "счёт",
+                "Расширение": "pdf",
+                "ФайлХранилище_Base64Data": base64.b64encode(payload).decode("ascii"),
+            }
+        ).encode()
+        return 200, body, ""
+
+    monkeypatch.setattr("app.services.onec_artifacts.artifact_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr("app.services.onec_artifacts._dtw_base_url", lambda: "http://1c.local")
+    monkeypatch.setattr("app.services.onec_artifacts.http_bytes", fake)
+    monkeypatch.setattr(
+        "app.services.onec_artifacts.settings.odata_base_url",
+        "http://1c.local/odata/standard.odata",
+    )
+
+    artifact = download_artifact_file(file_id, entity=catalog)
+
+    assert artifact.method == "odata"
+    assert artifact.content == payload
+    assert artifact.filename == "счёт.pdf"
+    assert artifact.source_entity == catalog
+    assert calls[0].endswith(f"/hs/dtw/files/{file_id}")
+    assert len(calls) == 2
+
+
 def test_download_does_not_call_odata(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
