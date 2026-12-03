@@ -1,6 +1,7 @@
 import { api } from '../api/client'
 import type { ToolStatus } from '../api/types'
-import { comCredentials } from '../store/session'
+import { comCredentials, savedFio } from '../store/session'
+import { decodeAmuralMail, personalMailbox, type MailSecretDecoder } from './amuralMailbox'
 import { dayKeyLocal } from './outlookMail'
 
 /** Desktop never opens IMAP sockets — only POST /api/v1/tools/invoke. */
@@ -19,17 +20,27 @@ export type ImapSearchResult = {
 const IMAP_NO_MAILBOX =
   'IMAP: нет логина почты или пароля — войдите в программу заново с паролем'
 
-/** Логин ящика текущего пользователя (name_mail); пусто — IMAP не вызывается. */
-export function imapMailboxLogin(): string {
-  const { nameMail, password } = comCredentials()
-  return password ? nameMail.trim().toLowerCase() : ''
+function currentActor(): { fio: string; nameMail: string; password: string } {
+  const creds = comCredentials()
+  return {
+    fio: (creds.login || savedFio() || '').trim(),
+    nameMail: creds.nameMail,
+    password: creds.password
+  }
 }
 
-function withMailbox(payload: Record<string, unknown>): Record<string, unknown> | null {
-  const { nameMail, password } = comCredentials()
-  const login = nameMail.trim().toLowerCase()
-  if (!login || !password) return null
-  return { ...payload, mail_login: login, mail_password: password }
+/** Логин ящика текущего пользователя; пусто — IMAP не вызывается. */
+export function imapMailboxLogin(decode: MailSecretDecoder = decodeAmuralMail): string {
+  return personalMailbox(currentActor(), decode)?.login ?? ''
+}
+
+function withMailbox(
+  payload: Record<string, unknown>,
+  decode: MailSecretDecoder
+): Record<string, unknown> | null {
+  const box = personalMailbox(currentActor(), decode)
+  if (!box) return null
+  return { ...payload, mail_login: box.login, mail_password: box.password }
 }
 
 function noMailbox(): ImapSearchResult {
@@ -71,13 +82,16 @@ export async function fetchImapStatus(): Promise<ToolStatus | null> {
   }
 }
 
-export async function fetchImapSearch(args: {
-  since?: string
-  before?: string
-  date?: string
-  query?: string
-  limit?: number
-}): Promise<ImapSearchResult> {
+export async function fetchImapSearch(
+  args: {
+    since?: string
+    before?: string
+    date?: string
+    query?: string
+    limit?: number
+  },
+  decode: MailSecretDecoder = decodeAmuralMail
+): Promise<ImapSearchResult> {
   const payload: Record<string, unknown> = {
     limit: args.limit ?? 50
   }
@@ -86,7 +100,7 @@ export async function fetchImapSearch(args: {
   if (args.before) payload.before = args.before
   if (args.query) payload.query = args.query
 
-  const personal = withMailbox(payload)
+  const personal = withMailbox(payload, decode)
   if (!personal) return noMailbox()
   const res = await api.invokeServerTool('imap.search', personal)
   if (!res.ok || !res.result || typeof res.result !== 'object') {
@@ -112,8 +126,11 @@ export async function fetchImapSearch(args: {
   }
 }
 
-export async function fetchImapListUnread(limit = 50): Promise<ImapSearchResult> {
-  const personal = withMailbox({ limit })
+export async function fetchImapListUnread(
+  limit = 50,
+  decode: MailSecretDecoder = decodeAmuralMail
+): Promise<ImapSearchResult> {
+  const personal = withMailbox({ limit }, decode)
   if (!personal) return noMailbox()
   const res = await api.invokeServerTool('imap.list_unread', personal)
   if (!res.ok || !res.result || typeof res.result !== 'object') {
@@ -138,14 +155,17 @@ export async function fetchImapListUnread(limit = 50): Promise<ImapSearchResult>
   }
 }
 
-export async function fetchImapMessage(uid: number): Promise<{
+export async function fetchImapMessage(
+  uid: number,
+  decode: MailSecretDecoder = decodeAmuralMail
+): Promise<{
   ok: boolean
   subject: string
   from: string
   body: string
   error?: string
 }> {
-  const personal = withMailbox({ uid })
+  const personal = withMailbox({ uid }, decode)
   if (!personal) return { ok: false, subject: '', from: '', body: '', error: IMAP_NO_MAILBOX }
   const res = await api.invokeServerTool('imap.fetch_message', personal)
   if (!res.ok || !res.result || typeof res.result !== 'object') {
