@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections import deque
 from typing import Any
 
-_ACTIONS = {"click", "double_click", "right_click", "type", "key", "switch_window", "window_title"}
+_ACTIONS = {"click", "double_click", "right_click", "type", "key", "switch_window", "window_title", "active_window"}
 _TEXT = {
     "time": 16,
     "app": 120,
@@ -159,6 +159,8 @@ def describe_event(event: dict[str, Any]) -> str:
         text = "переход в окно"
     elif action == "window_title":
         text = "окно сменило заголовок"
+    elif action == "active_window":
+        text = "активное окно к началу фрагмента"
     else:
         text = str(action)
     low = " [низкая достоверность]" if event.get("confidence") == "window" else ""

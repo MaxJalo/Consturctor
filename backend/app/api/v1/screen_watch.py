@@ -29,11 +29,19 @@ router = APIRouter(prefix="/screen-watch", tags=["screen-watch"])
 
 
 class StartBody(BaseModel):
-    days: int
+    days: int = 0
+    # «Прочее»: последний день записи, YYYY-MM-DD. Тогда days не нужен.
+    until: str = ""
 
 
 class DayBody(BaseModel):
     day: str
+
+
+class RestBody(BaseModel):
+    resting: bool
+    # День по часам компьютера сотрудника.
+    day: str = ""
 
 
 class PauseBody(BaseModel):
@@ -78,7 +86,7 @@ def start_campaign(
     body: StartBody, auth: AuthContext = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> dict[str, Any]:
     try:
-        row, key = campaigns.create(db, auth, body.days)
+        row, key = campaigns.create(db, auth, body.days, body.until)
     except Exception as exc:
         raise _fail(exc) from None
     return {"campaign": _out(db, row), "key": key, "ready": _readiness()}
@@ -104,6 +112,36 @@ def stop_campaign(
     try:
         row = campaigns.owned(db, auth.user_id, campaign_id)
         campaigns.stop(db, row)
+    except Exception as exc:
+        raise _fail(exc) from None
+    return {"campaign": _out(db, row)}
+
+
+@router.post("/campaigns/{campaign_id}/finish")
+def finish_campaign(
+    campaign_id: str, auth: AuthContext = Depends(get_current_user), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    """«Создать регламент сейчас»: запись завершается, ИИ разбирает бизнес-процессы."""
+    try:
+        row = campaigns.owned(db, auth.user_id, campaign_id)
+        campaigns.finish(db, row)
+    except Exception as exc:
+        raise _fail(exc) from None
+    analyst.analyze_soon(campaign_id)
+    return {"campaign": _out(db, row)}
+
+
+@router.post("/campaigns/{campaign_id}/rest")
+def rest_campaign(
+    campaign_id: str,
+    body: RestBody,
+    auth: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Остановить запись до завтра со страницы, когда запись идёт на другом компьютере."""
+    try:
+        row = campaigns.owned(db, auth.user_id, campaign_id)
+        campaigns.set_rest(db, row, body.resting, body.day)
     except Exception as exc:
         raise _fail(exc) from None
     return {"campaign": _out(db, row)}
@@ -220,6 +258,34 @@ def recorder_stop(
     except Exception as exc:
         raise _fail(exc) from None
     return {"finished": True}
+
+
+@router.post("/recorder/finish")
+def recorder_finish(
+    key: str = Header(default="", alias="X-Screen-Watch-Key"),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """«Создать регламент сейчас» из трея или плашки — без входа в Конструктор."""
+    try:
+        row = campaigns.by_key(db, key)
+        campaigns.finish(db, row)
+    except Exception as exc:
+        raise _fail(exc) from None
+    analyst.analyze_soon(row.id)
+    return {"finished": True}
+
+
+@router.post("/recorder/rest")
+def recorder_rest(
+    body: RestBody,
+    key: str = Header(default="", alias="X-Screen-Watch-Key"),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        row = campaigns.by_key(db, key)
+        return campaigns.set_rest(db, row, body.resting, body.day)
+    except Exception as exc:
+        raise _fail(exc) from None
 
 
 @router.post("/recorder/fragments")

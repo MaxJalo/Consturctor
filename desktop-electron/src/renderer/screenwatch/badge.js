@@ -20,6 +20,10 @@ function clock(ms) {
 }
 
 function dayText(status) {
+  if (status.untilDay) {
+    const [y, m, d] = status.untilDay.split('-').map(Number)
+    return `до ${new Date(y, m - 1, d).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}`
+  }
   const index = status.days.indexOf(status.day)
   const number = index >= 0 ? index + 1 : Math.max(1, status.days.length)
   return `день ${number} из ${status.daysTotal}`
