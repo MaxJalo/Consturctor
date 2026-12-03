@@ -42,7 +42,7 @@ import {
   type DocflowTableRow,
   type DocflowUploadFile
 } from '../../workplace/docflowDocumentCreate'
-import { openDocflowAttachment } from '../../workplace/docflowAttachments'
+import { ATTACHED_FILES, openDocflowAttachment } from '../../workplace/docflowAttachments'
 import { erpActorFio, TURBO_DON_MAIL_DOMAIN, turboNameMailSlug } from '../../workplace/userContext'
 import { FioCombobox } from './FioCombobox'
 import './docflowCreate.css'
@@ -60,6 +60,19 @@ function newRow(source?: DocflowTableRow): Row {
     keys: { ...(source?.keys || {}) },
     id: `row-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
   }
+}
+
+function assignmentRow(actor: string, source?: DocflowTableRow): Row {
+  const row = newRow(source)
+  if (!(row.cells['Проверяющий_Key'] || '').trim() && !row.keys['Проверяющий_Key']) {
+    row.cells['Проверяющий_Key'] = actor
+  }
+  return row
+}
+
+function columnClass(column: DocflowField): string {
+  const person = column.key === 'ОтветственноеЛицо_Key' || column.key === 'Проверяющий_Key'
+  return `df1c-col-${column.type}${column.key === 'Мероприятие' ? ' df1c-col-measure' : ''}${person ? ' df1c-col-executor' : ''}`
 }
 
 function nowLabel(): string {
@@ -392,9 +405,9 @@ export function DocflowCreateDialog({
           schema.tables.map((table) => {
             const preset = request.prefill?.tables[table.key] || []
             const rows = preset.length
-              ? preset.map((row) => newRow(row))
+              ? preset.map((row) => (schema.id === 'assignment' ? assignmentRow(erpActorFio(user), row) : newRow(row)))
               : schema.id === 'assignment'
-                ? [newRow()]
+                ? [assignmentRow(erpActorFio(user))]
                 : []
             return [table.key, rows]
           })
@@ -1177,14 +1190,22 @@ export function DocflowCreateDialog({
               {wide.map((field) => renderField(field, true))}
 
               {schema.tables.map((table) => (
-                <section key={table.key} className={`df1c-table${changed.includes(table.key) && editing ? ' is-changed' : ''}`}>
+                <section
+                  key={table.key}
+                  className={`df1c-table${schema.id === 'assignment' && table.key === 'Поручения' ? ' is-assignment' : ''}${changed.includes(table.key) && editing ? ' is-changed' : ''}`}
+                >
                   <div className="df1c-table-head">
                     <h3>{table.label}</h3>
                     {!readOnly ? (
                       <button
                         type="button"
                         className="df1c-btn"
-                        onClick={() => updateTable(table.key, (rows) => [...rows, newRow()])}
+                        onClick={() =>
+                          updateTable(table.key, (rows) => [
+                            ...rows,
+                            schema.id === 'assignment' ? assignmentRow(erpActorFio(user)) : newRow()
+                          ])
+                        }
                       >
                         <Plus size={14} aria-hidden /> Добавить
                       </button>
@@ -1198,12 +1219,12 @@ export function DocflowCreateDialog({
                           {table.columns.map((column) => (
                             <th
                               key={column.key}
-                              className={`df1c-col-${column.type}${column.key === 'Мероприятие' ? ' df1c-col-measure' : ''}${column.key === 'ОтветственноеЛицо_Key' ? ' df1c-col-executor' : ''}`}
+                              className={columnClass(column)}
                             >
                               {column.label}
                             </th>
                           ))}
-                          {schema.files && table.key === 'Поручения' ? <th className="df1c-col-ref">Файл</th> : null}
+                          {schema.files && table.key === 'Поручения' ? <th className="df1c-col-file">Файл</th> : null}
                           {!readOnly ? <th className="df1c-col-delete" /> : null}
                         </tr>
                       </thead>
@@ -1214,7 +1235,7 @@ export function DocflowCreateDialog({
                             {table.columns.map((column) => (
                               <td
                                 key={column.key}
-                                className={`df1c-col-${column.type}${column.key === 'Мероприятие' ? ' df1c-col-measure' : ''}${column.key === 'ОтветственноеЛицо_Key' ? ' df1c-col-executor' : ''}`}
+                                className={columnClass(column)}
                               >
                                 <FieldInput
                                   user={user}
@@ -1234,7 +1255,7 @@ export function DocflowCreateDialog({
                               </td>
                             ))}
                             {schema.files && table.key === 'Поручения' ? (
-                              <td className="df1c-col-ref">
+                              <td className="df1c-col-file">
                                 <div className="df1c-task-files">
                                   {(rowFiles[row.id] || []).map((name) => (
                                     <span key={name} className="df1c-file-name" title={name}>
@@ -1291,8 +1312,9 @@ export function DocflowCreateDialog({
                   )}
                   {schema.id === 'assignment' && table.key === 'Поручения' && !readOnly ? (
                     <p className="df1c-muted">
-                      Исполнитель выбирается из тех же ФИО, что и при входе. После записи по каждому мероприятию с исполнителем в
-                      Документооборот уходит задача «Исполнить».
+                      Исполнитель и проверяющий выбираются из тех же ФИО, что и при входе. У каждого мероприятия свой
+                      проверяющий: от его имени уходит задача «Исполнить», и он же её проверяет. Пустое поле оставляет
+                      прежнее: задачу отправляет вошедший, проверяет руководитель поручения.
                     </p>
                   ) : null}
                 </section>
@@ -1361,7 +1383,10 @@ export function DocflowCreateDialog({
                           className="df1c-file-name df1c-link"
                           title="Открыть файл"
                           onClick={() =>
-                            void openDocflowAttachment(file).catch((err: unknown) =>
+                            void openDocflowAttachment({
+                              ...file,
+                              entity: ATTACHED_FILES[schema.id as keyof typeof ATTACHED_FILES] || ''
+                            }).catch((err: unknown) =>
                               setError(err instanceof Error ? err.message : 'Файл не открылся')
                             )
                           }

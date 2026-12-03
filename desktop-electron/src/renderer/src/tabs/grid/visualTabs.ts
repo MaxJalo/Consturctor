@@ -79,7 +79,7 @@ export function visualWidgetLabel(tab: VisualTab, id: string): string {
 /** Ключ хранения совпадает с рабочими вкладками, чтобы превью и вкладка делили одну раскладку. */
 export function visualStorageKey(tabId: string, userId: string): string {
   const uid = userId.trim() || 'default'
-  if (tabId === 'assignments_registry') return `orch-tab-chrome-v11:assignments_registry-v3:${uid}`
+  if (tabId === 'assignments_registry') return `orch-tab-chrome-v11:assignments_registry-v4:${uid}`
   if (tabId === 'agent_library') return `orch-tab-chrome-v11:agent_library-v2:${uid}`
   if (tabId === 'meetings') return `orch-tab-chrome-v11:meetings-v3:${uid}`
   if (tabId === 'kpi') return `orch-tab-chrome-v11:kpi-v5:${uid}`

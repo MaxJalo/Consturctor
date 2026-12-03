@@ -715,7 +715,7 @@ export function AssignmentsRegistryGridTab({
       userId={user.id || ''}
       defaults={DEFAULT_ASSIGNMENTS_REGISTRY_LAYOUT}
       hideGlobalPeriod
-      labels={{ main: 'Таблица', side: 'Карточка поручения' }}
+      labels={{ main: 'Таблица' }}
       chromeTiles={summaryTilesAsChrome(tiles, activeTileId, onTileSelect)}
       filterToolbarExtra={
         <div className="registry-filter-toolbar-actions">
@@ -822,6 +822,7 @@ export function AssignmentsRegistryGridTab({
           </div>
         ),
         main: (
+          <div className="registry-board registry-widget-fill">
           <div className="wp-card registry-table-card registry-widget-fill">
             {error ? <p className="registry-table-error">{error}</p> : null}
             {printError ? <p className="registry-table-error">{printError}</p> : null}
@@ -880,17 +881,18 @@ export function AssignmentsRegistryGridTab({
               />
             )}
           </div>
-        ),
-        side: (
-          <div className="wp-card registry-side-card registry-widget-fill">
-            <AssignmentsRegistryDetailPanel
-              user={user}
-              row={selectedRow}
-              linesLoading={detailLinesLoading}
-              onClose={() => pickRow(null)}
-              onOpenForm={selectedRow ? () => openAssignmentForm(selectedRow) : undefined}
-              check={selectedRow ? closureByNumber.get(selectedRow.number) : undefined}
-            />
+          {selectedRow ? (
+            <div className="wp-card registry-side-card registry-widget-fill">
+              <AssignmentsRegistryDetailPanel
+                user={user}
+                row={selectedRow}
+                linesLoading={detailLinesLoading}
+                onClose={() => pickRow(null)}
+                onOpenForm={() => openAssignmentForm(selectedRow)}
+                check={closureByNumber.get(selectedRow.number)}
+              />
+            </div>
+          ) : null}
           </div>
         )
       }}

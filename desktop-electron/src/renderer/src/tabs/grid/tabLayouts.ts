@@ -82,26 +82,15 @@ export const DEFAULT_AGENT_LIBRARY_LAYOUT: LayoutItem[] = [
   }
 ]
 
-/** 16×12: таблица 12×12, карточка поручения 4×12. */
+/** 16×12: таблица на всю сетку. Карточка поручения открывается справа по клику на строку. */
 export const DEFAULT_ASSIGNMENTS_REGISTRY_LAYOUT: LayoutItem[] = [
   {
     i: 'main',
     x: 0,
     y: 0,
-    w: 12,
+    w: 16,
     h: 12,
     minW: 8,
-    minH: 6,
-    maxW: 16,
-    maxH: 12
-  },
-  {
-    i: 'side',
-    x: 12,
-    y: 0,
-    w: 4,
-    h: 12,
-    minW: 3,
     minH: 6,
     maxW: 16,
     maxH: 12

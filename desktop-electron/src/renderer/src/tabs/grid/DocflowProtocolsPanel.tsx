@@ -38,6 +38,7 @@ import {
 import { createProtocolOnBasis } from '../../workplace/meetingProtocolCreate'
 import { clearProtocolFocus, peekProtocolFocus } from '../../workplace/protocolFocus'
 import { protocolPrintPreviewHtml } from '../../workplace/protocolPrintXlsx'
+import { PROTOCOL_FILES } from '../../workplace/docflowAttachments'
 import { DocflowFileOpenButton } from './DocflowAttachments'
 import { DocflowCardFrame } from './DocflowCardFrame'
 import { DocflowOpenFormBar } from './DocflowOpenFormBar'
@@ -197,7 +198,7 @@ function FileChips({ files }: { files: ProtocolFile[] }): React.JSX.Element | nu
   return (
     <div className="docflow-chips docflow-files">
       {files.map((file) => (
-        <DocflowFileOpenButton key={file.id} file={file}>
+        <DocflowFileOpenButton key={file.id} file={file} entity={PROTOCOL_FILES}>
           <Paperclip size={11} aria-hidden />
           {file.name || '—'}
         </DocflowFileOpenButton>
@@ -868,7 +869,7 @@ function ProtocolCardView({ card, onSaved }: { card: ProtocolCard; onSaved: () =
             <ul className="docflow-lines">
               {files.map((file) => (
                 <li key={file.id}>
-                  <DocflowFileOpenButton file={file}>{file.name || '—'}</DocflowFileOpenButton>
+                  <DocflowFileOpenButton file={file} entity={PROTOCOL_FILES}>{file.name || '—'}</DocflowFileOpenButton>
                   <div>
                     {fileSize(file.size) ? <span>{fileSize(file.size)}</span> : null}
                     {file.created ? <span>{onlyDay(file.created)}</span> : null}

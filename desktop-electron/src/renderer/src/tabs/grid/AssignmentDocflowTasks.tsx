@@ -3,6 +3,7 @@ import { DocflowReviewButtons } from '../../components/agentfeed/DocflowActionsB
 import type { ClosureCheckAssignment, ClosureCheckLine } from '../../components/agentfeed/docflowActions'
 import { formatCorrespondenceDate } from '../../workplace/fetchDocflowCorrespondence'
 import type { AssignmentCard, AssignmentFile, AssignmentTask } from '../../workplace/fetchDocflowAssignments'
+import { ATTACHED_FILES } from '../../workplace/docflowAttachments'
 import { DocflowFileOpenButton } from './DocflowAttachments'
 import './docflowGrid.css'
 
@@ -78,7 +79,7 @@ export function AssignmentFileList({ files }: { files: AssignmentFile[] }): Reac
     <ul className="docflow-files assignment-files">
       {files.map((file) => (
         <li key={file.id} title={file.created ? `Загружен ${day(file.created)}` : undefined}>
-          <DocflowFileOpenButton file={file}>
+          <DocflowFileOpenButton file={file} entity={ATTACHED_FILES.assignment}>
             <Paperclip size={12} aria-hidden />
             <span className="assignment-file-name">
               {file.name}

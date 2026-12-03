@@ -1,9 +1,10 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import './createOneCTask.css'
 
 const LIST_MAX_HEIGHT = 280
 const LIST_MAX_ITEMS = 200
+const SCREEN_GAP = 8
 
 /** Поле ФИО с прокручиваемым списком подсказок (datalist не даёт задать высоту). */
 export function FioCombobox({
@@ -24,7 +25,7 @@ export function FioCombobox({
   const listRef = useRef<HTMLUListElement | null>(null)
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(-1)
-  const [pos, setPos] = useState({ top: 0, left: 0, width: 0, up: false })
+  const [pos, setPos] = useState({ top: 0, left: 0, width: 0, up: false, capped: false })
 
   const items = useMemo(() => {
     const words = value.trim().toLowerCase().replace(/ё/g, 'е').split(/\s+/).filter(Boolean)
@@ -37,16 +38,36 @@ export function FioCombobox({
       .slice(0, LIST_MAX_ITEMS)
   }, [hints, value])
 
-  const place = (): void => {
+  const place = useCallback((): void => {
     const box = inputRef.current?.getBoundingClientRect()
     if (!box) return
     const up = window.innerHeight - box.bottom < LIST_MAX_HEIGHT + 16 && box.top > LIST_MAX_HEIGHT + 16
-    setPos({ top: up ? box.top - 4 : box.bottom + 4, left: box.left, width: box.width, up })
-  }
+    const list = listRef.current
+    let width = box.width
+    let capped = false
+    if (list) {
+      const previous = list.style.width
+      list.style.width = 'max-content'
+      const content = Math.ceil(list.getBoundingClientRect().width)
+      list.style.width = previous
+      const maxWidth = Math.max(box.width, window.innerWidth - SCREEN_GAP * 2)
+      width = Math.min(Math.max(box.width, content), maxWidth)
+      capped = content > width + 1
+    }
+    let left = box.left
+    if (left + width > window.innerWidth - SCREEN_GAP) {
+      left = Math.max(SCREEN_GAP, window.innerWidth - SCREEN_GAP - width)
+    }
+    setPos({ top: up ? box.top - 4 : box.bottom + 4, left, width, up, capped })
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!open) return
+    place()
+  }, [open, items, place])
 
   useEffect(() => {
     if (!open) return
-    place()
     const onMove = (): void => place()
     window.addEventListener('resize', onMove)
     document.addEventListener('scroll', onMove, true)
@@ -54,7 +75,7 @@ export function FioCombobox({
       window.removeEventListener('resize', onMove)
       document.removeEventListener('scroll', onMove, true)
     }
-  }, [open])
+  }, [open, place])
 
   useEffect(() => {
     setActive(-1)
@@ -116,19 +137,20 @@ export function FioCombobox({
               ref={listRef}
               id={listId}
               role="listbox"
-              className="tc-combo-list"
+              className={`tc-combo-list${pos.capped ? ' is-capped' : ''}`}
               style={{
                 top: pos.top,
                 left: pos.left,
-                width: pos.width,
+                width: pos.width || undefined,
                 maxHeight: LIST_MAX_HEIGHT,
                 transform: pos.up ? 'translateY(-100%)' : undefined
               }}
             >
               {items.map((fio, index) => (
                 <li
-                  key={fio}
+                  key={`${fio}-${index}`}
                   role="option"
+                  title={fio}
                   aria-selected={index === active}
                   className={index === active ? 'is-active' : undefined}
                   onMouseDown={(event) => {

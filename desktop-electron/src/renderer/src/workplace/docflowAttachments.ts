@@ -30,7 +30,7 @@ export const ATTACHED_FILES = {
   service_aho: 'Catalog_ТД_ЗаявкаВ_АХОПрисоединенныеФайлы'
 } as const
 
-const PROTOCOL_FILES = 'Catalog_ТД_ПротоколПрисоединенныеФайлы'
+export const PROTOCOL_FILES = 'Catalog_ТД_ПротоколПрисоединенныеФайлы'
 
 /** Каталог присоединённых файлов по названию документа задачи. */
 export function attachedFilesEntity(title: string): string {
@@ -93,10 +93,17 @@ export async function loadDocflowAttachments(
     .filter((file) => GUID_RE.test(file.id))
 }
 
-export async function openDocflowAttachment(file: { id: string; name: string; extension?: string }): Promise<void> {
+export async function openDocflowAttachment(file: {
+  id: string
+  name: string
+  extension?: string
+  entity?: string
+}): Promise<void> {
   if (!GUID_RE.test(file.id)) throw new Error('У вложения нет ссылки 1С')
+  const entity = (file.entity || '').trim()
+  const query = entity ? `?entity=${encodeURIComponent(entity)}` : ''
   const result = await window.api.download({
-    url: `/api/v1/tools/onec-artifacts/${encodeURIComponent(file.id)}`,
+    url: `/api/v1/tools/onec-artifacts/${encodeURIComponent(file.id)}${query}`,
     defaultName: attachmentFileName(file),
     token: api.getToken(),
     temporary: true,

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { FileText, Paperclip } from 'lucide-react'
 import type { UserProfile } from '../../api/types'
-import { ATTACHED_FILES } from '../../workplace/docflowAttachments'
+import { ATTACHED_FILES, PROTOCOL_FILES } from '../../workplace/docflowAttachments'
 import {
   documentHasJournal,
   documentKindLabel,
@@ -55,7 +55,7 @@ function ProtocolFiles({ files }: { files: ProtocolFile[] }): React.JSX.Element 
         <ul className="docflow-files">
           {listed.map((file) => (
             <li key={file.id}>
-              <DocflowFileOpenButton file={file}>
+              <DocflowFileOpenButton file={file} entity={PROTOCOL_FILES}>
                 <Paperclip size={12} aria-hidden />
                 {file.name || 'Файл'}
               </DocflowFileOpenButton>

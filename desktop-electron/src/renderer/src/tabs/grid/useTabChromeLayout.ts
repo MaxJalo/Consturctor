@@ -125,7 +125,8 @@ export type TabChromePersist = {
 function storageKey(tabId: string, userId: string): string {
   const uid = userId.trim() || 'default'
   if (tabId === 'assignments_registry') {
-    return `${TAB_CHROME_STORAGE_KEY}:assignments_registry-v3:${uid}`
+    // v4 — карточка поручения больше не виджет сетки, таблица на всю ширину.
+    return `${TAB_CHROME_STORAGE_KEY}:assignments_registry-v4:${uid}`
   }
   if (tabId === 'agent_library') {
     return `${TAB_CHROME_STORAGE_KEY}:agent_library-v2:${uid}`

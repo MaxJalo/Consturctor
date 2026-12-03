@@ -14,10 +14,12 @@ function fileLabel(file: DocflowAttachment): string {
 
 export function DocflowFileOpenButton({
   file,
+  entity,
   className,
   children
 }: {
   file: { id: string; name: string; extension?: string }
+  entity?: string
   className?: string
   children: React.ReactNode
 }): React.JSX.Element {
@@ -35,7 +37,7 @@ export function DocflowFileOpenButton({
           if (opening) return
           setOpening(true)
           setError('')
-          void openDocflowAttachment(file)
+          void openDocflowAttachment({ ...file, entity })
             .catch((err: unknown) => {
               setError(err instanceof Error ? err.message : 'Не удалось открыть вложение')
             })
@@ -98,7 +100,7 @@ export function DocflowAttachments({
         <ul className="docflow-files">
           {files.map((file) => (
             <li key={file.id}>
-              <DocflowFileOpenButton file={file}>
+              <DocflowFileOpenButton file={file} entity={entity}>
                 <Paperclip size={12} aria-hidden />
                 {fileLabel(file)}
               </DocflowFileOpenButton>

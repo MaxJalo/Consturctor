@@ -7,7 +7,7 @@ import {
   documentKindLabel,
   type TaskDocumentKind
 } from '../../workplace/documentOpen'
-import { attachmentFileName, openDocflowAttachment } from '../../workplace/docflowAttachments'
+import { ATTACHED_FILES, PROTOCOL_FILES, attachmentFileName, openDocflowAttachment } from '../../workplace/docflowAttachments'
 import {
   readDocflowDocument,
   type DocflowCard,
@@ -215,7 +215,15 @@ async function loadPreview(
   return previewFromDocflow(asRecord(response.result), title)
 }
 
-function FileButton({ user, file }: { user: UserProfile; file: PreviewFile }): React.JSX.Element {
+function FileButton({
+  user,
+  file,
+  entity
+}: {
+  user: UserProfile
+  file: PreviewFile
+  entity: string
+}): React.JSX.Element {
   const [opening, setOpening] = useState(false)
   const [error, setError] = useState('')
   const label = attachmentFileName(file)
@@ -224,7 +232,7 @@ function FileButton({ user, file }: { user: UserProfile; file: PreviewFile }): R
   if (file.source === 'erp') {
     return (
       <li>
-        <DocflowFileOpenButton file={file}>
+        <DocflowFileOpenButton file={file} entity={entity}>
           <Paperclip size={12} aria-hidden />
           {label}
           {size ? <span className="docflow-muted"> · {size}</span> : null}
@@ -257,7 +265,7 @@ function FileButton({ user, file }: { user: UserProfile; file: PreviewFile }): R
               )
               .then((ready) => {
                 if (!ready.ok) throw new Error(ready.error || 'Не удалось получить файл из 1С')
-                return openDocflowAttachment(file)
+                return openDocflowAttachment({ ...file, entity })
               })
               .catch((err: unknown) => {
                 setError(err instanceof Error ? err.message : 'Не удалось открыть файл')
@@ -453,7 +461,18 @@ export function TaskDocumentPreviewModal({
                 {preview.files.length ? (
                   <ul className="docflow-files">
                     {preview.files.map((file) => (
-                      <FileButton key={file.id} user={user} file={file} />
+                      <FileButton
+                        key={file.id}
+                        user={user}
+                        file={file}
+                        entity={
+                          kind === 'protocol'
+                            ? PROTOCOL_FILES
+                            : kind && kind in ATTACHED_FILES
+                              ? ATTACHED_FILES[kind]
+                              : ''
+                        }
+                      />
                     ))}
                   </ul>
                 ) : (
