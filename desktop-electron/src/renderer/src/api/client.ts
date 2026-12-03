@@ -1290,7 +1290,7 @@ export class ApiClient {
     })
   }
 
-  async screenWatchAnalyze(campaignId: string): Promise<{ ok: boolean }> {
+  async screenWatchAnalyze(campaignId: string): Promise<{ ok: boolean; fresh?: boolean }> {
     return this.request('POST', `/api/v1/screen-watch/campaigns/${encodeURIComponent(campaignId)}/analyze`, {
       timeoutMs: 20_000
     })

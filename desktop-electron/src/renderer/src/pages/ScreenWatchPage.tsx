@@ -846,6 +846,11 @@ function CampaignPanel({
   const todayIndex = campaign.days.indexOf(campaign.today)
   const dayNo = todayIndex >= 0 ? todayIndex + 1 : campaign.days.length
   const analysis = campaign.analysis
+  // Новых фрагментов нет — кнопка разбирает всё заново и пересобирает документы.
+  const again = !fragments.waitingAnalysis && fragments.done > 0
+  const docItems = campaign.documents.items
+  const hasDocs = docItems.length > 0
+  const docsBusy = docItems.some((item) => item.status === 'pending' || item.status === 'running')
 
   return (
     <section className="bp-panel">
@@ -961,11 +966,19 @@ function CampaignPanel({
         <button
           className="bp-btn secondary"
           type="button"
-          disabled={busy !== '' || analysisRunning || !canAnalyze || !fragments.waitingAnalysis}
-          onClick={onAnalyze}
-          title={fragments.waitingAnalysis ? '' : 'Новых расшифрованных фрагментов нет'}
+          disabled={busy !== '' || analysisRunning || !canAnalyze || (!fragments.waitingAnalysis && !fragments.done) || docsBusy}
+          onClick={() => {
+            if (!again || !hasDocs || window.confirm('Процессы, инструкции и регламент будут собраны заново. Продолжить?')) onAnalyze()
+          }}
+          title={
+            docsBusy
+              ? 'Инструкции и регламент ещё формируются'
+              : again
+                ? 'Разобрать все расшифровки заново и пересобрать инструкции и регламент'
+                : ''
+          }
         >
-          Разобрать сейчас
+          {again ? 'Разобрать заново' : 'Разобрать сейчас'}
         </button>
       </div>
     </section>

@@ -488,6 +488,57 @@ def test_tick_builds_requested_documents_when_the_page_is_closed(db, monkeypatch
     assert db.query(ScreenWatchDocument).count() == 3
 
 
+def test_rebuild_reanalyzes_everything_and_rebuilds_documents(db, monkeypatch, tmp_path):
+    monkeypatch.setattr(documents, "kick", lambda campaign_id: None)
+    row = _finished_campaign(db, monkeypatch)
+    assert analyst.has_news(db, row.id) is False
+    documents.start(db, row)
+    old = db.query(ScreenWatchDocument).order_by(ScreenWatchDocument.position).first()
+    old.status = "running"
+    db.commit()
+    # Пока документы пишутся, разбирать заново нельзя.
+    with pytest.raises(campaigns.WatchError):
+        analyst.rebuild(db, row)
+
+    old_file = tmp_path / "old.docx"
+    old_file.write_bytes(b"docx")
+    for item in db.query(ScreenWatchDocument).all():
+        item.status, item.path = "done", str(old_file)
+    db.commit()
+    analyst.rebuild(db, row)
+    assert db.query(ScreenWatchDocument).count() == 0 and not old_file.exists()
+    assert analyst.has_news(db, row.id) is True
+    assert row.documents_requested is True and row.processes == PROCESSES
+
+    seen: dict[str, object] = {}
+
+    def agent(run_id, workspace, prompt, title):
+        seen["known"] = json.loads((workspace / "processes.json").read_text(encoding="utf-8"))
+        (workspace / "processes.json").write_text(
+            json.dumps({"summary": "Только почта", "processes": [PROCESSES[0]]}, ensure_ascii=False), encoding="utf-8"
+        )
+        return []
+
+    monkeypatch.setattr(analyst, "SessionLocal", documents.SessionLocal)
+    monkeypatch.setattr(analyst, "WORK_ROOT", tmp_path / "analysis")
+    monkeypatch.setattr(analyst, "run_agent", agent)
+    monkeypatch.setattr(analyst.access_advisor, "_remember_history", lambda **_: None)
+    assert analyst.analyze(row.id, fresh=True) is True
+    # Разбор заново не видит прежних процессов: лишний процесс из старого разбора уходит.
+    assert seen["known"] == {"summary": "", "processes": []}
+    db.expire_all()
+    assert [item["id"] for item in row.processes] == ["bp-1"]
+    kinds = [item.kind for item in db.query(ScreenWatchDocument).order_by(ScreenWatchDocument.position)]
+    assert kinds == ["instruction", "regulation"]
+
+
+def test_rebuild_needs_transcribed_fragments(db, monkeypatch):
+    _today(monkeypatch, date(2026, 11, 12))
+    row, _ = campaigns.create(db, _auth(), 1)
+    with pytest.raises(campaigns.WatchError):
+        analyst.rebuild(db, row)
+
+
 def test_failed_document_is_retried_and_others_are_kept(db, monkeypatch):
     row = _finished_campaign(db, monkeypatch)
     monkeypatch.setattr(documents, "kick", lambda campaign_id: None)

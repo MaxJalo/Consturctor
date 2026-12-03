@@ -230,6 +230,22 @@ def start(db: Session, row: ScreenWatchCampaign) -> None:
     kick(row.id)
 
 
+def discard(db: Session, row: ScreenWatchCampaign) -> None:
+    """Перед разбором заново: прежние инструкции и регламент собраны по старым процессам.
+
+    Если период уже закончился, после нового разбора они соберутся сами. Изменения коммитит вызывающий.
+    """
+    items = _rows(db, row.id)
+    if any(item.status in {"pending", "running"} for item in items):
+        raise campaigns.WatchError("Инструкции и регламент ещё формируются — разобрать заново можно после них")
+    for item in items:
+        if item.path:
+            Path(item.path).unlink(missing_ok=True)
+        db.delete(item)
+    if period_over(row):
+        row.documents_requested = True
+
+
 def start_requested(campaign_id: str) -> bool:
     """«Да, создать регламент»: завести очередь документов, как только закончился разбор процессов."""
     db = SessionLocal()
