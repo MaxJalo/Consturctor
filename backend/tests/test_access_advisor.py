@@ -286,3 +286,19 @@ def test_checkmark_gives_the_read_key(db):
     assert explorer.access_level(db, COLLEAGUE, entry) == "read"
     with pytest.raises(explorer.ExplorerError):
         explorer.write_file(db, COLLEAGUE, item["id"], b"new")
+
+
+def test_config_dir_uses_env_override(monkeypatch, tmp_path):
+    from app.services.server_agents.access_advisor import resolve_config_dir
+
+    monkeypatch.setenv("CONSTRUCTOR_AGENT_CONFIG", str(tmp_path))
+    assert resolve_config_dir() == tmp_path
+
+
+def test_config_dir_points_at_repo_runner(monkeypatch):
+    from app.services.server_agents.access_advisor import resolve_config_dir
+
+    monkeypatch.delenv("CONSTRUCTOR_AGENT_CONFIG", raising=False)
+    config_dir = resolve_config_dir()
+    assert config_dir.name == "02-plan-instruction"
+    assert (config_dir / "runner.mjs").is_file()

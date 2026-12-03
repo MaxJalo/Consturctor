@@ -1,7 +1,7 @@
 x-backend: &backend
   build:
-    context: ./backend
-    dockerfile: Dockerfile
+    context: .
+    dockerfile: backend/Dockerfile
   image: constructor-backend:local
   env_file:
     - path: ./backend/.env
