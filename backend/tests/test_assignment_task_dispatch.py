@@ -76,6 +76,36 @@ def test_probe_stays_silent(monkeypatch: pytest.MonkeyPatch) -> None:
     assert launches == []
 
 
+def test_launched_process_is_saved_on_the_assignment_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    process_id = "c76198d9-eee2-11f1-98d9-6cb31113810e"
+    launches: list[dict] = []
+    _install(monkeypatch, launches)
+
+    def launch(config, **kwargs):
+        launches.append(kwargs)
+        return {"id": process_id}
+
+    monkeypatch.setattr(dispatch, "launch_measure", launch)
+    saved: list[tuple] = []
+    monkeypatch.setattr(
+        "app.services.erp_assignments.bind_measure_processes",
+        lambda ref_key, bindings: saved.append((ref_key, bindings)) or 1,
+    )
+    body = _body()
+    body["Поручения"] = [body["Поручения"][0] | {"LineNumber": "1"}]
+    dispatch.dispatch_assignment_tasks(
+        body,
+        ref_key=REF,
+        number="АСТ00-00137",
+        actor_fio=CUSTOMER_FIO,
+        args={"password": "secret", "fio": CUSTOMER_FIO},
+    )
+    assert saved[0][0] == REF
+    assert saved[0][1][0]["process_id"] == process_id
+    assert saved[0][1][0]["line"] == "1"
+    assert saved[0][1][0]["text"] == "Собрать цифры"
+
+
 def test_each_measure_becomes_its_own_task(monkeypatch: pytest.MonkeyPatch) -> None:
     launches: list[dict] = []
     _install(monkeypatch, launches)
@@ -94,8 +124,103 @@ def test_each_measure_becomes_its_own_task(monkeypatch: pytest.MonkeyPatch) -> N
     assert launches[0]["performer"]["name"] == EXECUTOR_FIO
     assert launches[1]["performer"]["name"] == OTHER_FIO
     assert launches[0]["verifier"]["name"] == CUSTOMER_FIO
+    assert launches[0]["author"] is None
     assert "АСТ00-00007" in launches[0]["description"]
+
+
+def test_each_measure_uses_its_own_checker(monkeypatch: pytest.MonkeyPatch) -> None:
+    launches: list[dict] = []
+    _install(monkeypatch, launches)
+    first = "11111111-1111-1111-1111-111111111111"
+    second = "22222222-2222-2222-2222-222222222222"
+    first_fio = "Амураль Игорь Борисович"
+    second_fio = "Соломичева Мария Ивановна"
+    monkeypatch.setattr(
+        dispatch,
+        "_names",
+        lambda keys: {
+            CUSTOMER: CUSTOMER_FIO,
+            EXECUTOR: EXECUTOR_FIO,
+            OTHER: OTHER_FIO,
+            first: first_fio,
+            second: second_fio,
+        },
+    )
+    body = _body()
+    body["Поручения"][0]["Проверяющий_Key"] = first
+    body["Поручения"][1]["Проверяющий_Key"] = second
+    result = dispatch.dispatch_assignment_tasks(
+        body,
+        ref_key=REF,
+        number="АСТ00-00008",
+        actor_fio=CUSTOMER_FIO,
+        args={"password": "secret"},
+    )
+    assert result["sent"] == [EXECUTOR_FIO, OTHER_FIO]
+    assert launches[0]["verifier"]["name"] == first_fio
+    assert launches[0]["author"]["name"] == first_fio
+    assert launches[1]["verifier"]["name"] == second_fio
+    assert launches[1]["author"]["name"] == second_fio
+
+
+def test_missing_checker_does_not_stop_the_other_measure(monkeypatch: pytest.MonkeyPatch) -> None:
+    launches: list[dict] = []
+    _install(monkeypatch, launches)
+    first = "11111111-1111-1111-1111-111111111111"
+    second = "22222222-2222-2222-2222-222222222222"
+    first_fio = "Амураль Игорь Борисович"
+    second_fio = "Соломичева Мария Ивановна"
+    monkeypatch.setattr(
+        dispatch,
+        "_names",
+        lambda keys: {
+            CUSTOMER: CUSTOMER_FIO,
+            EXECUTOR: EXECUTOR_FIO,
+            OTHER: OTHER_FIO,
+            first: first_fio,
+            second: second_fio,
+        },
+    )
+
+    def do_user(config, fio: str) -> dict[str, str]:
+        if fio == first_fio:
+            raise RuntimeError("нет в документообороте")
+        return {"name": fio, "id": fio, "type": "DMUser"}
+
+    monkeypatch.setattr(dispatch, "_do_user", do_user)
+    body = _body()
+    body["Поручения"][0]["Проверяющий_Key"] = first
+    body["Поручения"][1]["Проверяющий_Key"] = second
+    result = dispatch.dispatch_assignment_tasks(
+        body,
+        ref_key=REF,
+        number="АСТ00-00009",
+        actor_fio=CUSTOMER_FIO,
+        args={"password": "secret"},
+    )
+    assert result["sent"] == [OTHER_FIO]
+    assert result["failed"][0]["who"] == first_fio
+    assert "проверяющий не найден" in result["failed"][0]["error"]
+    assert launches[0]["verifier"]["name"] == second_fio
     assert all(item["ref_key"] == REF for item in launches)
+
+
+def test_checker_who_is_the_session_user_keeps_the_document_author(monkeypatch: pytest.MonkeyPatch) -> None:
+    launches: list[dict] = []
+    _install(monkeypatch, launches)
+    body = _body()
+    body["Поручения"][0]["Проверяющий_Key"] = CUSTOMER
+    result = dispatch.dispatch_assignment_tasks(
+        body,
+        ref_key=REF,
+        number="АСТ00-00010",
+        actor_fio=CUSTOMER_FIO,
+        args={"password": "secret"},
+    )
+    assert EXECUTOR_FIO in result["sent"]
+    own = next(item for item in launches if item["performer"]["name"] == EXECUTOR_FIO)
+    assert own["verifier"]["name"] == CUSTOMER_FIO
+    assert own["author"] is None
 
 
 def test_one_failure_does_not_stop_the_next_measure(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -267,7 +392,9 @@ def test_launch_measure_targets_the_assignment_document(monkeypatch: pytest.Monk
     assert seen["process"] == "DMBusinessProcessPerformance"
     assert seen["target"] == {"id": REF, "type": "DMInternalDocument"}
     assert seen["fill"]["due"] == datetime(2026, 11, 20, 23, 59, 59)
-    assert seen["fill"]["performers"] == [{"user": performer, "due": datetime(2026, 11, 20, 23, 59, 59), "note": ""}]
+    assert seen["fill"]["performers"] == [
+        {"user": performer, "due": datetime(2026, 11, 20, 23, 59, 59), "note": "Собрать цифры"}
+    ]
     assert seen["fill"]["verifier"] == verifier
     assert seen["node"] is node
 
@@ -303,12 +430,23 @@ def test_share_skips_probe_and_session_without_password() -> None:
 
 def test_settle_signs_the_card_with_the_assignment_number(monkeypatch: pytest.MonkeyPatch) -> None:
     renamed: dict = {}
+    linked: list[tuple[str, str]] = []
 
-    def rename(_config, document_id, *, title, reg_number, timeout):
-        renamed.update(document_id=document_id, title=title, reg_number=reg_number)
+    def rename(_config, document_id, *, title, reg_number, timeout, assignment_id="", registered_at=""):
+        renamed.update(
+            document_id=document_id,
+            title=title,
+            reg_number=reg_number,
+            assignment_id=assignment_id,
+            registered_at=registered_at,
+        )
+
+    def link(_config, assignment_id, document_id, *, title, timeout):
+        linked.append((assignment_id, document_id))
 
     monkeypatch.setattr(dispatch, "_open_config", lambda args, actor: object())
     monkeypatch.setattr("app.tools.onec.dok_create.rename_internal_document", rename)
+    monkeypatch.setattr("app.tools.onec.dok_create.link_assignment_document", link)
     dispatch.settle_shared_assignment_document(
         SHARED,
         actual_ref=SHARED,
@@ -321,6 +459,9 @@ def test_settle_signs_the_card_with_the_assignment_number(monkeypatch: pytest.Mo
     assert renamed["document_id"] == SHARED
     assert renamed["reg_number"] == "АСТ00-00140"
     assert renamed["title"] == "Поручения (ТД) АСТ00-00140 от 02.12.2026 11:40:00"
+    assert renamed["assignment_id"] == SHARED
+    assert renamed["registered_at"] == "2026-12-02T11:40:00"
+    assert linked == [(SHARED, SHARED)]
 
 
 def test_settle_discards_a_card_the_assignment_did_not_keep(monkeypatch: pytest.MonkeyPatch) -> None:

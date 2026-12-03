@@ -11,6 +11,8 @@ from app.services.erp_assignments import (
     PROBE_MARK,
     build_assignment_filter,
     build_create_body,
+    build_line_due_args,
+    build_update_body,
     handle_assignments,
     normalize_assignment_number,
     pick_user_row,
@@ -199,6 +201,45 @@ def test_create_body_builds_lines() -> None:
     assert body["Статус"] == "Создано"
     assert body["Руководитель_Key"] == "4c6b539d-5606-11e0-b816-008048428575"
     assert body["Поручения"][0]["Мероприятие"] == "Punkt"
+
+
+def test_create_body_keeps_each_line_checker() -> None:
+    checker = "22222222-2222-2222-2222-222222222222"
+    body = build_create_body(
+        {
+            "topic": "Novoe poruchenie",
+            "customer_key": "4c6b539d-5606-11e0-b816-008048428575",
+            "due": "2026-09-20",
+            "lines": [
+                {
+                    "text": "Punkt",
+                    "executor_key": "11111111-1111-1111-1111-111111111111",
+                    "checker_key": checker,
+                }
+            ],
+        }
+    )
+    assert body["Поручения"][0]["Проверяющий_Key"] == checker
+
+
+def test_due_shift_keeps_the_line_checker() -> None:
+    checker = "22222222-2222-2222-2222-222222222222"
+    document = {
+        "Ref_Key": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        "СрокПолногоУстраненияНарушений": "2026-11-01T00:00:00",
+        "Поручения": [
+            {
+                "LineNumber": "1",
+                "Мероприятие": "Собрать",
+                "ОтветственноеЛицо_Key": "11111111-1111-1111-1111-111111111111",
+                "Проверяющий_Key": checker,
+                "СрокИсполнения": "2026-11-01T00:00:00",
+            }
+        ],
+    }
+    body = build_update_body(build_line_due_args(document, line_no="1", due="2026-12-01"))
+    assert body["Поручения"][0]["Проверяющий_Key"] == checker
+    assert body["Поручения"][0]["СрокИсполнения"].startswith("2026-12-01")
 
 
 def test_stub_assignments_list() -> None:
@@ -952,6 +993,35 @@ def test_acceptance_writes_measure_flags_and_keeps_the_text(monkeypatch) -> None
     assert line["Проверяющий_Key"] == _CHECKER
     assert line["ДатаФактическогоИсполнения"] == "2026-11-09T00:00:00"
     assert line["ПроцессID"] == ""
+
+
+def test_launched_process_is_written_on_the_measure(monkeypatch) -> None:
+    from app.services.erp_assignments import bind_measure_processes
+
+    patches: list[dict] = []
+    process_id = "c76198d9-eee2-11f1-98d9-6cb31113810e"
+    monkeypatch.setattr(
+        "app.services.erp_assignments._odata_get",
+        lambda args: {"value": [{"ОЧем": "тест проверяющего", "Основание": "Устное поручение"}]},
+    )
+    monkeypatch.setattr(
+        "app.services.erp_assignments._fetch_lines_for_document",
+        lambda ref: (ref, [_measure_line(Мероприятие="тест")]),
+    )
+    monkeypatch.setattr(
+        "app.services.erp_assignments._odata_patch",
+        lambda args: patches.append(args) or {"updated": True},
+    )
+    written = bind_measure_processes(
+        _MEASURE_REF,
+        [{"line": "1", "text": "тест", "process_id": process_id}],
+    )
+    assert written == 1
+    line = patches[0]["body"]["Поручения"][0]
+    assert line["ПроцессID"] == process_id
+    assert line["Отправлена"] is True
+    assert line["Мероприятие"] == "тест"
+    assert line["ОтветственноеЛицо_Key"] == _EXECUTOR
 
 
 def test_return_clears_completion_and_keeps_sent(monkeypatch) -> None:

@@ -419,6 +419,13 @@ KINDS: dict[str, dict[str, Any]] = {
                 "columns": [
                     {"key": "Мероприятие", "label": "Мероприятие", "type": "text", "required": True},
                     {"key": "ОтветственноеЛицо_Key", "label": "Исполнитель", "type": "ref", "catalog": USERS, "hint": "Выберите исполнителя"},
+                    {
+                        "key": "Проверяющий_Key",
+                        "label": "Проверяющий",
+                        "type": "ref",
+                        "catalog": USERS,
+                        "hint": "От чьего имени уйдёт задача",
+                    },
                     {"key": "СрокИсполнения", "label": "Срок", "type": "date"},
                     {"key": "Приоритет", "label": "Приоритет", "type": "enum", "options": _enum(
                         ("Критический", "Критический"),

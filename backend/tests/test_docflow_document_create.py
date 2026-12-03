@@ -661,6 +661,7 @@ def test_assignment_create_notifies_participants(fake: FakeClient, monkeypatch: 
                     {
                         "Мероприятие": "Собрать цифры",
                         "ОтветственноеЛицо_Key": executor,
+                        "Проверяющий_Key": "66666666-6666-6666-6666-666666666666",
                         "СрокИсполнения": "2026-04-01",
                     }
                 ]
@@ -674,6 +675,7 @@ def test_assignment_create_notifies_participants(fake: FakeClient, monkeypatch: 
     assert seen["actor_fio"] == "Жалыбин Максим Дмитриевич"
     assert seen["body"]["Руководитель_Key"] == USER
     assert seen["body"]["Поручения"][0]["ОтветственноеЛицо_Key"] == executor
+    assert seen["body"]["Поручения"][0]["Проверяющий_Key"] == "66666666-6666-6666-6666-666666666666"
     assert seen["body"]["Поручения"][0]["Мероприятие"] == "Собрать цифры"
     assert seen["number"]
 

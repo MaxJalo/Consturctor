@@ -604,11 +604,17 @@ def fill_process(
     due: datetime | None,
     performers: list[dict[str, Any]],
     verifier: dict[str, str] | None = None,
+    author: dict[str, str] | None = None,
     performer_template: ET.Element | None = None,
     priority: str = "",
 ) -> ET.Element:
-    """Заполнить заготовку процесса полями формы. Сроки приходят уже со временем (parse_due)."""
+    """Заполнить заготовку процесса полями формы. Сроки приходят уже со временем (parse_due).
+
+    author подменяет автора, которого ДО поставил по сеансу: задача уходит от этого человека.
+    """
     order = PROCESS_FIELD_ORDER[process_type]
+    if author:
+        set_child(node, "author", order, user_element("author", author))
     if title:
         set_child(node, "name", order, title)
     set_child(node, "description", order, description)
@@ -833,12 +839,13 @@ def link_assignment_document(
 ) -> None:
     """Вкладка «Документооборот» поручения читает задачи по этой связи.
 
-    Повторный вызов для той же пары безопасен. Карточка с тем же GUID, что у
-    поручения, находится и без связи.
+    Повторный вызов для той же пары безопасен. Одинаковый идентификатор —
+    это общая карточка: типы разные (поручение ERP и внутренний документ),
+    без связи вкладка остаётся пустой.
     """
     owner = assignment_id.strip()
     linked = document_id.strip()
-    if not owner or not linked or owner.casefold() == linked.casefold():
+    if not owner or not linked:
         return
     execute_dm(
         config,
@@ -935,6 +942,30 @@ def _update_document(config: DokConfig, node: ET.Element, timeout: float) -> Non
     )
 
 
+def _bind_external_assignment(node: ET.Element, assignment_id: str) -> None:
+    """«Связан с» — карточка поручения. Без неё 1С открывает внутренний документ."""
+    for existing in list(node.findall("m:externalObject", NS)):
+        node.remove(existing)
+    element = ET.Element(_tag("externalObject"))
+    element.set(XSI_TYPE, "ExternalObject")
+    name = ET.SubElement(element, _tag("name"))
+    name.set(_XSI_NIL, "true")
+    ET.SubElement(element, _tag("id")).text = assignment_id.strip()
+    ET.SubElement(element, _tag("type")).text = _ASSIGNMENT_EXTERNAL_TYPE
+    object_id = node.find("m:objectID", NS)
+    if object_id is None:
+        node.insert(0, element)
+        return
+    node.insert(list(node).index(object_id) + 1, element)
+
+
+def _registration_stamp(when: str) -> str:
+    text = (when or "").strip().replace(" ", "T")
+    if len(text) >= 19 and text[4] == "-" and "T" in text[:19]:
+        return text[:19]
+    return ""
+
+
 def rename_internal_document(
     config: DokConfig,
     document_id: str,
@@ -942,15 +973,27 @@ def rename_internal_document(
     title: str,
     reg_number: str,
     timeout: float,
+    assignment_id: str = "",
+    registered_at: str = "",
 ) -> None:
-    """Номер поручения появляется только после записи в ERP — им подписываем уже созданную карточку."""
+    """Подписывает карточку номером и привязывает её к поручению ERP.
+
+    Внешний объект «Документ.ТД_Поручения» нужен, чтобы из задачи открывалась
+    карточка поручения, а не обзор внутреннего документа. Дата регистрации
+    пустой не остаётся: без неё вкладка «Документооборот» не находит карточку.
+    """
     node = _internal_document(config, document_id, timeout)
-    heading = title.strip()[:150] or "Поручение"
-    _ensure_text(node, "name", heading, before="objectID")
-    _ensure_text(node, "title", heading, before="organizationEnabled")
+    heading = title.strip()[:150]
+    if heading:
+        _ensure_text(node, "name", heading, before="objectID")
+        _ensure_text(node, "title", heading, before="organizationEnabled")
     number = reg_number.strip()
-    if number:
+    if number and xml_text(node, "m:regNumber").strip() != number:
         _ensure_text(node, "regNumber", number, before="status")
+    stamp = _registration_stamp(registered_at)
+    if stamp and not xml_text(node, "m:regDate").strip():
+        _ensure_text(node, "regDate", stamp, before="status")
+    _bind_external_assignment(node, (assignment_id or document_id).strip())
     _update_document(config, node, timeout)
 
 

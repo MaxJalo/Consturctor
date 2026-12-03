@@ -500,6 +500,7 @@ def update_document(kind_id: str, ref_key: str, args: dict[str, Any], *, actor_f
             "СрокПолногоУстраненияНарушений": body.get("СрокПолногоУстраненияНарушений")
             or row.get("СрокПолногоУстраненияНарушений")
             or "",
+            "Date": body.get("Date") or row.get("Date") or "",
             "Поручения": body.get("Поручения") or [],
         }
         dispatched = dispatch_assignment_tasks(

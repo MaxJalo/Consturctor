@@ -1182,6 +1182,17 @@ def _session_catalog_ref_key(
     return str(args.get("session_customer_key") or args.get("session_onec_ref") or "").strip()
 
 
+def _checker_key(raw: dict[str, Any]) -> str:
+    """Проверяющий строки: ссылка или ФИО. Пустая ссылка 1С — поля нет."""
+    key = str(raw.get("checker_key") or raw.get("Проверяющий_Key") or "").strip()
+    named = str(raw.get("checker") or "").strip()
+    if key and not _empty_guid(key):
+        return key
+    if named:
+        return resolve_user(named)["ref_key"]
+    return ""
+
+
 def build_create_body(
     args: dict[str, Any],
     *,
@@ -1225,6 +1236,9 @@ def build_create_body(
                     line["СрокИсполнения"] = _odata_datetime(parsed)
             if executor_key:
                 line["ОтветственноеЛицо_Key"] = executor_key
+            checker_key = _checker_key(raw)
+            if checker_key:
+                line["Проверяющий_Key"] = checker_key
             lines.append(line)
     if not lines:
         lines = [{"LineNumber": "1", "Мероприятие": topic, "Приоритет": ""}]
@@ -1297,6 +1311,9 @@ def build_update_body(args: dict[str, Any]) -> dict[str, Any]:
                     line["СрокИсполнения"] = _odata_datetime(parsed)
             if executor_key:
                 line["ОтветственноеЛицо_Key"] = executor_key
+            checker_key = _checker_key(raw)
+            if checker_key:
+                line["Проверяющий_Key"] = checker_key
             rebuilt.append(line)
         body["Поручения"] = rebuilt
     if not body:
@@ -1346,6 +1363,9 @@ def build_line_due_args(document: dict[str, Any], *, line_no: str, due: str) -> 
         executor_key = str(raw.get("ОтветственноеЛицо_Key") or "").strip()
         if executor_key and not _empty_guid(executor_key):
             item["executor_key"] = executor_key
+        checker_key = str(raw.get("Проверяющий_Key") or "").strip()
+        if checker_key and not _empty_guid(checker_key):
+            item["checker_key"] = checker_key
         lines.append(item)
     if not matched:
         raise AssignmentError(f"В поручении нет строки {marker}")
@@ -1425,6 +1445,63 @@ def _paint_measure(row: dict[str, Any], change: dict[str, Any], checker: str) ->
         row["Проверяющий_Key"] = checker
         dirty = True
     return dirty
+
+
+def bind_measure_processes(ref_key: str, bindings: list[dict[str, str]]) -> int:
+    """Пишет ПроцессID запущенного «Исполнения» в строку мероприятия.
+
+    Форма поручения показывает задачи только по этому полю. Пустой ПроцессID
+    оставляет вкладку «Документооборот» пустой, хотя процесс уже запущен.
+    """
+    ref_key = str(ref_key or "").strip()
+    wanted = [
+        item
+        for item in bindings
+        if _looks_like_guid(str(item.get("process_id") or "").strip())
+    ]
+    if not _looks_like_guid(ref_key) or not wanted:
+        return 0
+    head = _odata_get(
+        {
+            "entity": ASSIGNMENT_ENTITY,
+            "ref_key": ref_key,
+            "top": 1,
+            "select": "Ref_Key,ОЧем,Основание",
+        }
+    )
+    cards = [row for row in (head.get("value") or []) if isinstance(row, dict)]
+    if not cards:
+        return 0
+    topic = " ".join(str(cards[0].get(name) or "") for name in ("ОЧем", "Основание"))
+    if is_probe_topic(topic):
+        return 0
+    _, lines = _fetch_lines_for_document(ref_key)
+    if not lines:
+        return 0
+    by_line = {str(item.get("line") or "").strip(): item for item in wanted if str(item.get("line") or "").strip()}
+    by_text = {
+        " ".join(str(item.get("text") or "").split()): item
+        for item in wanted
+        if " ".join(str(item.get("text") or "").split())
+    }
+    payload: list[dict[str, Any]] = []
+    changed = 0
+    for raw in lines:
+        row = _measure_payload(raw)
+        binding = by_line.get(str(raw.get("LineNumber") or "").strip())
+        if binding is None:
+            binding = by_text.get(" ".join(str(raw.get("Мероприятие") or "").split()))
+        process_id = str((binding or {}).get("process_id") or "").strip()
+        if binding is not None and process_id and str(row.get("ПроцессID") or "").strip() != process_id:
+            row["ПроцессID"] = process_id
+            if row.get("Отправлена") is not True:
+                row["Отправлена"] = True
+            changed += 1
+        payload.append(row)
+    if not changed:
+        return 0
+    _odata_patch({"entity": ASSIGNMENT_ENTITY, "ref_key": ref_key, "body": {"Поручения": payload}})
+    return changed
 
 
 def apply_measure_flags(ref_key: str, changes: list[dict[str, Any]]) -> int:
