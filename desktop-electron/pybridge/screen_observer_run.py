@@ -7,10 +7,14 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 
-from screen_observer import DesktopObserver
+# Встроенный Python установщика ищет модули только по python*._pth: папка скрипта туда не входит.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from screen_observer import DesktopObserver  # noqa: E402
 
 
 def emit(payload: dict) -> None:
@@ -19,6 +23,8 @@ def emit(payload: dict) -> None:
 
 
 def main() -> None:
+    # Electron читает stdout как UTF-8; без этого заголовки окон уходят в кодовой странице Windows.
+    sys.stdout.reconfigure(encoding="utf-8")
     ignore = sys.argv[1] if len(sys.argv) > 1 else ""
     observer = DesktopObserver(lambda batch: emit({"type": "events", "events": batch}), ignore_exe=ignore)
     observer.start()

@@ -593,6 +593,25 @@ def _ensure_columns() -> None:
             conn.execute(
                 text("ALTER TABLE screen_watch_pauses ADD COLUMN comment TEXT NOT NULL DEFAULT ''")
             )
+        watch_cols = {
+            str(r[0])
+            for r in conn.execute(
+                text(
+                    """
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'screen_watch_campaigns'
+                    """
+                )
+            ).fetchall()
+        }
+        for column in ("until_day", "rest_day"):
+            if watch_cols and column not in watch_cols:
+                conn.execute(
+                    text(
+                        f"ALTER TABLE screen_watch_campaigns ADD COLUMN {column} VARCHAR(10) NOT NULL DEFAULT ''"
+                    )
+                )
         _ensure_external_order_columns(conn)
         key_rows = conn.execute(
             text(

@@ -105,6 +105,79 @@ def test_week_is_five_days_and_other_periods_are_rejected(db, monkeypatch):
         campaigns.create(db, _auth(), 7)
 
 
+def test_custom_period_records_every_day_until_the_chosen_date(db, monkeypatch):
+    first = date(2026, 11, 12)
+    _today(monkeypatch, first)
+    row, _ = campaigns.create(db, _auth(), 0, "2026-11-14")
+    assert row.until_day == "2026-11-14" and row.days_total == 3
+    for offset in range(3):
+        day = first + timedelta(days=offset)
+        _today(monkeypatch, day)
+        assert campaigns.start_day(db, row, day.isoformat())["recording"] is True
+    assert not documents.period_over(row)
+    assert documents.readiness(db, row)["reason"].endswith("14.11.2026")
+    after = first + timedelta(days=3)
+    _today(monkeypatch, after)
+    state = campaigns.start_day(db, row, after.isoformat())
+    assert state["finished"] is True and state["days"] == ["2026-11-12", "2026-11-13", "2026-11-14"]
+    assert row.status == campaigns.FINISHED and documents.period_over(row)
+
+
+def test_custom_period_date_is_checked(db, monkeypatch):
+    _today(monkeypatch, date(2026, 11, 12))
+    for bad in ("2026-11-11", "2026-13-01", "завтра", "2027-03-01"):
+        with pytest.raises(campaigns.WatchError):
+            campaigns.create(db, _auth(), 0, bad)
+    assert campaigns.create(db, _auth(), 0, "2026-11-12")[0].days_total == 1
+
+
+def test_finish_now_opens_documents_and_keeps_the_queue_key(db, monkeypatch):
+    day = date(2026, 11, 12)
+    _today(monkeypatch, day)
+    row, key = campaigns.create(db, _auth(), 5)
+    _transcribed(db, row, "09:10:00", "Письмо")
+    row.processes = PROCESSES
+    campaigns.set_paused(db, row, True, source="page", comment="на обед")
+    campaigns.finish(db, row)
+    assert row.status == campaigns.FINISHED
+    assert db.query(ScreenWatchPause).one().ended_by == "stop"
+    assert documents.readiness(db, row)["ready"] is True
+    # Хвост очереди с этого компьютера ещё дойдёт.
+    assert campaigns.by_key(db, key).id == row.id
+    assert _fragment(db, row, day.isoformat(), "17:00:00")["accepted"] is True
+
+
+def test_rest_stops_recording_until_tomorrow(db, monkeypatch):
+    first = date(2026, 11, 12)
+    _today(monkeypatch, first)
+    row, _ = campaigns.create(db, _auth(), 2)
+    campaigns.start_day(db, row, first.isoformat())
+    campaigns.set_paused(db, row, True, source="page", comment="к руководителю")
+    state = campaigns.set_rest(db, row, True, first.isoformat())
+    assert state["recording"] is False and state["restDay"] == "2026-11-12" and state["finished"] is False
+    # Пауза до завтра не тянется.
+    assert state["paused"] is False and db.query(ScreenWatchPause).one().ended_by == "rest"
+    assert campaigns.start_day(db, row, first.isoformat())["recording"] is False
+    second = first + timedelta(days=1)
+    _today(monkeypatch, second)
+    state = campaigns.start_day(db, row, second.isoformat())
+    assert state["recording"] is True and state["days"] == ["2026-11-12", "2026-11-13"]
+
+
+def test_rest_day_is_not_counted_and_can_be_undone(db, monkeypatch):
+    day = date(2026, 11, 12)
+    _today(monkeypatch, day)
+    row, _ = campaigns.create(db, _auth(), 1)
+    campaigns.set_rest(db, row, True, day.isoformat())
+    assert campaigns.start_day(db, row, day.isoformat())["days"] == []
+    state = campaigns.set_rest(db, row, False, day.isoformat())
+    assert state["restDay"] == ""
+    assert campaigns.start_day(db, row, day.isoformat())["recording"] is True
+    campaigns.finish(db, row)
+    with pytest.raises(campaigns.WatchError):
+        campaigns.set_rest(db, row, True, day.isoformat())
+
+
 def test_day_far_from_server_clock_is_rejected(monkeypatch):
     _today(monkeypatch, date(2026, 11, 12))
     with pytest.raises(campaigns.WatchError):

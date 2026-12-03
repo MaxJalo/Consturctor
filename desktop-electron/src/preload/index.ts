@@ -18,6 +18,10 @@ export interface ScreenWatchStatus {
   day: string
   daysTotal: number
   days: string[]
+  /** «Прочее»: последний день записи включительно. */
+  untilDay: string
+  /** Запись остановлена до завтра, если совпадает с day. */
+  restDay: string
   queued: number
   uploaded: number
   lastUploadAt: number
@@ -282,6 +286,7 @@ const api = {
       backendUrl: string
       daysTotal: number
       days: string[]
+      untilDay?: string
     }): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:arm', payload),
     disarm: (campaignId?: string): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:disarm', campaignId),
     status: (): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:status'),
@@ -296,8 +301,12 @@ const api = {
         ipcRenderer.removeListener('screenWatch:askPause', listener)
       }
     },
-    /** Остановить наблюдение с подтверждением — из плашки записи. */
+    /** Остановить запись с вопросом о регламенте — из плашки записи. */
     stop: (): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:stop'),
+    /** Остановить запись до завтра или продолжить сегодня. */
+    rest: (on: boolean): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:rest', on),
+    /** Сервер завершил наблюдение по просьбе о регламенте: дописать фрагмент и снять запись. */
+    finished: (campaignId: string): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:finished', campaignId),
     openMain: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('screenWatch:openMain'),
     bounds: (): Promise<{ x: number; y: number; width: number; height: number } | null> =>
       ipcRenderer.invoke('screenWatch:bounds'),

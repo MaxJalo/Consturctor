@@ -57,12 +57,23 @@ interface PauseSync {
   comment: string
 }
 
+interface RestSync {
+  resting: boolean
+  day: string
+}
+
 interface Armed {
   campaignId: string
   key: string
   backendUrl: string
   daysTotal: number
   days: string[]
+  /** «Прочее»: последний день записи включительно. Пусто — срок в рабочих днях. */
+  untilDay: string
+  /** День, на который сотрудник остановил запись до завтра. */
+  restDay: string
+  /** Остановка до завтра или продолжение, которые ещё не дошли до сервера. */
+  restSync: RestSync | null
   /** Пауза, которую поставил сотрудник. Переживает перезагрузку, пока он сам не продолжит. */
   paused: boolean
   pausedAt: number
@@ -104,6 +115,9 @@ export interface ScreenWatchStatus {
   day: string
   daysTotal: number
   days: string[]
+  untilDay: string
+  /** Запись остановлена до завтра, если совпадает с day. */
+  restDay: string
   queued: number
   uploaded: number
   lastUploadAt: number
@@ -134,6 +148,8 @@ let locked = false
 let tray: Tray | null = null
 let trayHintShown = false
 let events: Record<string, unknown>[] = []
+/** Последняя смена окна: переживает чистку журнала, если сотрудник долго сидит в одном окне. */
+let lastWindow: Record<string, unknown> | null = null
 let eventsChild: ChildProcess | null = null
 let eventsRestart: NodeJS.Timeout | null = null
 let shuttingDown = false
@@ -151,6 +167,8 @@ const status: ScreenWatchStatus = {
   day: '',
   daysTotal: 0,
   days: [],
+  untilDay: '',
+  restDay: '',
   queued: 0,
   uploaded: 0,
   lastUploadAt: 0,
@@ -190,12 +208,17 @@ function loadArmed(): Armed | null {
     const key = unseal(String(raw.key || ''), Boolean(raw.encrypted))
     if (!raw.campaignId || !key || !raw.backendUrl) return null
     const sync = raw.pauseSync
+    const rest = raw.restSync
     return {
       campaignId: String(raw.campaignId),
       key,
       backendUrl: String(raw.backendUrl).replace(/\/+$/, ''),
       daysTotal: Number(raw.daysTotal) || 1,
       days: Array.isArray(raw.days) ? raw.days.map(String) : [],
+      untilDay: String(raw.untilDay || ''),
+      restDay: String(raw.restDay || ''),
+      restSync:
+        rest && typeof rest === 'object' ? { resting: Boolean(rest.resting), day: String(rest.day || '') } : null,
       paused: Boolean(raw.paused),
       pausedAt: Number(raw.pausedAt) || 0,
       pausedComment: String(raw.pausedComment || ''),
@@ -249,6 +272,10 @@ function localTime(at: Date): string {
   return `${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`
 }
 
+function restingToday(): boolean {
+  return Boolean(armed?.restDay) && armed?.restDay === localDay()
+}
+
 function setAutostart(on: boolean): void {
   if (process.platform !== 'win32' || !app.isPackaged) {
     // Сборка для разработки без Vite не запустится, поэтому автозапуск только у установленного приложения.
@@ -264,6 +291,8 @@ function snapshot(): ScreenWatchStatus {
   status.campaignId = armed?.campaignId || ''
   status.daysTotal = armed?.daysTotal || 0
   status.days = armed?.days || []
+  status.untilDay = armed?.untilDay || ''
+  status.restDay = armed?.restDay || ''
   status.paused = Boolean(armed?.paused)
   status.pausedAt = armed?.paused ? armed.pausedAt : 0
   status.pausedComment = armed?.paused ? armed.pausedComment : ''
@@ -419,7 +448,8 @@ function ensureBadge(): BrowserWindow {
 }
 
 function updateBadge(): void {
-  if (!armed || shuttingDown) {
+  // Остановленная до завтра запись не висит плашкой: завтра она появится вместе с записью.
+  if (!armed || shuttingDown || restingToday()) {
     pausePrompt = false
     pausePromptFocused = false
     destroyBadge()
@@ -505,18 +535,27 @@ function hookBadge(): void {
 
 // ---------- tray ----------
 
+function periodLabel(value: Armed): string {
+  if (value.untilDay) {
+    const [y, m, d] = value.untilDay.split('-').map(Number)
+    return `до ${new Date(y, m - 1, d).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}`
+  }
+  const index = value.days.indexOf(localDay())
+  return `день ${index >= 0 ? index + 1 : Math.max(1, value.days.length)} из ${value.daysTotal}`
+}
+
 function trayLabel(): string {
   if (!armed) return 'Видео экрана выключено'
-  const index = armed.days.indexOf(localDay())
-  const day = `день ${index >= 0 ? index + 1 : Math.max(1, armed.days.length)} из ${armed.daysTotal}`
+  const day = periodLabel(armed)
+  if (restingToday()) return `Запись остановлена до завтра · ${day}`
   if (armed.paused) return `Запись на паузе · ${day}`
   if (status.recording) return `Идёт запись экрана · ${day}`
   if (locked) return `Пауза — компьютер заблокирован · ${day}`
   return `Наблюдение включено · ${day}`
 }
 
-// Выхода в трее нет: пока идёт наблюдение, Конструктор работает в фоне. Закончить можно только
-// остановкой наблюдения — она фиксируется на сервере.
+// Выхода в трее нет: пока идёт наблюдение, Конструктор работает в фоне. Закончить наблюдение можно,
+// только попросив регламент — это фиксируется на сервере. «До завтра» лишь гасит запись на сегодня.
 function updateTray(): void {
   if (!tray || tray.isDestroyed()) return
   tray.setToolTip(`Конструктор — ${trayLabel()}`)
@@ -524,10 +563,12 @@ function updateTray(): void {
     Menu.buildFromTemplate([
       { label: trayLabel(), enabled: false },
       { type: 'separator' },
-      armed?.paused
-        ? { label: 'Продолжить запись', click: () => void setUserPause(false) }
-        : { label: 'Поставить запись на паузу', click: () => showPausePrompt() },
-      { label: 'Остановить наблюдение…', click: () => void stopFromTray() },
+      restingToday()
+        ? { label: 'Продолжить запись сегодня', click: () => void setRest(false) }
+        : armed?.paused
+          ? { label: 'Продолжить запись', click: () => void setUserPause(false) }
+          : { label: 'Поставить запись на паузу', click: () => showPausePrompt() },
+      { label: 'Остановить запись…', click: () => void stopFromTray() },
       { type: 'separator' },
       { label: 'Открыть Конструктор', click: () => hooks?.showMain() }
     ])
@@ -579,7 +620,10 @@ function startEvents(): void {
     for (const line of lines) {
       try {
         const message = JSON.parse(line) as { type?: string; events?: Record<string, unknown>[] }
-        if (message.type === 'events' && Array.isArray(message.events)) events.push(...message.events)
+        if (message.type === 'events' && Array.isArray(message.events)) {
+          events.push(...message.events)
+          for (const event of message.events) if (isWindowEvent(event)) lastWindow = event
+        }
       } catch {
         /* не строка журнала */
       }
@@ -589,9 +633,14 @@ function startEvents(): void {
       events = events.filter((event) => Number(event.ts) >= cutoff).slice(-3000)
     }
   })
-  proc.stderr?.on('data', () => undefined)
-  proc.on('error', () => undefined)
-  proc.on('exit', () => {
+  let stderr = ''
+  proc.stderr?.setEncoding('utf8')
+  proc.stderr?.on('data', (chunk: string) => {
+    stderr = (stderr + chunk).slice(-2000)
+  })
+  proc.on('error', (error) => console.warn('[screen-watch] action log failed to start:', error.message))
+  proc.on('exit', (code) => {
+    if (code && stderr.trim()) console.warn(`[screen-watch] action log exited with ${code}:\n${stderr.trim()}`)
     if (eventsChild !== proc) return
     eventsChild = null
     if (recorder && !shuttingDown && !eventsRestart) {
@@ -610,13 +659,35 @@ function stopEvents(): void {
   eventsChild = null
   if (proc && !proc.killed) proc.kill()
   events = []
+  lastWindow = null
+}
+
+function isWindowEvent(event: Record<string, unknown>): boolean {
+  return event.action === 'switch_window' || event.action === 'window_title'
+}
+
+/** Окно, в котором сотрудник был к началу фрагмента. */
+function windowAt(at: number): Record<string, unknown> | null {
+  let found: Record<string, unknown> | null = null
+  for (const event of events) {
+    if (Number(event.ts) > at) break
+    if (isWindowEvent(event)) found = event
+  }
+  return found || (lastWindow && Number(lastWindow.ts) <= at ? lastWindow : null)
 }
 
 function takeEvents(from: number, to: number): Record<string, unknown>[] {
-  return events.filter((event) => {
+  const inside = events.filter((event) => {
     const ts = Number(event.ts)
     return ts >= from - 500 && ts <= to + 500
   })
+  // Без щелчков и клавиш журнал фрагмента пуст — тогда хотя бы окно, в котором сотрудник читает.
+  const current = windowAt(from)
+  if (!current) return inside
+  const start: Record<string, unknown> = { ...current, ts: from, action: 'active_window' }
+  delete start.id
+  delete start.time
+  return [start, ...inside]
 }
 
 // ---------- окно записи ----------
@@ -628,7 +699,7 @@ async function recordingSources(): Promise<{ sourceId: string; screens: Awaited<
 }
 
 function openRecorder(): void {
-  if (recorder || recorderClosing || locked || armed?.paused || shuttingDown) return
+  if (recorder || recorderClosing || locked || armed?.paused || restingToday() || shuttingDown) return
   const win = new BrowserWindow({
     width: 320,
     height: 200,
@@ -722,8 +793,10 @@ interface ServerState {
   paused?: boolean
   pausedAt?: number
   pausedComment?: string
+  restDay?: string
   finished?: boolean
   daysTotal?: number
+  untilDay?: string
   days?: string[]
 }
 
@@ -733,13 +806,61 @@ function applyServer(data: ServerState): void {
   if (!armed) return
   if (Array.isArray(data.days)) armed.days = data.days.map(String)
   if (data.daysTotal) armed.daysTotal = Number(data.daysTotal)
+  if (typeof data.untilDay === 'string') armed.untilDay = data.untilDay
   // Пока нажатие на этом компьютере не дошло до сервера, верим нажатию, а не серверу.
   if (!armed.pauseSync && typeof data.paused === 'boolean') {
     armed.paused = data.paused
     armed.pausedAt = data.paused ? Number(data.pausedAt) || armed.pausedAt || Date.now() : 0
     armed.pausedComment = data.paused ? String(data.pausedComment || '') : ''
   }
+  if (!armed.restSync && typeof data.restDay === 'string') armed.restDay = data.restDay
   saveArmed(armed)
+}
+
+/** Отправить на сервер остановку до завтра или продолжение. false — связи нет, повторим позже. */
+async function syncRest(): Promise<boolean> {
+  const current = armed
+  const pending = current?.restSync
+  if (!current || !pending) return true
+  try {
+    const response = await postJson(`${current.backendUrl}/api/v1/screen-watch/recorder/rest`, current.key, pending)
+    if (response.status === 401 || response.status === 404) {
+      status.error = KEY_REVOKED
+      await disarm()
+      return true
+    }
+    if (!response.ok && response.status !== 400) return false
+    if (armed === current && current.restSync === pending) {
+      current.restSync = null
+      saveArmed(current)
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** «Нет» на вопрос о регламенте: запись гаснет до завтра, наблюдение и автозапуск остаются. */
+async function setRest(on: boolean): Promise<ScreenWatchStatus> {
+  if (!armed) return snapshot()
+  const day = localDay()
+  if (restingToday() !== on) {
+    armed.restDay = on ? day : ''
+    armed.restSync = { resting: on, day }
+    if (on && armed.paused) {
+      // Сервер закроет паузу сам, получив остановку до завтра.
+      armed.paused = false
+      armed.pausedAt = 0
+      armed.pausedComment = ''
+      armed.pauseSync = null
+    }
+    saveArmed(armed)
+    pausePrompt = false
+    if (on) await closeRecorder()
+    broadcast()
+  }
+  await evaluate()
+  return snapshot()
 }
 
 /** Отправить на сервер нажатие паузы. false — связи нет, повторим позже. */
@@ -802,7 +923,7 @@ async function evaluate(): Promise<void> {
   if (!armed || shuttingDown) return
   const day = localDay()
   status.day = day
-  const synced = await syncPause()
+  const synced = (await syncPause()) && (await syncRest())
   if (!armed) return
   let recording: boolean
   try {
@@ -821,11 +942,14 @@ async function evaluate(): Promise<void> {
       await disarm()
       return
     }
-    recording = Boolean(data.recording) && !armed.paused
+    recording = Boolean(data.recording) && !armed.paused && !restingToday()
     status.error = ''
   } catch {
     // Без связи решаем по последнему ответу сервера: день уже засчитан или дни ещё остались.
-    recording = !armed.paused && (armed.days.includes(day) || armed.days.length < armed.daysTotal)
+    const inPeriod = armed.untilDay
+      ? day <= armed.untilDay
+      : armed.days.includes(day) || armed.days.length < armed.daysTotal
+    recording = !armed.paused && !restingToday() && inPeriod
     status.error = 'Нет связи с сервером — запись идёт, фрагменты ждут отправки'
   }
   if (recording) openRecorder()
@@ -833,37 +957,57 @@ async function evaluate(): Promise<void> {
   broadcast()
 }
 
+/** Остановка из трея или плашки: регламент сейчас или запись до завтра. */
 async function stopFromTray(): Promise<void> {
   const current = armed
   if (!current) return
+  const resting = restingToday()
   const answer = await dialog.showMessageBox({
     type: 'question',
     title: 'Видео экрана',
-    message: 'Остановить наблюдение?',
-    detail: 'Запись экрана прекратится, автозапуск снимется. Уже записанное останется на сервере и будет разобрано.',
-    buttons: ['Остановить', 'Отмена'],
-    defaultId: 1,
-    cancelId: 1,
+    message: 'Создать регламент сейчас?',
+    detail: resting
+      ? 'Запись завершится, и ИИ разберёт бизнес-процессы по уже записанному.'
+      : 'Да — запись завершится, и ИИ разберёт бизнес-процессы по уже записанному.\n' +
+        'Нет — запись остановится до завтра. Завтра после включения компьютера она начнётся сама.',
+    buttons: resting ? ['Да, создать регламент', 'Отмена'] : ['Да, создать регламент', 'Нет, до завтра', 'Отмена'],
+    defaultId: 0,
+    cancelId: resting ? 1 : 2,
     noLink: true
   })
-  if (answer.response !== 0 || armed !== current) return
+  if (armed !== current) return
+  if (!resting && answer.response === 1) {
+    await setRest(true)
+    return
+  }
+  if (answer.response !== 0) return
   try {
-    const response = await postJson(`${current.backendUrl}/api/v1/screen-watch/recorder/stop`, current.key, {})
+    const response = await postJson(`${current.backendUrl}/api/v1/screen-watch/recorder/finish`, current.key, {})
     if (!response.ok && response.status !== 401 && response.status !== 404) throw new Error(`HTTP ${response.status}`)
   } catch {
-    // Без связи остановку не зафиксировать — запись продолжается, чтобы сервер и компьютер не разошлись.
+    // Без связи завершение не зафиксировать — запись продолжается, чтобы сервер и компьютер не разошлись.
     await dialog.showMessageBox({
       type: 'warning',
       title: 'Видео экрана',
       message: 'Нет связи с сервером',
-      detail: 'Остановка должна дойти до сервера. Поставьте запись на паузу — пауза отправится, когда связь появится.',
+      detail:
+        'Завершение должно дойти до сервера. Остановите запись до завтра или поставьте на паузу — это отправится, ' +
+        'когда связь появится.',
       buttons: ['Понятно'],
       noLink: true
     })
     return
   }
   status.error = ''
-  await disarm()
+  await finishHere(current.campaignId)
+}
+
+/** Наблюдение завершено на сервере: дописать текущий фрагмент в очередь и снять запись с компьютера. */
+async function finishHere(campaignId: string): Promise<void> {
+  const current = armed
+  if (!current || current.campaignId !== campaignId) return
+  await closeRecorder()
+  if (armed === current) await disarm()
 }
 
 async function disarm(): Promise<void> {
@@ -1157,6 +1301,9 @@ export function registerScreenWatchIpc(handle: Handle): void {
       backendUrl: String(body.backendUrl).replace(/\/+$/, ''),
       daysTotal: Number(body.daysTotal) || 1,
       days: Array.isArray(body.days) ? body.days.map(String) : [],
+      untilDay: String(body.untilDay || ''),
+      restDay: '',
+      restSync: null,
       paused: false,
       pausedAt: 0,
       pausedComment: '',
@@ -1184,6 +1331,11 @@ export function registerScreenWatchIpc(handle: Handle): void {
   })
   handle('screenWatch:stop', async () => {
     await stopFromTray()
+    return snapshot()
+  })
+  handle('screenWatch:rest', async (_evt: IpcMainInvokeEvent, on: boolean) => setRest(Boolean(on)))
+  handle('screenWatch:finished', async (_evt: IpcMainInvokeEvent, campaignId: string) => {
+    await finishHere(String(campaignId || ''))
     return snapshot()
   })
   handle('screenWatch:openMain', () => {

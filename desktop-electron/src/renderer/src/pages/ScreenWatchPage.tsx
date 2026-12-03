@@ -22,6 +22,20 @@ const PERIODS = [
   { days: 2, title: '2 дня', hint: 'Два дня, когда вы работаете за компьютером — пропуски не считаются' },
   { days: 5, title: '1 неделя', hint: 'Пять рабочих дней за компьютером' }
 ]
+/** «Прочее» — своя дата окончания. */
+const CUSTOM = 0
+// Как MAX_UNTIL_DAYS на сервере.
+const MAX_UNTIL_DAYS = 90
+
+function isoDay(at: Date): string {
+  return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`
+}
+
+function addDays(days: number): string {
+  const at = new Date()
+  at.setDate(at.getDate() + days)
+  return isoDay(at)
+}
 
 const FRAGMENT_STATUS: Record<string, string> = {
   pending: 'ждёт расшифровки',
@@ -88,8 +102,15 @@ function pauseOf(
   }
 }
 
+/** Запись остановлена до завтра. На записывающем компьютере — по нему, иначе по серверу. */
+function restingOf(campaign: ScreenWatchCampaign, local: ScreenWatchStatus | null): boolean {
+  const restDay = local && local.campaignId === campaign.id ? local.restDay : campaign.restDay
+  return campaign.status === 'active' && Boolean(restDay) && restDay === isoDay(new Date())
+}
+
 function recorderLine(campaign: ScreenWatchCampaign, local: ScreenWatchStatus | null): { text: string; tone: string } {
   if (campaign.status !== 'active') return { text: 'Наблюдение завершено', tone: 'idle' }
+  if (restingOf(campaign, local)) return { text: 'Запись остановлена до завтра — завтра начнётся сама', tone: 'idle' }
   const pause = pauseOf(campaign, local)
   if (pause.paused) {
     const note = pause.comment ? ` — ${pause.comment}` : ''
@@ -106,6 +127,7 @@ export function ScreenWatchPage({ onBack }: ScreenWatchPageProps): React.JSX.Ele
   const [state, setState] = useState<ScreenWatchState | null>(null)
   const [local, setLocal] = useState<ScreenWatchStatus | null>(null)
   const [days, setDays] = useState(1)
+  const [until, setUntil] = useState(() => addDays(14))
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [choosing, setChoosing] = useState(false)
@@ -143,7 +165,8 @@ export function ScreenWatchPage({ onBack }: ScreenWatchPageProps): React.JSX.Ele
       key,
       backendUrl: await api.bpBackendUrl(),
       daysTotal: campaign.daysTotal,
-      days: campaign.days
+      days: campaign.days,
+      untilDay: campaign.untilDay
     })
     setLocal(status)
     if (status.error && !status.armed) throw new ApiError(status.error)
@@ -162,11 +185,14 @@ export function ScreenWatchPage({ onBack }: ScreenWatchPageProps): React.JSX.Ele
     }
   }
 
+  const untilValid = until >= isoDay(new Date()) && until <= addDays(MAX_UNTIL_DAYS)
+
   const start = (): Promise<void> =>
     run(
       'start',
       async () => {
-        const res = await api.screenWatchStart(days)
+        if (days === CUSTOM && !untilValid) throw new ApiError('Укажите последний день записи — от сегодня до трёх месяцев')
+        const res = await api.screenWatchStart(days === CUSTOM ? { until } : { days })
         if (!res.campaign) throw new ApiError('Сервер не создал наблюдение')
         await arm(res.campaign, res.key)
         setChoosing(false)
@@ -184,20 +210,25 @@ export function ScreenWatchPage({ onBack }: ScreenWatchPageProps): React.JSX.Ele
       'Не удалось включить запись на этом компьютере'
     )
 
-  const stop = (campaign: ScreenWatchCampaign): Promise<void> => {
-    const sure = window.confirm(
-      'Остановить наблюдение? Запись экрана прекратится, автозапуск снимется. Уже записанное останется и будет разобрано.'
-    )
-    if (!sure) return Promise.resolve()
-    return run(
+  const finish = (campaign: ScreenWatchCampaign): Promise<void> =>
+    run(
       'stop',
       async () => {
-        await api.screenWatchStop(campaign.id)
-        setLocal(await window.api.screenWatch.disarm(campaign.id))
+        await api.screenWatchFinish(campaign.id)
+        if (local?.campaignId === campaign.id) setLocal(await window.api.screenWatch.finished(campaign.id))
       },
-      'Не удалось остановить наблюдение'
+      'Не удалось завершить наблюдение'
     )
-  }
+
+  const setResting = (campaign: ScreenWatchCampaign, on: boolean): Promise<void> =>
+    run(
+      on ? 'stop' : 'pause',
+      async () => {
+        if (local?.campaignId === campaign.id) setLocal(await window.api.screenWatch.rest(on))
+        else await api.screenWatchRest(campaign.id, on, isoDay(new Date()))
+      },
+      on ? 'Не удалось остановить запись' : 'Не удалось продолжить запись'
+    )
 
   const setPaused = (campaign: ScreenWatchCampaign, on: boolean, comment = ''): Promise<void> =>
     run(
@@ -287,14 +318,45 @@ export function ScreenWatchPage({ onBack }: ScreenWatchPageProps): React.JSX.Ele
                   <span className="sw-period-hint">{period.hint}</span>
                 </button>
               ))}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={days === CUSTOM}
+                className={`sw-period${days === CUSTOM ? ' selected' : ''}`}
+                onClick={() => setDays(CUSTOM)}
+              >
+                <span className="sw-period-title">Прочее</span>
+                <span className="sw-period-hint">Запись идёт каждый день, пока не наступит выбранная дата</span>
+              </button>
             </div>
+            {days === CUSTOM && (
+              <label className="sw-away-label sw-until">
+                Последний день записи
+                <input
+                  type="date"
+                  value={until}
+                  min={isoDay(new Date())}
+                  max={addDays(MAX_UNTIL_DAYS)}
+                  disabled={busy !== ''}
+                  onChange={(event) => setUntil(event.target.value)}
+                />
+              </label>
+            )}
             <p className="bp-hint sw-note">
-              Считаются только дни, когда вы включали компьютер. После перезагрузки запись продолжится сама. Видео
-              кусками по 30 секунд уходит на сервер; если сеть пропала — копится на компьютере и отправится позже.
+              {days === CUSTOM
+                ? 'Запись идёт по выбранный день включительно — в те дни, когда вы включаете компьютер.'
+                : 'Считаются только дни, когда вы включали компьютер.'}{' '}
+              После перезагрузки запись продолжится сама. Видео кусками по 30 секунд уходит на сервер; если сеть
+              пропала — копится на компьютере и отправится позже.
               {active ? ' Текущее наблюдение будет остановлено.' : ''}
             </p>
             <div className="sw-actions">
-              <button className="bp-btn" type="button" disabled={busy !== ''} onClick={() => void start()}>
+              <button
+                className="bp-btn"
+                type="button"
+                disabled={busy !== '' || (days === CUSTOM && !untilValid)}
+                onClick={() => void start()}
+              >
                 {busy === 'start' ? <span className="bp-spinner sw-spinner-light" /> : null}
                 Начать наблюдение
               </button>
@@ -428,9 +490,11 @@ export function ScreenWatchPage({ onBack }: ScreenWatchPageProps): React.JSX.Ele
           <ControlBar
             line={recorderLine(campaign, local)}
             paused={pauseOf(campaign, local).paused}
+            resting={restingOf(campaign, local)}
             busy={busy}
             onPause={(on, comment) => void setPaused(campaign, on, comment)}
-            onStop={() => void stop(campaign)}
+            onRest={(on) => void setResting(campaign, on)}
+            onFinish={() => void finish(campaign)}
           />
         )}
 
@@ -572,13 +636,17 @@ function DocIcon(): React.JSX.Element {
 interface ControlBarProps {
   line: { text: string; tone: string }
   paused: boolean
+  /** Запись остановлена до завтра. */
+  resting: boolean
   busy: string
   onPause: (on: boolean, comment?: string) => void
-  onStop: () => void
+  onRest: (on: boolean) => void
+  onFinish: () => void
 }
 
-function ControlBar({ line, paused, busy, onPause, onStop }: ControlBarProps): React.JSX.Element {
+function ControlBar({ line, paused, resting, busy, onPause, onRest, onFinish }: ControlBarProps): React.JSX.Element {
   const [asking, setAsking] = useState(false)
+  const [confirming, setConfirming] = useState(false)
   const [comment, setComment] = useState('')
   const field = useRef<HTMLInputElement>(null)
 
@@ -593,7 +661,58 @@ function ControlBar({ line, paused, busy, onPause, onStop }: ControlBarProps): R
     if (asking) field.current?.focus()
   }, [asking])
 
-  if (asking && !paused) {
+  const onStop = (): void => {
+    setAsking(false)
+    setComment('')
+    setConfirming(true)
+  }
+
+  if (confirming) {
+    return (
+      <div className="sw-controls sw-away" role="group" aria-label="Остановить запись">
+        <div className="sw-away-label">
+          Создать регламент сейчас?
+          <span className="sw-confirm-hint">
+            {resting
+              ? 'Запись завершится, и ИИ разберёт бизнес-процессы по уже записанному.'
+              : 'Да — запись завершится, и ИИ разберёт бизнес-процессы по уже записанному. Нет — запись остановится ' +
+                'до завтра, а завтра после включения компьютера начнётся сама.'}
+          </span>
+        </div>
+        <div className="sw-actions">
+          <button className="bp-btn secondary" type="button" disabled={busy !== ''} onClick={() => setConfirming(false)}>
+            Отмена
+          </button>
+          {!resting && (
+            <button
+              className="bp-btn secondary"
+              type="button"
+              disabled={busy !== ''}
+              onClick={() => {
+                setConfirming(false)
+                onRest(true)
+              }}
+            >
+              Нет, остановить до завтра
+            </button>
+          )}
+          <button
+            className="bp-btn"
+            type="button"
+            disabled={busy !== ''}
+            onClick={() => {
+              setConfirming(false)
+              onFinish()
+            }}
+          >
+            Да, создать регламент
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  if (asking && !paused && !resting) {
     return (
       <form
         className="sw-controls sw-away"
@@ -646,7 +765,12 @@ function ControlBar({ line, paused, busy, onPause, onStop }: ControlBarProps): R
         {line.text}
       </span>
       <div className="sw-actions">
-        {paused ? (
+        {resting ? (
+          <button className="bp-btn" type="button" disabled={busy !== ''} onClick={() => onRest(false)}>
+            <PlayIcon />
+            {busy === 'pause' ? 'Продолжаем…' : 'Продолжить сегодня'}
+          </button>
+        ) : paused ? (
           <button className="bp-btn" type="button" disabled={busy !== ''} onClick={() => onPause(false)}>
             <PlayIcon />
             {busy === 'pause' ? 'Продолжаем…' : 'Продолжить запись'}
@@ -743,12 +867,23 @@ function CampaignPanel({
       </div>
 
       <div className="sw-stats">
-        <div className="sw-stat">
-          <span className="sw-stat-value">
-            {active ? `${Math.max(1, dayNo)} из ${campaign.daysTotal}` : `${campaign.days.length} ${daysWord(campaign.days.length)}`}
-          </span>
-          <span className="sw-stat-label">{active ? 'день наблюдения' : `из ${campaign.daysTotal} запланированных`}</span>
-        </div>
+        {campaign.untilDay ? (
+          <div className="sw-stat">
+            <span className="sw-stat-value">
+              {active ? dayLabel(campaign.untilDay) : `${campaign.days.length} ${daysWord(campaign.days.length)}`}
+            </span>
+            <span className="sw-stat-label">
+              {active ? 'последний день записи' : `записи, срок — по ${dayLabel(campaign.untilDay)}`}
+            </span>
+          </div>
+        ) : (
+          <div className="sw-stat">
+            <span className="sw-stat-value">
+              {active ? `${Math.max(1, dayNo)} из ${campaign.daysTotal}` : `${campaign.days.length} ${daysWord(campaign.days.length)}`}
+            </span>
+            <span className="sw-stat-label">{active ? 'день наблюдения' : `из ${campaign.daysTotal} запланированных`}</span>
+          </div>
+        )}
         <div className="sw-stat">
           <span className="sw-stat-value">{minutesLabel(campaign.recordedMinutes)}</span>
           <span className="sw-stat-label">записано</span>
@@ -797,6 +932,7 @@ function CampaignPanel({
                   <span>
                     {minutesLabel(pause.minutes)}
                     {pause.endedBy === 'stop' ? ' · наблюдение остановлено на паузе' : ''}
+                    {pause.endedBy === 'rest' ? ' · запись остановлена до завтра' : ''}
                   </span>
                 </span>
               </li>

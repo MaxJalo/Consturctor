@@ -3,6 +3,7 @@
 Срок наблюдения считается в днях, когда сотрудник работал за компьютером: «2 дня» — это
 два разных дня, в которые запись реально шла, даже если между ними были выходные или отпуск.
 День засчитывается по часам компьютера сотрудника при первом фрагменте или старте записи.
+«Прочее» — срок по календарю: запись идёт по выбранный день включительно.
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ from app.models.screen_watch import ScreenWatchCampaign, ScreenWatchFragment, Sc
 
 # 1 день, 2 дня, неделя — пять рабочих дней.
 ALLOWED_DAYS = (1, 2, 5)
+# «Прочее»: дата окончания не дальше этого срока.
+MAX_UNTIL_DAYS = 90
 MAX_FRAGMENT_BYTES = 64 * 1024 * 1024
 MAX_FRAGMENT_MS = 5 * 60_000
 MAX_EVENTS = 400
@@ -100,9 +103,30 @@ def _issue_key(row: ScreenWatchCampaign) -> str:
     return f"{row.id}.{secret}"
 
 
-def create(db: Session, auth: AuthContext, days: int) -> tuple[ScreenWatchCampaign, str]:
-    if days not in ALLOWED_DAYS:
-        raise WatchError("Срок наблюдения: 1 день, 2 дня или неделя")
+def _until(raw: str) -> date:
+    value = (raw or "").strip()
+    try:
+        parsed = date.fromisoformat(value) if _DAY.match(value) else None
+    except ValueError:
+        parsed = None
+    if parsed is None:
+        raise WatchError("Неверная дата окончания записи")
+    today = _today()
+    if parsed < today:
+        raise WatchError("Дата окончания записи уже прошла")
+    if (parsed - today).days > MAX_UNTIL_DAYS:
+        raise WatchError(f"Дата окончания записи — не дальше чем через {MAX_UNTIL_DAYS} дней")
+    return parsed
+
+
+def create(db: Session, auth: AuthContext, days: int, until: str = "") -> tuple[ScreenWatchCampaign, str]:
+    until_day = ""
+    if until:
+        last = _until(until)
+        until_day = last.isoformat()
+        days = (last - _today()).days + 1
+    elif days not in ALLOWED_DAYS:
+        raise WatchError("Срок наблюдения: 1 день, 2 дня, неделя или дата окончания")
     now = _now()
     for old in db.scalars(
         select(ScreenWatchCampaign).where(
@@ -119,6 +143,7 @@ def create(db: Session, auth: AuthContext, days: int) -> tuple[ScreenWatchCampai
         position=auth.position or "",
         days_total=days,
         days=[],
+        until_day=until_day,
         status=ACTIVE,
         processes=[],
     )
@@ -145,6 +170,35 @@ def stop(db: Session, row: ScreenWatchCampaign) -> None:
             _close_pause(pause, row.finished_at, "", "stop")
     row.key_hash = ""
     db.commit()
+
+
+def finish(db: Session, row: ScreenWatchCampaign) -> None:
+    """«Создать регламент сейчас»: период закончен досрочно. Ключ остаётся — дойдут фрагменты из очереди."""
+    if row.status != ACTIVE:
+        return
+    row.status = FINISHED
+    row.finished_at = _now()
+    pause = open_pause(db, row)
+    if pause is not None:
+        _close_pause(pause, row.finished_at, "", "stop")
+    db.commit()
+
+
+def set_rest(db: Session, row: ScreenWatchCampaign, resting: bool, day: str = "") -> dict[str, Any]:
+    """Остановить запись до завтра или продолжить сегодня. Наблюдение при этом идёт дальше."""
+    day = valid_day(day) if day else _today().isoformat()
+    if resting:
+        if row.status != ACTIVE:
+            raise WatchError("Наблюдение уже закончилось")
+        row.rest_day = day
+        # Пауза до завтра не тянется: назавтра запись начинается сама.
+        pause = open_pause(db, row)
+        if pause is not None:
+            _close_pause(pause, _now(), "", "rest")
+    elif row.rest_day == day:
+        row.rest_day = ""
+    db.commit()
+    return recorder_state(db, row, day)
 
 
 def open_pause(db: Session, row: ScreenWatchCampaign) -> ScreenWatchPause | None:
@@ -232,9 +286,16 @@ def by_key(db: Session, raw: str) -> ScreenWatchCampaign:
     return row
 
 
-def _finish_if_over(row: ScreenWatchCampaign, today: str) -> None:
+def period_ended(row: ScreenWatchCampaign, today: str) -> bool:
+    """Выбранный срок прошёл: календарный день окончания позади или все рабочие дни записаны и последний закончился."""
+    if row.until_day:
+        return today > row.until_day
     days = list(row.days or [])
-    if row.status == ACTIVE and len(days) >= row.days_total and days and today > max(days):
+    return bool(days) and len(days) >= row.days_total and today > max(days)
+
+
+def _finish_if_over(row: ScreenWatchCampaign, today: str) -> None:
+    if row.status == ACTIVE and period_ended(row, today):
         row.status = FINISHED
         row.finished_at = _now()
 
@@ -245,7 +306,12 @@ def _take_day(row: ScreenWatchCampaign, day: str) -> bool:
     if day in days:
         return True
     _finish_if_over(row, day)
-    if row.status != ACTIVE or len(days) >= row.days_total:
+    if row.status != ACTIVE:
+        return False
+    if row.until_day:
+        if day > row.until_day:
+            return False
+    elif len(days) >= row.days_total:
         return False
     row.days = sorted([*days, day])
     return True
@@ -253,24 +319,28 @@ def _take_day(row: ScreenWatchCampaign, day: str) -> bool:
 
 def recorder_state(db: Session, row: ScreenWatchCampaign, day: str) -> dict[str, Any]:
     days = list(row.days or [])
-    pause = open_pause(db, row) if row.status == ACTIVE else None
+    active = row.status == ACTIVE
+    pause = open_pause(db, row) if active else None
+    rest_day = row.rest_day if active else ""
     return {
         "campaignId": row.id,
         "status": row.status,
-        "recording": row.status == ACTIVE and day in days and pause is None,
+        "recording": active and day in days and pause is None and rest_day != day,
         "paused": pause is not None,
         "pausedAt": int(_utc(pause.started_at).timestamp() * 1000) if pause else 0,
         "pausedComment": (pause.comment or "") if pause else "",
-        "finished": row.status != ACTIVE,
+        "restDay": rest_day,
+        "finished": not active,
         "daysTotal": row.days_total,
+        "untilDay": row.until_day or "",
         "days": days,
     }
 
 
 def start_day(db: Session, row: ScreenWatchCampaign, day: str) -> dict[str, Any]:
     day = valid_day(day)
-    # День на паузе не засчитывается: сотрудник сам попросил не снимать.
-    if row.status != ACTIVE or open_pause(db, row) is None:
+    # День на паузе или остановленный до завтра не засчитывается: сотрудник сам попросил не снимать.
+    if row.status != ACTIVE or (open_pause(db, row) is None and row.rest_day != day):
         _take_day(row, day)
     db.commit()
     return recorder_state(db, row, day)
@@ -424,6 +494,8 @@ def state_out(db: Session, row: ScreenWatchCampaign) -> dict[str, Any]:
         "pausedMinutes": round(paused_ms / 60_000),
         "pauses": pauses_out,
         "daysTotal": row.days_total,
+        "untilDay": row.until_day or "",
+        "restDay": row.rest_day if row.status == ACTIVE else "",
         "days": list(row.days or []),
         "today": today,
         "createdAt": row.created_at.isoformat() if row.created_at else "",

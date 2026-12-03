@@ -1,7 +1,7 @@
 """Итог наблюдения: инструкция по каждому бизнес-процессу и общий регламент в Word.
 
-Открывается, только когда прошёл весь выбранный период (все дни записаны и последний закончился),
-Gemini расшифровал очередь и агент процессов разобрал последние фрагменты. По кнопке «Далее»
+Открывается, только когда прошёл весь выбранный период (все дни записаны и последний закончился)
+или сотрудник, остановив запись, попросил регламент сейчас, Gemini расшифровал очередь и агент процессов разобрал последние фрагменты. По кнопке «Далее»
 заводится очередь документов: сначала инструкции по процессам, последним — регламент. Каждый
 документ пишет конфигурация 2 (Cursor SDK) по расшифровкам именно этого сотрудника.
 """
@@ -49,8 +49,8 @@ def _now() -> datetime:
 
 
 def period_over(row: ScreenWatchCampaign) -> bool:
-    days = list(row.days or [])
-    return bool(days) and len(days) >= row.days_total and campaigns._today().isoformat() > max(days)
+    # finished — срок прошёл или сотрудник сам попросил регламент, остановив запись.
+    return row.status == campaigns.FINISHED or campaigns.period_ended(row, campaigns._today().isoformat())
 
 
 def _queue(db: Session, row: ScreenWatchCampaign) -> tuple[int, int]:
@@ -94,6 +94,19 @@ def readiness(db: Session, row: ScreenWatchCampaign) -> dict[str, Any]:
     """Можно ли нажать «Далее». stage: recording, incomplete, settling, empty, ready."""
     days = list(row.days or [])
     if not period_over(row):
+        if row.until_day and row.status == campaigns.ACTIVE:
+            last = datetime.strptime(row.until_day, "%Y-%m-%d").strftime("%d.%m.%Y")
+            return {
+                "stage": "recording",
+                "ready": False,
+                "reason": f"Регламент и инструкции — когда закончится последний день наблюдения, {last}",
+            }
+        if row.until_day:
+            return {
+                "stage": "incomplete",
+                "ready": False,
+                "reason": "Наблюдение остановлено раньше срока без регламента. Начните новое наблюдение.",
+            }
         if days and len(days) >= row.days_total:
             last = datetime.strptime(max(days), "%Y-%m-%d").strftime("%d.%m.%Y")
             return {

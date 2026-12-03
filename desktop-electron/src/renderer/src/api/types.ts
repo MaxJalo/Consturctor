@@ -1004,6 +1004,10 @@ export interface ScreenWatchCampaign {
   pausedMinutes: number
   pauses: ScreenWatchPause[]
   daysTotal: number
+  /** «Прочее»: последний день записи включительно. Пусто — срок в рабочих днях daysTotal. */
+  untilDay: string
+  /** Запись остановлена до завтра, если совпадает с today. */
+  restDay: string
   days: string[]
   today: string
   createdAt: string

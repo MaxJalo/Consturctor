@@ -1254,8 +1254,9 @@ export class ApiClient {
     return this.request<ScreenWatchState>('GET', '/api/v1/screen-watch', { timeoutMs: 20_000 })
   }
 
-  async screenWatchStart(days: number): Promise<ScreenWatchState & { key: string }> {
-    return this.request('POST', '/api/v1/screen-watch/campaigns', { body: { days }, timeoutMs: 20_000 })
+  /** days — 1, 2 или 5 рабочих дней; until — «Прочее», последний день записи YYYY-MM-DD. */
+  async screenWatchStart(period: { days: number } | { until: string }): Promise<ScreenWatchState & { key: string }> {
+    return this.request('POST', '/api/v1/screen-watch/campaigns', { body: period, timeoutMs: 20_000 })
   }
 
   async screenWatchKey(campaignId: string): Promise<{ campaign: ScreenWatchCampaign; key: string }> {
@@ -1264,8 +1265,16 @@ export class ApiClient {
     })
   }
 
-  async screenWatchStop(campaignId: string): Promise<{ campaign: ScreenWatchCampaign }> {
-    return this.request('POST', `/api/v1/screen-watch/campaigns/${encodeURIComponent(campaignId)}/stop`, {
+  /** «Создать регламент сейчас»: запись завершается, ИИ разбирает бизнес-процессы. */
+  async screenWatchFinish(campaignId: string): Promise<{ campaign: ScreenWatchCampaign }> {
+    return this.request('POST', `/api/v1/screen-watch/campaigns/${encodeURIComponent(campaignId)}/finish`, {
+      timeoutMs: 20_000
+    })
+  }
+
+  async screenWatchRest(campaignId: string, resting: boolean, day: string): Promise<{ campaign: ScreenWatchCampaign }> {
+    return this.request('POST', `/api/v1/screen-watch/campaigns/${encodeURIComponent(campaignId)}/rest`, {
+      body: { resting, day },
       timeoutMs: 20_000
     })
   }

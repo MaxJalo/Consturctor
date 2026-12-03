@@ -22,6 +22,10 @@ class ScreenWatchCampaign(Base):
     days_total: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     # Дни (YYYY-MM-DD по часам компьютера сотрудника), в которые он работал и запись шла.
     days: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    # «Прочее»: последний день записи (YYYY-MM-DD, включительно). Пусто — срок в рабочих днях days_total.
+    until_day: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    # День, на который сотрудник остановил запись до завтра. Назавтра запись начинается сама.
+    rest_day: Mapped[str] = mapped_column(String(10), nullable=False, default="")
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
     # Ключ записывающего приложения: запись идёт без входа в систему, в том числе после перезагрузки.
     key_hash: Mapped[str] = mapped_column(String(128), nullable=False, default="")
