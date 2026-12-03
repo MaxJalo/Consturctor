@@ -991,6 +991,8 @@ export interface ScreenWatchDocuments {
   stage: 'recording' | 'incomplete' | 'settling' | 'empty' | 'ready'
   ready: boolean
   reason: string
+  /** Запись остановлена ответом «Да, создать регламент»: документы начнутся сами после разбора. */
+  requested: boolean
   status: '' | 'running' | 'done' | 'error'
   items: ScreenWatchDocument[]
 }

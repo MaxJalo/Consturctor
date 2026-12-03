@@ -434,6 +434,60 @@ def test_next_builds_instruction_per_process_and_regulation_last(db, monkeypatch
     assert db.query(ScreenWatchDocument).count() == 3
 
 
+def test_yes_create_regulation_builds_documents_without_next(db, monkeypatch):
+    kicked: list[str] = []
+    analyzed: list[str] = []
+    monkeypatch.setattr(documents, "kick", lambda campaign_id: kicked.append(campaign_id))
+    monkeypatch.setattr(documents.analyst, "analyze_soon", lambda campaign_id: analyzed.append(campaign_id) or True)
+    day = date(2026, 11, 12)
+    _today(monkeypatch, day)
+    row, _ = campaigns.create(db, _auth(), 5)
+    _transcribed(db, row, "09:10:00", "Письмо")
+    # Хвост записи расшифрован, но агент процессов его ещё не разобрал.
+    tail = db.query(ScreenWatchFragment).one()
+    tail.analyzed = False
+    row.processes = PROCESSES
+    db.commit()
+    campaigns.finish(db, row)
+    assert row.documents_requested is True
+    documents.settle(db, row)
+    assert analyzed == [row.id] and db.query(ScreenWatchDocument).count() == 0
+    assert documents.state_out(db, row)["requested"] is True
+
+    tail.analyzed = True
+    db.commit()
+    documents.settle(db, row)
+    kinds = [item.kind for item in db.query(ScreenWatchDocument).order_by(ScreenWatchDocument.position)]
+    assert kinds == ["instruction", "instruction", "regulation"]
+    assert kicked == [row.id]
+    # Повторный заход на страницу очередь не дублирует.
+    documents.settle(db, row)
+    assert db.query(ScreenWatchDocument).count() == 3
+
+
+def test_period_end_still_waits_for_next(db, monkeypatch):
+    monkeypatch.setattr(documents, "kick", lambda campaign_id: None)
+    row = _finished_campaign(db, monkeypatch)
+    assert row.status == campaigns.FINISHED and row.documents_requested is False
+    assert documents.readiness(db, row)["ready"] is True
+    documents.start_all_requested()
+    assert db.query(ScreenWatchDocument).count() == 0
+
+
+def test_tick_builds_requested_documents_when_the_page_is_closed(db, monkeypatch):
+    monkeypatch.setattr(documents, "kick", lambda campaign_id: None)
+    _today(monkeypatch, date(2026, 11, 12))
+    row, _ = campaigns.create(db, _auth(), 1)
+    _transcribed(db, row, "09:10:00", "Письмо")
+    row.processes = PROCESSES
+    db.commit()
+    campaigns.finish(db, row)
+    documents.start_all_requested()
+    assert db.query(ScreenWatchDocument).count() == 3
+    documents.start_all_requested()
+    assert db.query(ScreenWatchDocument).count() == 3
+
+
 def test_failed_document_is_retried_and_others_are_kept(db, monkeypatch):
     row = _finished_campaign(db, monkeypatch)
     monkeypatch.setattr(documents, "kick", lambda campaign_id: None)

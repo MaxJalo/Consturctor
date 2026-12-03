@@ -68,6 +68,7 @@ def tick_screen_watch_analyst() -> None:
             if not analyze(campaign_id):
                 logger.warning("screen watch analyst: разбор остановился, остальные наблюдения ждут следующего запуска")
                 break
+        documents.start_all_requested()
     except Exception:
         logger.exception("screen watch analyst tick failed")
     finally:
@@ -215,6 +216,12 @@ def analyze(campaign_id: str) -> bool:
             len(fragments),
             len(result["data"].get("processes") or []),
         )
+        from app.services.screen_watch import documents
+
+        try:
+            documents.start_requested(campaign_id)
+        except Exception:
+            logger.exception("screen watch documents did not start for %s", campaign_id)
         return True
     finally:
         with _busy_lock:

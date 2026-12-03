@@ -26,6 +26,8 @@ class ScreenWatchCampaign(Base):
     until_day: Mapped[str] = mapped_column(String(10), nullable=False, default="")
     # День, на который сотрудник остановил запись до завтра. Назавтра запись начинается сама.
     rest_day: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    # Сотрудник остановил запись ответом «Да, создать регламент»: документы заводятся сами после разбора.
+    documents_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
     # Ключ записывающего приложения: запись идёт без входа в систему, в том числе после перезагрузки.
     key_hash: Mapped[str] = mapped_column(String(128), nullable=False, default="")

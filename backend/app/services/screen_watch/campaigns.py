@@ -178,6 +178,7 @@ def finish(db: Session, row: ScreenWatchCampaign) -> None:
         return
     row.status = FINISHED
     row.finished_at = _now()
+    row.documents_requested = True
     pause = open_pause(db, row)
     if pause is not None:
         _close_pause(pause, row.finished_at, "", "stop")
