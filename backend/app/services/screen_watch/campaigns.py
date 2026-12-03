@@ -176,8 +176,12 @@ def finish(db: Session, row: ScreenWatchCampaign) -> None:
     """«Создать регламент сейчас»: период закончен досрочно. Ключ остаётся — дойдут фрагменты из очереди."""
     if row.status != ACTIVE:
         return
+    from app.services.screen_watch import documents
+
     row.status = FINISHED
     row.finished_at = _now()
+    # Документы, собранные по кнопке посреди записи, пересобираются по всей записи.
+    documents.discard(db, row, strict=False)
     row.documents_requested = True
     pause = open_pause(db, row)
     if pause is not None:

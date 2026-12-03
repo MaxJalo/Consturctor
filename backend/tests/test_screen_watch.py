@@ -532,6 +532,66 @@ def test_rebuild_reanalyzes_everything_and_rebuilds_documents(db, monkeypatch, t
     assert kinds == ["instruction", "regulation"]
 
 
+def test_analyze_button_builds_regulation_in_the_middle_of_recording(db, monkeypatch, tmp_path):
+    monkeypatch.setattr(documents, "kick", lambda campaign_id: None)
+    day = date(2026, 11, 12)
+    _today(monkeypatch, day)
+    row, _ = campaigns.create(db, _auth(), 5)
+    _transcribed(db, row, "09:10:00", "Письмо")
+    fresh = db.query(ScreenWatchFragment).one()
+    fresh.analyzed = False
+    # Запись идёт дальше: следующий фрагмент ещё у Gemini.
+    _fragment(db, row, day.isoformat(), "09:10:30")
+    db.commit()
+    assert documents.readiness(db, row)["stage"] == "recording"
+
+    def agent(run_id, workspace, prompt, title):
+        (workspace / "processes.json").write_text(
+            json.dumps({"summary": "Почта", "processes": [PROCESSES[0]]}, ensure_ascii=False), encoding="utf-8"
+        )
+        return []
+
+    monkeypatch.setattr(analyst, "SessionLocal", documents.SessionLocal)
+    monkeypatch.setattr(analyst, "WORK_ROOT", tmp_path / "analysis")
+    monkeypatch.setattr(analyst, "run_agent", agent)
+    monkeypatch.setattr(analyst.access_advisor, "_remember_history", lambda **_: None)
+    # «Разобрать сейчас»: так делает эндпоинт, когда есть новые фрагменты.
+    documents.discard(db, row)
+    db.commit()
+    assert analyst.analyze(row.id) is True
+    db.expire_all()
+    assert row.status == campaigns.ACTIVE
+    kinds = [item.kind for item in db.query(ScreenWatchDocument).order_by(ScreenWatchDocument.position)]
+    assert kinds == ["instruction", "regulation"]
+
+    # Следующий разбор по расписанию готовые документы не трогает.
+    assert analyst.analyze(row.id) is True
+    assert db.query(ScreenWatchDocument).count() == 2
+
+
+def test_yes_create_regulation_rebuilds_documents_made_mid_recording(db, monkeypatch, tmp_path):
+    monkeypatch.setattr(documents, "kick", lambda campaign_id: None)
+    _today(monkeypatch, date(2026, 11, 12))
+    row, _ = campaigns.create(db, _auth(), 5)
+    _transcribed(db, row, "09:10:00", "Письмо")
+    row.processes = PROCESSES
+    documents.discard(db, row)
+    db.commit()
+    documents.start_requested(row.id)
+    old_file = tmp_path / "early.docx"
+    old_file.write_bytes(b"docx")
+    early = {item.id for item in db.query(ScreenWatchDocument).all()}
+    for item in db.query(ScreenWatchDocument).all():
+        item.status, item.path = "done", str(old_file)
+    db.commit()
+
+    campaigns.finish(db, row)
+    assert db.query(ScreenWatchDocument).count() == 0 and not old_file.exists()
+    documents.settle(db, row)
+    rebuilt = {item.id for item in db.query(ScreenWatchDocument).all()}
+    assert len(rebuilt) == 3 and not rebuilt & early
+
+
 def test_rebuild_needs_transcribed_fragments(db, monkeypatch):
     _today(monkeypatch, date(2026, 11, 12))
     row, _ = campaigns.create(db, _auth(), 1)

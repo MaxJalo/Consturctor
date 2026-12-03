@@ -1,10 +1,11 @@
 """Итог наблюдения: инструкция по каждому бизнес-процессу и общий регламент в Word.
 
-Открывается, только когда прошёл весь выбранный период (все дни записаны и последний закончился)
+Открывается, когда прошёл весь выбранный период (все дни записаны и последний закончился)
 или сотрудник, остановив запись, попросил регламент сейчас, Gemini расшифровал очередь и агент процессов разобрал последние фрагменты. По кнопке «Далее»
 заводится очередь документов: сначала инструкции по процессам, последним — регламент. Если сотрудник
-остановил запись ответом «Да, создать регламент», очередь заводится сама, без «Далее». Каждый
-документ пишет конфигурация 2 (Cursor SDK) по расшифровкам именно этого сотрудника.
+остановил запись ответом «Да, создать регламент» или нажал «Разобрать сейчас» / «Разобрать заново»,
+очередь заводится сама после разбора, без «Далее»; по кнопке — и посреди наблюдения, по тому, что уже записано.
+Каждый документ пишет конфигурация 2 (Cursor SDK) по расшифровкам именно этого сотрудника.
 """
 
 from __future__ import annotations
@@ -83,20 +84,23 @@ def settle(db: Session, row: ScreenWatchCampaign) -> None:
         campaigns._finish_if_over(row, campaigns._today().isoformat())
         if row.status != campaigns.ACTIVE:
             db.commit()
-    if not period_over(row) or _analysis_running(row):
+    if _analysis_running(row):
         return
-    transcribing, unanalyzed = _queue(db, row)
-    last = analyst._utc(row.analysis_started_at)
-    if not transcribing and unanalyzed and (last is None or last < _now() - SETTLE_RETRY):
-        analyst.analyze_soon(row.id)
-    elif row.documents_requested:
+    if period_over(row):
+        transcribing, unanalyzed = _queue(db, row)
+        last = analyst._utc(row.analysis_started_at)
+        if not transcribing and unanalyzed and (last is None or last < _now() - SETTLE_RETRY):
+            analyst.analyze_soon(row.id)
+            return
+    if row.documents_requested and not _rows(db, row.id):
         start_requested(row.id)
 
 
 def readiness(db: Session, row: ScreenWatchCampaign) -> dict[str, Any]:
     """Можно ли нажать «Далее». stage: recording, incomplete, settling, empty, ready."""
     days = list(row.days or [])
-    if not period_over(row):
+    over = period_over(row)
+    if not over and not row.documents_requested:
         if row.until_day and row.status == campaigns.ACTIVE:
             last = datetime.strptime(row.until_day, "%Y-%m-%d").strftime("%d.%m.%Y")
             return {
@@ -127,7 +131,8 @@ def readiness(db: Session, row: ScreenWatchCampaign) -> dict[str, Any]:
                 "формируются только по полному периоду. Начните новое наблюдение."
             ),
         }
-    transcribing, unanalyzed = _queue(db, row)
+    # Посреди наблюдения запись идёт дальше — регламент по кнопке собирается по тому, что уже разобрано.
+    transcribing, unanalyzed = _queue(db, row) if over else (0, 0)
     if transcribing:
         return {"stage": "settling", "ready": False, "reason": f"Расшифровываются последние фрагменты записи: {transcribing}"}
     if unanalyzed or _analysis_running(row):
@@ -230,24 +235,26 @@ def start(db: Session, row: ScreenWatchCampaign) -> None:
     kick(row.id)
 
 
-def discard(db: Session, row: ScreenWatchCampaign) -> None:
-    """Перед разбором заново: прежние инструкции и регламент собраны по старым процессам.
+def discard(db: Session, row: ScreenWatchCampaign, *, strict: bool = True) -> None:
+    """Перед новым разбором: прежние инструкции и регламент собраны по старым процессам.
 
-    Если период уже закончился, после нового разбора они соберутся сами. Изменения коммитит вызывающий.
+    После разбора они соберутся заново сами. Пока документы пишутся, strict — отказ, иначе их не трогаем.
+    Изменения коммитит вызывающий.
     """
     items = _rows(db, row.id)
     if any(item.status in {"pending", "running"} for item in items):
-        raise campaigns.WatchError("Инструкции и регламент ещё формируются — разобрать заново можно после них")
+        if strict:
+            raise campaigns.WatchError("Инструкции и регламент ещё формируются — разобрать можно после них")
+        return
     for item in items:
         if item.path:
             Path(item.path).unlink(missing_ok=True)
         db.delete(item)
-    if period_over(row):
-        row.documents_requested = True
+    row.documents_requested = True
 
 
 def start_requested(campaign_id: str) -> bool:
-    """«Да, создать регламент»: завести очередь документов, как только закончился разбор процессов."""
+    """«Да, создать регламент» или кнопка разбора: завести очередь документов, как только закончился разбор процессов."""
     db = SessionLocal()
     try:
         row = db.get(ScreenWatchCampaign, campaign_id, with_for_update=True)
