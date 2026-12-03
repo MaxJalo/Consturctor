@@ -215,47 +215,16 @@ def analyze(campaign_id: str, *, fresh: bool = False) -> bool:
             return True
         _busy.add(campaign_id)
     try:
-        campaign, fragments = _claim(campaign_id)
-        if campaign is None:
-            return True
-        run_id = str(uuid.uuid4())
-        workspace = WORK_ROOT / run_id
-        try:
-            result = _execute(run_id, workspace, campaign, fragments, fresh=fresh)
-        except Exception as exc:
-            logger.exception("screen watch analysis failed for %s", campaign_id)
-            _remember(campaign_id, error=str(exc))
-            access_advisor._remember_history(
-                run_id=run_id,
-                prompt="",
-                plan="",
-                status="error",
-                error=str(exc)[:2000],
-                sdk_agent_id="",
-                events=[],
-                agent_id=HISTORY_AGENT_ID,
-                agent_title=AGENT_TITLE,
-            )
-            return False
-        _remember(campaign_id, data=result["data"], fragment_ids=[item.id for item in fragments], run_id=run_id)
-        access_advisor._remember_history(
-            run_id=run_id,
-            prompt=result["prompt"],
-            plan="",
-            status="finished",
-            error="",
-            sdk_agent_id=result["agent_id"],
-            events=result["events"],
-            agent_id=HISTORY_AGENT_ID,
-            agent_title=AGENT_TITLE,
-        )
-        logger.info(
-            "screen watch analysis %s: campaign=%s fragments=%s processes=%s",
-            run_id,
-            campaign_id,
-            len(fragments),
-            len(result["data"].get("processes") or []),
-        )
+        # Регламент собирается по всем расшифровкам: полная порция — значит, за ней есть ещё.
+        while True:
+            campaign, fragments = _claim(campaign_id)
+            if campaign is None:
+                break
+            if not _analyze_once(campaign, fragments, fresh=fresh):
+                return False
+            fresh = False
+            if len(fragments) < MAX_FRAGMENTS:
+                break
         from app.services.screen_watch import documents
 
         try:
@@ -266,6 +235,48 @@ def analyze(campaign_id: str, *, fresh: bool = False) -> bool:
     finally:
         with _busy_lock:
             _busy.discard(campaign_id)
+
+
+def _analyze_once(campaign: ScreenWatchCampaign, fragments: list[ScreenWatchFragment], *, fresh: bool) -> bool:
+    run_id = str(uuid.uuid4())
+    workspace = WORK_ROOT / run_id
+    try:
+        result = _execute(run_id, workspace, campaign, fragments, fresh=fresh)
+    except Exception as exc:
+        logger.exception("screen watch analysis failed for %s", campaign.id)
+        _remember(campaign.id, error=str(exc))
+        access_advisor._remember_history(
+            run_id=run_id,
+            prompt="",
+            plan="",
+            status="error",
+            error=str(exc)[:2000],
+            sdk_agent_id="",
+            events=[],
+            agent_id=HISTORY_AGENT_ID,
+            agent_title=AGENT_TITLE,
+        )
+        return False
+    _remember(campaign.id, data=result["data"], fragment_ids=[item.id for item in fragments], run_id=run_id)
+    access_advisor._remember_history(
+        run_id=run_id,
+        prompt=result["prompt"],
+        plan="",
+        status="finished",
+        error="",
+        sdk_agent_id=result["agent_id"],
+        events=result["events"],
+        agent_id=HISTORY_AGENT_ID,
+        agent_title=AGENT_TITLE,
+    )
+    logger.info(
+        "screen watch analysis %s: campaign=%s fragments=%s processes=%s",
+        run_id,
+        campaign.id,
+        len(fragments),
+        len(result["data"].get("processes") or []),
+    )
+    return True
 
 
 def _execute(

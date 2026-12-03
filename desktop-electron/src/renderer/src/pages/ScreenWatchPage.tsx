@@ -272,7 +272,9 @@ export function ScreenWatchPage({ onBack }: ScreenWatchPageProps): React.JSX.Ele
   const analysisRunning = campaign?.analysis.status === 'running'
   const docs = campaign?.documents
   const showDocs = Boolean(docs && (docs.items.length > 0 || docs.stage !== 'recording' || !active))
-  const showNext = Boolean(docs && !docs.items.length && (docs.stage === 'ready' || docs.stage === 'settling'))
+  const showNext = Boolean(
+    docs && !docs.requested && !docs.items.length && (docs.stage === 'ready' || docs.stage === 'settling')
+  )
 
   return (
     <div className="bp-page sw-page">
@@ -560,15 +562,17 @@ const DocumentsPanel = forwardRef<HTMLElement, DocumentsPanelProps>(function Doc
 
       {docs.items.length === 0 ? (
         <p className="bp-hint sw-note">
-          {docs.stage === 'ready' && docs.ready
-            ? `Период наблюдения закончился. ИИ нашёл бизнес-процессов: ${processes} — они перечислены ниже. ` +
-              'Нажмите «Далее»: по каждому процессу сформируется инструкция лично для вас и общий регламент по всем ' +
-              'процессам — в формате Word.'
-            : docs.stage === 'settling'
-              ? docs.requested
-                ? `${docs.reason}. Как только закончится, инструкции и регламент начнут формироваться сами.`
-                : `${docs.reason}. Как только закончится, появится кнопка «Далее».`
-              : docs.reason}
+          {docs.stage === 'ready' && docs.ready && docs.requested
+            ? `ИИ нашёл бизнес-процессов: ${processes}. Инструкции и регламент сейчас начнут формироваться.`
+            : docs.stage === 'ready' && docs.ready
+              ? `Период наблюдения закончился. ИИ нашёл бизнес-процессов: ${processes} — они перечислены ниже. ` +
+                'Нажмите «Далее»: по каждому процессу сформируется инструкция лично для вас и общий регламент по всем ' +
+                'процессам — в формате Word.'
+              : docs.stage === 'settling'
+                ? docs.requested
+                  ? `${docs.reason}. Как только закончится, инструкции и регламент начнут формироваться сами.`
+                  : `${docs.reason}. Как только закончится, появится кнопка «Далее».`
+                : docs.reason}
         </p>
       ) : (
         <ul className="sw-doc-list">
@@ -846,7 +850,7 @@ function CampaignPanel({
   const todayIndex = campaign.days.indexOf(campaign.today)
   const dayNo = todayIndex >= 0 ? todayIndex + 1 : campaign.days.length
   const analysis = campaign.analysis
-  // Новых фрагментов нет — кнопка разбирает всё заново и пересобирает документы.
+  // Кнопка всегда пересобирает документы; новых фрагментов нет — разбирает и процессы заново.
   const again = !fragments.waitingAnalysis && fragments.done > 0
   const docItems = campaign.documents.items
   const hasDocs = docItems.length > 0
@@ -968,14 +972,17 @@ function CampaignPanel({
           type="button"
           disabled={busy !== '' || analysisRunning || !canAnalyze || (!fragments.waitingAnalysis && !fragments.done) || docsBusy}
           onClick={() => {
-            if (!again || !hasDocs || window.confirm('Процессы, инструкции и регламент будут собраны заново. Продолжить?')) onAnalyze()
+            const question = again
+              ? 'Процессы, инструкции и регламент будут собраны заново. Продолжить?'
+              : 'Инструкции и регламент будут собраны заново с учётом новых записей. Продолжить?'
+            if (!hasDocs || window.confirm(question)) onAnalyze()
           }}
           title={
             docsBusy
               ? 'Инструкции и регламент ещё формируются'
               : again
-                ? 'Разобрать все расшифровки заново и пересобрать инструкции и регламент'
-                : ''
+                ? 'Разобрать все расшифровки заново и собрать инструкции и регламент'
+                : 'Разобрать бизнес-процессы и собрать инструкции и регламент по тому, что уже записано'
           }
         >
           {again ? 'Разобрать заново' : 'Разобрать сейчас'}
