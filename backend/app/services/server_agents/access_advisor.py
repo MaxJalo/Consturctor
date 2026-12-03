@@ -51,14 +51,28 @@ _LOCK = threading.Lock()
 
 _HERE = Path(__file__).resolve()
 BACKEND_DIR = _HERE.parents[3]
-CONFIG_DIR = (
-    _HERE.parents[4]
-    / "orchestrator"
-    / "agent-platform"
-    / "platform"
-    / "configs"
-    / CONFIG_ID
-)
+
+
+def resolve_config_dir() -> Path:
+    """Папка конфигурации 2.
+
+    В репозитории она лежит рядом с backend. В образе API путь другой:
+    CONSTRUCTOR_AGENT_CONFIG указывает на копию, собранную в Dockerfile.
+    """
+    override = os.environ.get("CONSTRUCTOR_AGENT_CONFIG", "").strip()
+    if override:
+        return Path(override)
+    return (
+        _HERE.parents[4]
+        / "orchestrator"
+        / "agent-platform"
+        / "platform"
+        / "configs"
+        / CONFIG_ID
+    )
+
+
+CONFIG_DIR = resolve_config_dir()
 WORK_ROOT = BACKEND_DIR / "var" / "server-agents" / "explorer-access"
 SDK_STORE = BACKEND_DIR / "var" / "server-agents" / "sdk-store"
 
