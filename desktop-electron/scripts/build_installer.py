@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -114,6 +115,7 @@ def existing_backend_url(env_path: Path) -> str:
 
 
 LAN_BACKEND = "http://192.168.1.157:7812"
+LOCAL_DATABASE = re.compile(r"@(127\.0\.0\.1|localhost|\[::1\])(?=[:/?]|$)", re.IGNORECASE)
 
 
 def detect_backend_url() -> str:
@@ -721,14 +723,19 @@ def verify_packaged_resources() -> None:
     if len(gemini) < 20:
         raise RuntimeError(f"packaged desktop/.env is missing GEMINI_API_KEY: {env_path}")
     backend_env = resources / "backend" / ".env"
-    if not read_env_value(backend_env, "DATABASE_URL"):
+    database = read_env_value(backend_env, "DATABASE_URL")
+    if not database:
         raise RuntimeError(f"packaged backend/.env is missing DATABASE_URL: {backend_env}")
     extra_backend = [item.name for item in backend_env.parent.iterdir() if item.name != ".env"]
     if extra_backend:
         raise RuntimeError(f"packaged Constructor backend is not env-only: {extra_backend}")
     platform_env = resources / "agent-platform" / "backend" / ".env"
-    if not read_env_value(platform_env, "CONSTRUCTOR_DATABASE_URL"):
+    platform_database = read_env_value(platform_env, "CONSTRUCTOR_DATABASE_URL")
+    if not platform_database:
         raise RuntimeError(f"packaged agent platform .env is missing CONSTRUCTOR_DATABASE_URL: {platform_env}")
+    for name, url in (("backend/.env DATABASE_URL", database), ("agent platform CONSTRUCTOR_DATABASE_URL", platform_database)):
+        if LOCAL_DATABASE.search(url):
+            raise RuntimeError(f"packaged {name} points at the user's own computer, not the server database")
     runner = resources / "agent-platform" / "backend" / "run_platform.py"
     if not runner.is_file():
         raise RuntimeError(f"packaged agent platform runner is missing: {runner}")

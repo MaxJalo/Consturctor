@@ -71,6 +71,39 @@ function readEnvRows(file) {
   return parseEnv(fs.readFileSync(file, 'utf8'))
 }
 
+function envValue(rows, key) {
+  const row = rows.find((item) => item.key === key)
+  if (!row) return ''
+  return row.line.slice(row.line.indexOf('=') + 1).trim().replace(/^(['"])(.*)\1$/, '$2')
+}
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
+const LOOPBACK_DB = /@(127\.0\.0\.1|localhost|\[::1\])(?=[:/?'"]|$)/i
+
+// На сервере сборки база — 127.0.0.1, а у пользователя там своего Postgres нет: адрес базы
+// в установщике — хост сервера из BACKEND_URL установщика, порт остаётся прежним.
+function serverHost(desktopEnv) {
+  const url = envValue(readEnvRows(desktopEnv), 'BACKEND_URL')
+  let host = ''
+  try {
+    host = url ? new URL(url).hostname : ''
+  } catch {
+    host = ''
+  }
+  return host && !LOOPBACK_HOSTS.has(host.toLowerCase()) ? host : ''
+}
+
+function clientDatabaseRows(rows, host) {
+  return rows.map((row) => {
+    if (!/DATABASE_URL$/.test(row.key) || !LOOPBACK_DB.test(row.line)) return row
+    if (!host) {
+      throw new Error(`${row.key} points at this machine; set a LAN BACKEND_URL in desktop/.env before building the installer`)
+    }
+    const eq = row.line.indexOf('=')
+    return { key: row.key, line: row.line.slice(0, eq + 1) + row.line.slice(eq + 1).replace(LOOPBACK_DB, `@${host}`) }
+  })
+}
+
 // В установщик попадает .env, не дерево backend/. Платформа агентов читает
 // resources/backend/.env и свой backend/.env; API_PORT сервера Constructor ей не нужен.
 function placeInstallerEnv(repoRoot, resources) {
@@ -82,13 +115,14 @@ function placeInstallerEnv(repoRoot, resources) {
   if (!fs.existsSync(desktopEnv)) {
     throw new Error(`Missing installer env: ${desktopEnv}`)
   }
-  const merged = readEnvRows(backendEnv)
-  const seen = new Set(merged.map((row) => row.key))
+  const rows = readEnvRows(backendEnv)
+  const seen = new Set(rows.map((row) => row.key))
   for (const row of readEnvRows(path.join(repoRoot, '.env'))) {
     if (seen.has(row.key)) continue
     seen.add(row.key)
-    merged.push(row)
+    rows.push(row)
   }
+  const merged = clientDatabaseRows(rows, serverHost(desktopEnv))
   const backendDir = path.join(resources, 'backend')
   fs.mkdirSync(backendDir, { recursive: true })
   fs.writeFileSync(path.join(backendDir, '.env'), merged.map((row) => row.line).join('\n') + '\n', 'utf8')
