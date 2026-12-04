@@ -477,3 +477,43 @@ def test_agent_task_prompt_carries_passport_and_instruction() -> None:
     assert "Задачи по протоколам исполняются в срок" in prompt and "2.1 Открыть «Протоколы»" in prompt
     assert MISSING_VALUE not in prompt and "Регламент" not in prompt
     assert "снимков экрана" not in agent_task_prompt(process, "x", position="", screens=0)
+
+    # Записи ещё нет: агент формируется по одному паспорту, порядок шагов уточняет у человека.
+    only_passport = agent_task_prompt(process, "", position="Руководитель проекта", screens=0)
+    assert "Задачи по протоколам исполняются в срок" in only_passport
+    assert "Инструкция:" not in only_passport and "инструкции по шагам пока нет" in only_passport
+    assert "уточни у меня" in only_passport
+
+
+def test_agent_task_works_from_passport_without_recording() -> None:
+    from app.services.bp_discovery.discovery import Discovery
+    from app.services.bp_discovery.pipeline import PipelineError
+    from app.services.bp_discovery.schema import MISSING_VALUE
+
+    class Store:
+        def snapshot(self, project_id: str) -> dict:
+            return {"position": "Руководитель сектора"}
+
+    class Pipe:
+        store = Store()
+
+    process = {
+        "code": "П-02",
+        "name": "Проверка email Иннотех",
+        "passport": {"fields": {"kpi_result": {"value": MISSING_VALUE, "basis": "missing", "source": ""}}},
+        "discovery": {},
+    }
+    discovery = Discovery(Pipe())  # type: ignore[arg-type]
+    discovery._process = lambda project_id, process_id: process  # type: ignore[method-assign]
+    discovery._screen_images = lambda project_id, item: []  # type: ignore[method-assign]
+    try:
+        discovery.agent_task("u1", "p1")
+    except PipelineError as exc:
+        assert "паспорт" in str(exc)
+    else:
+        raise AssertionError("пустой паспорт не должен давать задачу агенту")
+
+    process["passport"]["fields"]["goal"] = {"value": "Адрес клиента проверен", "basis": "doc", "source": ""}
+    task = discovery.agent_task("u1", "p1")
+    assert task["title"] == "Проверка email Иннотех" and task["attachments"] == []
+    assert "Адрес клиента проверен" in task["prompt"] and "Руководитель сектора" in task["prompt"]

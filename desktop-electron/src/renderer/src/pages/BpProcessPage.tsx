@@ -412,6 +412,23 @@ export function BpProcessPage({ processId, title, onBack, onOpenAgentSession }: 
   const openGaps = discovery.gaps.filter((gap) => gap.status === 'open' || gap.status === 'partial')
   const recording = recordings.find((item) => item.id === recordingId) || null
   const busy = card.busy || passportBusy || gapsBusy || Boolean(action)
+  const hasPassport = Object.values(passport.fields || {}).some((item) => item.basis !== 'missing' && item.value.trim())
+  const hasInstruction = Boolean(discovery.instruction?.markdown) && discovery.instruction?.approved !== false
+  // Агента можно сформировать по одному паспорту; инструкция и снимки экрана добавятся, если есть запись.
+  const canCreateAgent = (hasInstruction || hasPassport) && !passportBusy && discovery.instructionStatus !== 'running'
+  const agentHint = discovery.agent
+    ? 'Открыть ИИ-агента, сформированного по этому процессу'
+    : hasInstruction
+      ? 'Агент сформирует ИИ-агента по паспорту, инструкции и снимкам экрана — как при создании через «+»'
+      : 'Агент сформирует ИИ-агента по паспорту. Порядок шагов, которого нет в паспорте, он уточнит у вас'
+
+  function renderAgentButton(label: string): React.JSX.Element {
+    return (
+      <button className="bp-btn bp-instruction-go" type="button" disabled={busy} title={agentHint} onClick={() => void createAgent()}>
+        {action === 'agent' ? 'Запускаем…' : discovery.agent ? 'К ИИ-агенту →' : label}
+      </button>
+    )
+  }
 
   function renderFlow(): React.JSX.Element {
     if (passportBusy) {
@@ -566,6 +583,7 @@ export function BpProcessPage({ processId, title, onBack, onOpenAgentSession }: 
           <button className="bp-btn secondary" type="button" onClick={() => void download('passport')}>
             Скачать DOCX
           </button>
+          {canCreateAgent && renderAgentButton('Создать ИИ-агента →')}
         </div>
         <div className="bp-fields">
           {order.map((field) => {
@@ -696,8 +714,7 @@ export function BpProcessPage({ processId, title, onBack, onOpenAgentSession }: 
 
   function renderInstruction(): React.JSX.Element {
     const instruction = discovery.instruction
-    const approved = Boolean(instruction?.markdown) && instruction?.approved !== false
-    const canCreateAgent = approved && discovery.instructionStatus !== 'running'
+    const approved = hasInstruction
     const documented = discovery.documented ?? []
     const actual = discovery.actual ?? []
     const proposed = discovery.proposed ?? []
@@ -729,21 +746,7 @@ export function BpProcessPage({ processId, title, onBack, onOpenAgentSession }: 
               Скачать DOCX
             </button>
           )}
-          {canCreateAgent && (
-            <button
-              className="bp-btn bp-instruction-go"
-              type="button"
-              disabled={busy}
-              title={
-                discovery.agent
-                  ? 'Открыть ИИ-агента, сформированного по этому процессу'
-                  : 'Агент сформирует ИИ-агента по паспорту, инструкции и снимкам экрана — как при создании через «+»'
-              }
-              onClick={() => void createAgent()}
-            >
-              {action === 'agent' ? 'Запускаем…' : discovery.agent ? 'К ИИ-агенту →' : 'Далее →'}
-            </button>
-          )}
+          {canCreateAgent && renderAgentButton('Далее →')}
         </div>
         {(discovery.modelError || discovery.instructionError) && (
           <div className="bp-alert">{discovery.modelError || discovery.instructionError}</div>
