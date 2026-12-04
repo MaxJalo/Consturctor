@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.core.jwt import AuthContext
 from app.db.session import get_db
-from app.services.screen_watch import analyst, campaigns, documents, transcribe
+from app.services.screen_watch import analyst, campaigns, documents, screen_agent, transcribe
 from app.services.server_agents import access_advisor
 
 logger = logging.getLogger(__name__)
@@ -54,6 +54,24 @@ class PauseBody(BaseModel):
     comment: str = ""
 
 
+class AnswerItem(BaseModel):
+    id: str
+    answer: str = ""
+
+
+class AnswersBody(BaseModel):
+    answers: list[AnswerItem] = []
+    # «Хватит вопросов»: агент пишет инструкцию по тому, что уже есть.
+    enough: bool = False
+
+
+class LinkBody(BaseModel):
+    sessionId: str = ""
+    agentId: str = ""
+    # Платформа агентов не создала сессию — инструкцию можно отправить снова.
+    error: str = ""
+
+
 def _fail(exc: Exception) -> HTTPException:
     if isinstance(exc, campaigns.WatchError):
         return HTTPException(status_code=400, detail=str(exc))
@@ -70,7 +88,16 @@ def _readiness() -> dict[str, Any]:
 
 
 def _out(db: Session, row: Any) -> dict[str, Any]:
+    if row.purpose == campaigns.AGENT:
+        return {**campaigns.state_out(db, row), "agent": screen_agent.state_out(row)}
     return {**campaigns.state_out(db, row), "documents": documents.state_out(db, row)}
+
+
+def _after_finish(row: Any) -> None:
+    if row.purpose == campaigns.AGENT:
+        screen_agent.kick(row.id)
+    else:
+        analyst.analyze_soon(row.id)
 
 
 @router.get("")
@@ -121,13 +148,16 @@ def stop_campaign(
 def finish_campaign(
     campaign_id: str, auth: AuthContext = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> dict[str, Any]:
-    """«Создать регламент сейчас»: запись завершается, ИИ разбирает бизнес-процессы."""
+    """«Создать регламент сейчас»: запись завершается, ИИ разбирает бизнес-процессы.
+
+    Запись для ИИ-агента: ИИ разбирает показанный процесс и задаёт вопросы.
+    """
     try:
         row = campaigns.owned(db, auth.user_id, campaign_id)
         campaigns.finish(db, row)
     except Exception as exc:
         raise _fail(exc) from None
-    analyst.analyze_soon(campaign_id)
+    _after_finish(row)
     return {"campaign": _out(db, row)}
 
 
@@ -206,6 +236,81 @@ def build_documents(
     return {"campaign": _out(db, row)}
 
 
+@router.get("/agent")
+def agent_state(auth: AuthContext = Depends(get_current_user), db: Session = Depends(get_db)) -> dict[str, Any]:
+    """«Создать ИИ-агента» → «Видео экрана»: последняя запись процесса для агента."""
+    row = campaigns.latest_for(db, auth.user_id, campaigns.AGENT)
+    if row is not None:
+        screen_agent.settle(db, row)
+    running = campaigns.active_for(db, auth.user_id)
+    blocked = campaigns.BUSY_FOR_AGENT if running is not None and running.purpose != campaigns.AGENT else ""
+    return {"campaign": _out(db, row) if row else None, "blocked": blocked, "ready": _readiness()}
+
+
+@router.post("/agent")
+def agent_start(auth: AuthContext = Depends(get_current_user), db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Начать запись процесса для ИИ-агента. Пока идёт другая запись экрана, не начинается."""
+    try:
+        row, key = campaigns.create_for_agent(db, auth)
+    except Exception as exc:
+        raise _fail(exc) from None
+    return {"campaign": _out(db, row), "key": key, "ready": _readiness()}
+
+
+@router.post("/agent/{campaign_id}/answers")
+def agent_answers(
+    campaign_id: str,
+    body: AnswersBody,
+    auth: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        row = screen_agent.owned(db, auth.user_id, campaign_id)
+        screen_agent.answer(db, row, [item.model_dump() for item in body.answers], enough=body.enough)
+    except Exception as exc:
+        raise _fail(exc) from None
+    return {"campaign": _out(db, row)}
+
+
+@router.post("/agent/{campaign_id}/retry")
+def agent_retry(
+    campaign_id: str, auth: AuthContext = Depends(get_current_user), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    try:
+        row = screen_agent.owned(db, auth.user_id, campaign_id)
+        screen_agent.retry(db, row)
+    except Exception as exc:
+        raise _fail(exc) from None
+    return {"campaign": _out(db, row)}
+
+
+@router.post("/agent/{campaign_id}/claim")
+def agent_claim(
+    campaign_id: str, auth: AuthContext = Depends(get_current_user), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    """Инструкция для «Создать ИИ-агента»: страница отправляет её вместо текста задачи."""
+    try:
+        row = screen_agent.owned(db, auth.user_id, campaign_id)
+        return screen_agent.claim(db, row)
+    except Exception as exc:
+        raise _fail(exc) from None
+
+
+@router.post("/agent/{campaign_id}/link")
+def agent_link(
+    campaign_id: str,
+    body: LinkBody,
+    auth: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        row = screen_agent.owned(db, auth.user_id, campaign_id)
+        screen_agent.link(db, row, session_id=body.sessionId, agent_id=body.agentId, error=body.error)
+    except Exception as exc:
+        raise _fail(exc) from None
+    return {"campaign": _out(db, row)}
+
+
 _DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
@@ -278,13 +383,13 @@ def recorder_finish(
     key: str = Header(default="", alias="X-Screen-Watch-Key"),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """«Создать регламент сейчас» из трея или плашки — без входа в Конструктор."""
+    """«Создать регламент сейчас» (или «Остановить и создать агента») из трея или плашки — без входа в Конструктор."""
     try:
         row = campaigns.by_key(db, key)
         campaigns.finish(db, row)
     except Exception as exc:
         raise _fail(exc) from None
-    analyst.analyze_soon(row.id)
+    _after_finish(row)
     return {"finished": True}
 
 

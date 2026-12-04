@@ -18,7 +18,10 @@ interface CreatePageProps {
   onAnalyzeStarted: () => void
   onOpenProcesses: () => void
   onStartRegulationChat: () => void
+  /** «+» → «Чат»: агент по описанию задачи. */
   onCreateAgent: () => void
+  /** «+» → «Видео экрана»: агент по записи процесса на экране. */
+  onCreateAgentFromScreen: () => void
   hasRegulationDraft?: boolean
   regulationDraftBusy?: boolean
   onResumeRegulationDraft?: () => void
@@ -55,6 +58,7 @@ export function CreatePage({
   onOpenProcesses,
   onStartRegulationChat,
   onCreateAgent,
+  onCreateAgentFromScreen,
   hasRegulationDraft = false,
   regulationDraftBusy = false,
   onResumeRegulationDraft,
@@ -68,7 +72,24 @@ export function CreatePage({
   const [pending, setPending] = useState<PendingUpload[]>([])
   const [starting, setStarting] = useState(false)
   const [aiChoice, setAiChoice] = useState(false)
+  const [plusOpen, setPlusOpen] = useState(false)
+  const plusRef = useRef<HTMLDivElement>(null)
   const alive = useRef(true)
+
+  useEffect(() => {
+    if (!plusOpen) return
+    const close = (event: MouseEvent | KeyboardEvent): void => {
+      if (event instanceof KeyboardEvent ? event.key === 'Escape' : !plusRef.current?.contains(event.target as Node)) {
+        setPlusOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', close)
+    return () => {
+      document.removeEventListener('mousedown', close)
+      document.removeEventListener('keydown', close)
+    }
+  }, [plusOpen])
 
   const refresh = useCallback(async (): Promise<void> => {
     try {
@@ -191,17 +212,59 @@ export function CreatePage({
       <div>
         <div className="create-head-row">
           <h1 className="page-title">Создать ИИ-агента</h1>
-          <button
-            type="button"
-            className="create-new-agent"
-            onClick={onCreateAgent}
-            aria-label="Новый ИИ-агент"
-            title="Новый ИИ-агент: опишите задачу — ИИ составит план и выполнит его, затем вы назовёте агента, зададите расписание и опубликуете"
-          >
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-          </button>
+          <div className="create-plus" ref={plusRef}>
+            <button
+              type="button"
+              className="create-new-agent"
+              onClick={() => setPlusOpen((open) => !open)}
+              aria-label="Новый ИИ-агент"
+              aria-haspopup="menu"
+              aria-expanded={plusOpen}
+              title="Новый ИИ-агент: по описанию в чате или по записи экрана"
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </button>
+            {plusOpen && (
+              <div className="create-plus-menu" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setPlusOpen(false)
+                    onCreateAgent()
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />
+                  </svg>
+                  <span>
+                    <strong>Чат</strong>
+                    <small>Опишите задачу — ИИ составит план и выполнит его</small>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setPlusOpen(false)
+                    onCreateAgentFromScreen()
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="3" y="4" width="18" height="12" rx="2" />
+                    <path d="M8 20h8M12 16v4" />
+                    <circle cx="12" cy="10" r="2" fill="currentColor" />
+                  </svg>
+                  <span>
+                    <strong>Видео экрана</strong>
+                    <small>Покажите процесс на экране — ИИ разберёт его и создаст агента</small>
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
         <p className="page-subtitle">
           Загрузите свои документы — ИИ найдёт в них ваши бизнес-процессы и предложит их автоматизировать

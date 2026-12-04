@@ -610,6 +610,59 @@ input {
   background: #08745f;
   transform: translateY(-1px);
 }
+.create-plus {
+  position: relative;
+  flex: none;
+}
+.create-plus-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 300px;
+  padding: 6px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 12px 32px rgba(15, 23, 20, 0.16), 0 0 0 1px rgba(15, 23, 20, 0.06);
+}
+.create-plus-menu button {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: #06483d;
+  text-align: left;
+  cursor: pointer;
+}
+.create-plus-menu button:hover,
+.create-plus-menu button:focus-visible {
+  background: #eef5f3;
+  outline: none;
+}
+.create-plus-menu svg {
+  flex: none;
+  margin-top: 2px;
+}
+.create-plus-menu span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.create-plus-menu strong {
+  font-size: 14px;
+  color: #10221d;
+}
+.create-plus-menu small {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #5b6b66;
+}
 .create-cards {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -8558,6 +8611,33 @@ button.feed-tool-head:hover {
   padding: 0 18px;
   font-weight: 700;
   box-shadow: 0 8px 24px rgba(1, 23, 19, 0.28);
+  cursor: pointer;
+}
+.chat-dock-mark {
+  display: none;
+  width: 18px;
+  height: 18px;
+}
+.chat-dock.is-anchored .chat-dock-btn {
+  display: grid;
+  width: var(--dock-size, 36px);
+  height: var(--dock-size, 36px);
+  padding: 0;
+  place-items: center;
+}
+.chat-dock.is-anchored .chat-dock-mark {
+  display: block;
+}
+.chat-dock.is-anchored .chat-dock-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 .chat-dock-alert {
   position: absolute;

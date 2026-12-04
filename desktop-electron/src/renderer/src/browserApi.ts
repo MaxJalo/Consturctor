@@ -88,6 +88,7 @@ function installBrowserApi(): void {
       const idle = {
         armed: false,
         campaignId: '',
+        purpose: '',
         recording: false,
         paused: false,
         pausedAt: 0,
@@ -113,6 +114,7 @@ function installBrowserApi(): void {
         finished: async () => idle,
         openMain: async () => ({ ok: false }),
         onStatus: noopUnsub,
+        onAgentRecorded: noopUnsub,
         recorderInit: async () => null,
         fragment: async () => ({ ok: false }),
         recorderState: async () => ({ ok: false }),

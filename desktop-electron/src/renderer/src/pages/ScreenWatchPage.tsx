@@ -50,7 +50,7 @@ function message(err: unknown, fallback: string): string {
   return err instanceof ApiError && err.message ? err.message : fallback
 }
 
-function dayLabel(day: string): string {
+export function dayLabel(day: string): string {
   const [y, m, d] = day.split('-').map(Number)
   if (!y || !m || !d) return day
   return new Date(y, m - 1, d).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', weekday: 'short' })
@@ -63,7 +63,7 @@ function timeLabel(iso: string): string {
   return at.toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 }
 
-function minutesLabel(total: number): string {
+export function minutesLabel(total: number): string {
   const minutes = Math.round(total)
   if (minutes < 60) return `${minutes} мин`
   const hours = Math.floor(minutes / 60)
@@ -622,7 +622,7 @@ const DocumentsPanel = forwardRef<HTMLElement, DocumentsPanelProps>(function Doc
   )
 })
 
-function ChevronRight(): React.JSX.Element {
+export function ChevronRight(): React.JSX.Element {
   return (
     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
       <path d="M9 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
@@ -797,7 +797,7 @@ function ControlBar({ line, paused, resting, busy, onPause, onRest, onFinish }: 
   )
 }
 
-function PauseIcon(): React.JSX.Element {
+export function PauseIcon(): React.JSX.Element {
   return (
     <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
       <rect x="6" y="5" width="4" height="14" rx="1" />
@@ -806,7 +806,7 @@ function PauseIcon(): React.JSX.Element {
   )
 }
 
-function PlayIcon(): React.JSX.Element {
+export function PlayIcon(): React.JSX.Element {
   return (
     <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
       <path d="M7 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 7 5.5z" />
@@ -814,7 +814,7 @@ function PlayIcon(): React.JSX.Element {
   )
 }
 
-function StopIcon(): React.JSX.Element {
+export function StopIcon(): React.JSX.Element {
   return (
     <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
       <rect x="5" y="5" width="14" height="14" rx="2" />

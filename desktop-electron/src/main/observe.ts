@@ -170,6 +170,11 @@ function openOverlay(): void {
   else win.loadFile(join(__dirname, '../renderer/overlay.html'))
 }
 
+/** Идёт запись процесса из карточки — другая запись экрана не начинается. */
+export function observeActive(): boolean {
+  return Boolean(overlay && !overlay.isDestroyed())
+}
+
 export function registerObserveIpc(handle: Handle): void {
   handle('observe:open', (evt: IpcMainInvokeEvent, raw: Partial<ObserveRequest>) => {
     if (overlay) return { ok: false, error: 'Запись экрана уже идёт' }

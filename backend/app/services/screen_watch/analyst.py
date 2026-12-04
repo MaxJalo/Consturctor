@@ -56,11 +56,12 @@ def tick_screen_watch_analyst() -> None:
     if not _LOCK.acquire(blocking=False):
         return
     try:
-        from app.services.screen_watch import documents
+        from app.services.screen_watch import documents, screen_agent
 
         _sweep()
         _finish_expired()
         documents.resume()
+        screen_agent.resume()
         problem = access_advisor.runner_problem()
         if problem:
             logger.warning("screen watch analyst skipped: %s", problem)
@@ -143,7 +144,13 @@ def _campaigns_with_news() -> list[str]:
         return list(
             db.scalars(
                 select(ScreenWatchFragment.campaign_id)
-                .where(ScreenWatchFragment.status == "done", ScreenWatchFragment.analyzed.is_(False))
+                .join(ScreenWatchCampaign, ScreenWatchCampaign.id == ScreenWatchFragment.campaign_id)
+                .where(
+                    ScreenWatchFragment.status == "done",
+                    ScreenWatchFragment.analyzed.is_(False),
+                    # Запись для ИИ-агента разбирает свой агент после остановки, по процессам её не раскладываем.
+                    ScreenWatchCampaign.purpose != campaigns.AGENT,
+                )
                 .distinct()
             ).all()
         )

@@ -14,6 +14,7 @@ import { RegulationCreationHistoryPage } from './pages/RegulationCreationHistory
 import { BpProcessesPage } from './pages/BpProcessesPage'
 import { BpProcessPage } from './pages/BpProcessPage'
 import { ScreenWatchPage } from './pages/ScreenWatchPage'
+import { ScreenAgentPage } from './pages/ScreenAgentPage'
 import { hasSelectedProcessesText, isProcessSelectText, visibleAssistantText } from './utils/regulationChat'
 import { RoleMatchPage } from './pages/RoleMatchPage'
 import { ReadinessPage } from './pages/ReadinessPage'
@@ -83,6 +84,7 @@ type View =
   | { kind: 'reghistory' }
   | { kind: 'bpprocesses' }
   | { kind: 'screenwatch' }
+  | { kind: 'screenagent' }
   | { kind: 'bpprocess'; processId: string; title: string }
   | { kind: 'rolematch' }
   | { kind: 'readiness' }
@@ -212,6 +214,9 @@ export function App(): React.JSX.Element {
   const [regChatBusyKind, setRegChatBusyKind] = useState<'reading' | 'question' | 'document'>('question')
   const formation = useFormation()
   const runs = useRuns()
+
+  // Запись процесса для агента остановили в трее или плашке — вопросы ИИ появятся на её странице.
+  useEffect(() => window.api.screenWatch.onAgentRecorded(() => setView({ kind: 'screenagent' })), [])
 
   useEffect(() => {
     let done = false
@@ -889,6 +894,7 @@ export function App(): React.JSX.Element {
         onOpenProcesses={() => setView({ kind: 'bpprocesses' })}
         onStartRegulationChat={() => void startRegulationChat({ fresh: true })}
         onCreateAgent={() => setView({ kind: 'platformcreate' })}
+        onCreateAgentFromScreen={() => setView({ kind: 'screenagent' })}
         hasRegulationDraft={isOpenRegulationDraft(regChat)}
         regulationDraftBusy={regChatBusy}
         onResumeRegulationDraft={() => void startRegulationChat()}
@@ -947,6 +953,17 @@ export function App(): React.JSX.Element {
     }
     if (view.kind === 'screenwatch') {
       return <ScreenWatchPage onBack={() => setView({ kind: 'tab', key: 'create' })} />
+    }
+    if (view.kind === 'screenagent') {
+      return (
+        <ScreenAgentPage
+          onBack={() => setView({ kind: 'tab', key: 'create' })}
+          onOpenAgentSession={(sessionId) => {
+            showCreateSession(sessionId)
+            setView({ kind: 'platformcreate' })
+          }}
+        />
+      )
     }
     if (view.kind === 'bpprocesses') {
       return (

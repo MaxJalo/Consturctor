@@ -324,3 +324,80 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- ИИ-агент по видео экрана ---------- */
+.sa-howto {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--bp-text-2);
+}
+.sa-process {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--bp-surface);
+}
+.sa-questions {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sa-question-field textarea {
+  min-height: 70px;
+  padding: 10px 12px;
+  border: 1px solid var(--bp-border-strong);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--bp-text);
+  font: inherit;
+  font-weight: 400;
+  resize: vertical;
+}
+.sa-question-field textarea:focus {
+  outline: 2px solid var(--bp-text);
+  outline-offset: 1px;
+}
+.sa-answers {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.sa-answers li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sa-question {
+  font-weight: 600;
+}
+.sa-instruction {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.sa-instruction-text {
+  width: 100%;
+  max-height: 420px;
+  overflow: auto;
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--bp-surface);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}

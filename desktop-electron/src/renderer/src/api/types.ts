@@ -1027,6 +1027,30 @@ export interface ScreenWatchState {
   ready: { gemini: boolean; agent: string }
 }
 
+/** Разбор записи процесса для ИИ-агента: процесс, вопросы сотруднику, инструкция, созданный агент. */
+export interface ScreenAgentInfo {
+  stage: '' | 'transcribing' | 'thinking' | 'questions' | 'ready' | 'creating' | 'done' | 'empty' | 'error'
+  process: { name: string; description: string; apps: string[]; steps: string[] }
+  questions: { id: string; text: string; why: string }[]
+  answers: { question: string; answer: string }[]
+  rounds: number
+  maxRounds: number
+  instruction: string
+  error: string
+  createError: string
+  sessionId: string
+  agentId: string
+}
+
+export type ScreenAgentCampaign = Omit<ScreenWatchCampaign, 'documents'> & { purpose: string; agent: ScreenAgentInfo }
+
+export interface ScreenAgentState {
+  campaign: ScreenAgentCampaign | null
+  /** Идёт наблюдение для регламента — новая запись для агента не начнётся. */
+  blocked: string
+  ready: { gemini: boolean; agent: string }
+}
+
 /** Запись библиотеки инструкций: сведения, которые анализ регламентов получает у тех, кто её включил. */
 export interface LibraryInstruction {
   id: string

@@ -28,6 +28,10 @@ class ScreenWatchCampaign(Base):
     rest_day: Mapped[str] = mapped_column(String(10), nullable=False, default="")
     # Сотрудник остановил запись ответом «Да, создать регламент»: документы заводятся сами после разбора.
     documents_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # agent — запись одного процесса для ИИ-агента до остановки сотрудником; пусто — наблюдение для регламента.
+    purpose: Mapped[str] = mapped_column(String(16), nullable=False, default="", index=True)
+    # Разбор записи для ИИ-агента: процесс, вопросы и ответы сотрудника, инструкция, созданный агент.
+    agent: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
     # Ключ записывающего приложения: запись идёт без входа в систему, в том числе после перезагрузки.
     key_hash: Mapped[str] = mapped_column(String(128), nullable=False, default="")
