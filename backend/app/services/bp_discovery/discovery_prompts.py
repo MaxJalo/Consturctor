@@ -437,16 +437,19 @@ def agent_task_prompt(process: dict[str, Any], instruction: str, *, position: st
         if screens
         else ""
     )
-    fields = process.get("passport", {}).get("fields") or {}
-    passport = "\n\n".join(
-        f"### {field['title']}\n{value}"
-        for field in PASSPORT_FIELDS
-        for value in [((fields.get(field["key"]) or {}).get("value") or "").strip()]
-        if value and value != MISSING_VALUE
-    ) or "(паспорт пуст)"
-    return f"""Создай ИИ-агента, который выполняет процесс «{name}» ({process.get('code', '')}) за сотрудника.{who}
+    passport = passport_text(process) or "(паспорт пуст)"
+    head = f"""Создай ИИ-агента, который выполняет процесс «{name}» ({process.get('code', '')}) за сотрудника.{who}
 {summary}
+"""
+    if not instruction.strip():
+        return f"""{head}
+Ниже паспорт процесса — собран по документам. Записи работы на экране и инструкции по шагам пока нет.{shots}
 
+Агент делает те этапы паспорта, которые можно выполнить через доступные системы и инструменты, и отдаёт сотруднику готовый результат. Что агент делает сам, а что оставляет человеку (решения, согласования, действия, меняющие данные), определи по паспорту; порядок шагов, программы и формы, которых нет в паспорте, уточни у меня.
+
+Паспорт процесса:
+{passport}"""
+    return f"""{head}
 Ниже паспорт процесса и инструкция — как процесс выполняется сейчас. Они собраны по документам и по записи работы сотрудника на экране.{shots}
 
 Агент делает те шаги инструкции, которые можно выполнить через доступные системы и инструменты, и отдаёт сотруднику готовый результат. Что агент делает сам, а что оставляет человеку (решения, согласования, действия, меняющие данные), определи по инструкции; спорное уточни у меня.
@@ -458,6 +461,17 @@ def agent_task_prompt(process: dict[str, Any], instruction: str, *, position: st
 <<<
 {instruction.strip()}
 >>>"""
+
+
+def passport_text(process: dict[str, Any]) -> str:
+    """Заполненные поля паспорта; поля «Не указано в документах» пропускаются. Пустая строка — паспорта нет."""
+    fields = process.get("passport", {}).get("fields") or {}
+    return "\n\n".join(
+        f"### {field['title']}\n{value}"
+        for field in PASSPORT_FIELDS
+        for value in [((fields.get(field["key"]) or {}).get("value") or "").strip()]
+        if value and value != MISSING_VALUE
+    )
 
 
 def synthesis_prompt(process: dict[str, Any], data_file: str, *, sessions: int, screens: int = 0) -> str:

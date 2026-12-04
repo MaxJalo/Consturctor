@@ -36,6 +36,7 @@ from .discovery_prompts import (
     live_instruction,
     live_tools,
     passport_review_prompt,
+    passport_text,
     STANDING_SYSTEM,
     standing_prompt,
     synthesis_prompt,
@@ -1381,13 +1382,16 @@ class Discovery:
     # ----- step 5: AI agent from the instruction (agent platform) -----
 
     def agent_task(self, project_id: str, process_id: str) -> dict[str, Any]:
-        """Задача и вложения для создания ИИ-агента по процессу — как если бы её написали в «+»."""
+        """Задача и вложения для создания ИИ-агента по процессу — как если бы её написали в «+».
+
+        Хватает заполненного паспорта; инструкция и снимки экрана добавляются, когда есть запись.
+        """
         if (project_id, process_id) in self._tasks:
             raise PipelineError("Агент ещё работает над процессом — дождитесь окончания")
         process = self._process(project_id, process_id)
         markdown = _text((process["discovery"].get("instruction") or {}).get("markdown"))
-        if not markdown:
-            raise PipelineError("Сначала допишите инструкцию по процессу")
+        if not markdown and not passport_text(process):
+            raise PipelineError("Сначала заполните паспорт процесса")
         images = self._screen_images(project_id, process)
         if len(images) > AGENT_TASK_SCREENS:
             step = len(images) / AGENT_TASK_SCREENS
