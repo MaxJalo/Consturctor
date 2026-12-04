@@ -54,14 +54,9 @@ class PauseBody(BaseModel):
     comment: str = ""
 
 
-class AnswerItem(BaseModel):
-    id: str
-    answer: str = ""
-
-
 class AnswersBody(BaseModel):
-    answers: list[AnswerItem] = []
-    # «Хватит вопросов»: агент пишет инструкцию по тому, что уже есть.
+    message: str = ""
+    # «Сформировать агента»: агент пишет инструкцию по тому, что уже есть.
     enough: bool = False
 
 
@@ -266,7 +261,7 @@ def agent_answers(
 ) -> dict[str, Any]:
     try:
         row = screen_agent.owned(db, auth.user_id, campaign_id)
-        screen_agent.answer(db, row, [item.model_dump() for item in body.answers], enough=body.enough)
+        screen_agent.answer(db, row, body.message, enough=body.enough)
     except Exception as exc:
         raise _fail(exc) from None
     return {"campaign": _out(db, row)}

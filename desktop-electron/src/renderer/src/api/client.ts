@@ -1329,14 +1329,10 @@ export class ApiClient {
     return this.request('POST', '/api/v1/screen-watch/agent', { timeoutMs: 20_000 })
   }
 
-  /** Ответы на вопросы ИИ. enough — больше не спрашивать, сразу инструкция. */
-  async screenAgentAnswer(
-    campaignId: string,
-    answers: { id: string; answer: string }[],
-    enough = false
-  ): Promise<{ campaign: ScreenAgentCampaign }> {
+  /** Сообщение в чате на вопросы ИИ. enough — «Сформировать агента»: больше не спрашивать, сразу инструкция. */
+  async screenAgentAnswer(campaignId: string, message: string, enough = false): Promise<{ campaign: ScreenAgentCampaign }> {
     return this.request('POST', `/api/v1/screen-watch/agent/${encodeURIComponent(campaignId)}/answers`, {
-      body: { answers, enough },
+      body: { message, enough },
       timeoutMs: 20_000
     })
   }

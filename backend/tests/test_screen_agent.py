@@ -121,7 +121,10 @@ def test_stop_waits_for_transcription_then_asks_questions_then_writes_the_instru
         timeline = json.loads((workspace / "timeline.json").read_text(encoding="utf-8"))
         answers = json.loads((workspace / "answers.json").read_text(encoding="utf-8"))
         turns.append({"timeline": len(timeline), "answers": answers, "params": params, "prompt": prompt})
-        result = {"process": {"name": "Регистрация входящих счетов", "description": "Счёт поставщика проводится в 1С:ERP"}}
+        result = {
+            "reply": "Вижу регистрацию входящих счетов." if not answers else "Понял, счета приходят на почту.",
+            "process": {"name": "Регистрация входящих счетов", "description": "Счёт поставщика проводится в 1С:ERP"},
+        }
         if not answers:
             result["questions"] = [{"text": "Откуда приходят счета?", "why": "агент должен знать, где их брать"}]
         else:
@@ -143,12 +146,13 @@ def test_stop_waits_for_transcription_then_asks_questions_then_writes_the_instru
     with pytest.raises(campaigns.WatchError):
         screen_agent.claim(db, row)
 
-    question = state["questions"][0]["id"]
-    screen_agent.answer(db, row, [{"id": question, "answer": "С почты бухгалтерии"}])
+    with pytest.raises(campaigns.WatchError, match="Напишите ответ"):
+        screen_agent.answer(db, row, "  ")
+    screen_agent.answer(db, row, "С почты бухгалтерии")
     assert screen_agent.state_out(row)["stage"] == screen_agent.THINKING
     screen_agent.run(row.id)
     db.expire_all()
-    assert turns[1]["answers"] == [{"round": 1, "question": "Откуда приходят счета?", "answer": "С почты бухгалтерии"}]
+    assert turns[1]["answers"] == [{"round": 1, "questions": ["Откуда приходят счета?"], "answer": "С почты бухгалтерии"}]
     state = screen_agent.state_out(row)
     assert state["stage"] == screen_agent.READY and state["instruction"].startswith("# Инструкция")
 
@@ -161,8 +165,16 @@ def test_stop_waits_for_transcription_then_asks_questions_then_writes_the_instru
     screen_agent.link(db, row, session_id="s-1", agent_id="a-1")
     state = screen_agent.state_out(row)
     assert (state["stage"], state["sessionId"], state["agentId"]) == (screen_agent.DONE, "s-1", "a-1")
-    # Расшифровки и ход разбора остаются в базе.
-    assert [item["answer"] for item in state["answers"]] == ["С почты бухгалтерии"]
+    # Ход разбора — переписка: реплика ИИ с вопросами, ответ сотрудника, итог ИИ. Расшифровки остаются в базе.
+    assert state["chat"] == [
+        {
+            "role": "ai",
+            "text": "Вижу регистрацию входящих счетов.",
+            "questions": [{"text": "Откуда приходят счета?", "why": "агент должен знать, где их брать"}],
+        },
+        {"role": "user", "text": "С почты бухгалтерии", "questions": []},
+        {"role": "ai", "text": "Понял, счета приходят на почту.", "questions": []},
+    ]
     assert db.query(ScreenWatchFragment).filter_by(campaign_id=row.id, status="done").count() == 2
 
 
@@ -172,9 +184,11 @@ def test_enough_questions_or_the_last_round_forces_the_instruction(db, monkeypat
     campaigns.finish(db, row)
     _after_tail(monkeypatch, row)
     prompts: list[str] = []
+    answers: list[list] = []
 
     def agent(run_id, workspace, prompt, title, **_):
         prompts.append(prompt)
+        answers.append(json.loads((workspace / "answers.json").read_text(encoding="utf-8")))
         result = {"process": {"name": "Счета"}, "questions": [{"text": "Ещё вопрос?"}]}
         (workspace / "result.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
         if "Вопросов больше не задавай" in prompt:
@@ -185,14 +199,68 @@ def test_enough_questions_or_the_last_round_forces_the_instruction(db, monkeypat
     screen_agent.run(row.id)
     db.expire_all()
     assert screen_agent.state_out(row)["stage"] == screen_agent.QUESTIONS
-    # «Хватит вопросов»: без ответа — «Не знаю», следующий ход пишет инструкцию, даже если агент спросил бы ещё.
-    screen_agent.answer(db, row, [], enough=True)
+    # «Сформировать агента» без ответа: агенту — «Не знаю», следующий ход пишет инструкцию, даже если спросил бы ещё.
+    screen_agent.answer(db, row, "", enough=True)
     screen_agent.run(row.id)
     db.expire_all()
     state = screen_agent.state_out(row)
     assert state["stage"] == screen_agent.READY and state["questions"] == []
-    assert state["answers"] == [{"question": "Ещё вопрос?", "answer": screen_agent.NO_ANSWER}]
+    assert answers[-1] == [{"round": 1, "questions": ["Ещё вопрос?"], "answer": screen_agent.NO_ANSWER}]
+    assert [item["role"] for item in state["chat"]] == ["ai", "note", "ai"]
     assert "Вопросов больше не задавай" in prompts[-1]
+
+
+def test_questions_go_one_at_a_time_and_the_list_is_rebuilt_after_each_answer(db, monkeypatch):
+    row, _ = campaigns.create_for_agent(db, _auth())
+    _fragment(db, row, "10:00:00", "Скопировал темы писем в Блокнот")
+    campaigns.finish(db, row)
+    _after_tail(monkeypatch, row)
+    previous: list[dict] = []
+    lists = [
+        ["Какие письма берёте?", "Куда отправляете файл?", "Как часто?"],
+        ["Как часто?", "Кому ещё нужен файл?"],
+    ]
+
+    def agent(run_id, workspace, prompt, title, **_):
+        previous.append(json.loads((workspace / "previous.json").read_text(encoding="utf-8")))
+        questions = [{"text": text, "why": ""} for text in lists[len(previous) - 1]]
+        result = {"reply": f"Ход {len(previous)}", "process": {"name": "Темы писем"}, "questions": questions}
+        (workspace / "result.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+        return []
+
+    monkeypatch.setattr(screen_agent.analyst, "run_agent", agent)
+    screen_agent.run(row.id)
+    db.expire_all()
+    state = screen_agent.state_out(row)
+    # В чате — только первый вопрос, остальные ждут своей очереди.
+    assert [item["questions"] for item in state["chat"]] == [[{"text": "Какие письма берёте?", "why": ""}]]
+    assert [item["text"] for item in state["questions"]] == lists[0]
+    assert previous[0] == {}
+
+    screen_agent.answer(db, row, "Уведомления GitHub, их же и отправляю в чат команды")
+    screen_agent.run(row.id)
+    db.expire_all()
+    state = screen_agent.state_out(row)
+    # Агент видел прежний список и пересобрал его: ответ закрыл «Куда отправляете файл?», появился новый вопрос.
+    assert previous[1]["openQuestions"] == lists[0]
+    assert [item["text"] for item in state["questions"]] == lists[1]
+    assert [(item["role"], [q["text"] for q in item["questions"]]) for item in state["chat"]] == [
+        ("ai", ["Какие письма берёте?"]),
+        ("user", []),
+        ("ai", ["Как часто?"]),
+    ]
+
+
+def test_turn_interrupted_by_a_server_restart_starts_again_at_once(db, monkeypatch):
+    row, _ = campaigns.create_for_agent(db, _auth())
+    _fragment(db, row, "10:00:00", "Открыл счёт")
+    campaigns.finish(db, row)
+    _after_tail(monkeypatch, row)
+    assert screen_agent._step(row.id) == "run"
+    db.expire_all()
+    assert not screen_agent._due(row)
+    monkeypatch.setattr(screen_agent, "BOOT", "after-restart")
+    assert screen_agent._due(row)
 
 
 def test_failed_round_can_be_retried_and_failed_creation_returns_the_instruction(db, monkeypatch):

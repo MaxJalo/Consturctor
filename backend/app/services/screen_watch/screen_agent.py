@@ -3,7 +3,8 @@
 Сотрудник показывает на экране, как он выполняет процесс, и сам останавливает запись. Gemini расшифровывает
 фрагменты по ходу записи, как в наблюдении для регламента. После остановки и расшифровки хвоста агент
 конфигурации 2 (тот же runner, что у разбора наблюдения) понимает, что это за процесс — на записи всегда один, —
-и задаёт открытые вопросы. Ответы уходят ему же: он закрывает пробелы или спрашивает ещё. Когда вопросов нет,
+и в чате задаёт открытые вопросы по одному. После каждого ответа он пересобирает список открытых вопросов:
+закрытое ответом убирает, новое добавляет, и задаёт следующий самый важный. Когда вопросов нет,
 он пишет инструкцию, и страница отправляет её вместо текста задачи в создание ИИ-агента.
 
 Ход разбора — процесс, вопросы, ответы, инструкция, созданный агент — хранится в screen_watch_campaigns.agent,
@@ -43,11 +44,13 @@ TRANSCRIBING, THINKING, QUESTIONS, READY, CREATING, DONE, EMPTY, ERROR = (
     "empty",
     "error",
 )
-# После стольких ходов с вопросами агент пишет инструкцию по тому, что есть.
-MAX_ROUNDS = 3
+# Вопросы задаются по одному: после каждого ответа агент пересобирает список открытых.
+# После стольких вопросов агент пишет инструкцию по тому, что есть.
+MAX_ROUNDS = 8
 MAX_QUESTIONS = 5
 MAX_FRAGMENTS = 360
-ANSWER_LIMIT = 2000
+ANSWER_LIMIT = 4000
+REPLY_LIMIT = 1500
 NO_ANSWER = "Не знаю"
 # Последние фрагменты доходят с компьютера уже после остановки.
 TAIL_WAIT = timedelta(seconds=40)
@@ -59,6 +62,8 @@ RUN_LEASE = documents.RUN_LEASE
 # Страница взяла инструкцию, но не сообщила о созданном агенте — инструкцию можно взять снова.
 CLAIM_LEASE = timedelta(minutes=3)
 WORK_ROOT = analyst.WORK_ROOT / "agent"
+# Ходы идут потоками процесса API: ход, начатый до перезапуска, уже не закончится.
+BOOT = uuid.uuid4().hex
 
 _busy: set[str] = set()
 _busy_lock = threading.Lock()
@@ -114,7 +119,7 @@ def _counts(db: Session, campaign_id: str) -> tuple[int, int]:
 
 def _run_lost(state: dict[str, Any]) -> bool:
     started = _at(state.get("runStartedAt"))
-    return started is None or started < _now() - RUN_LEASE
+    return started is None or state.get("runBoot") != BOOT or started < _now() - RUN_LEASE
 
 
 def _due(row: ScreenWatchCampaign) -> bool:
@@ -136,10 +141,10 @@ def _advance(db: Session, row: ScreenWatchCampaign) -> str:
         if not done:
             _save(row, stage=EMPTY, error="Gemini не расшифровал ни одного фрагмента записи — запишите процесс ещё раз")
             return ""
-        _save(row, stage=THINKING, runStartedAt=now.isoformat(), error="")
+        _save(row, stage=THINKING, runStartedAt=now.isoformat(), runBoot=BOOT, error="")
         return "run"
     if stage == THINKING and _run_lost(state):
-        _save(row, runStartedAt=now.isoformat(), error="")
+        _save(row, runStartedAt=now.isoformat(), runBoot=BOOT, error="")
         return "run"
     return ""
 
@@ -254,8 +259,8 @@ def _round(campaign_id: str) -> None:
         workspace.mkdir(parents=True, exist_ok=True)
         _write(workspace / "timeline.json", timeline)
         _write(workspace / "pauses.json", analyst._pauses(campaign_id))
-        _write(workspace / "answers.json", state.get("answers") or [])
-        _write(workspace / "previous.json", state.get("process") or {})
+        _write(workspace / "answers.json", _answers_for_agent(state))
+        _write(workspace / "previous.json", _previous(state))
         prompt = _prompt(workspace, who, final=final)
         events = analyst.run_agent(
             run_id,
@@ -286,6 +291,48 @@ def _write(path: Path, data: Any) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def _answers_for_agent(state: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {"round": item.get("round"), "questions": list(item.get("questions") or []), "answer": item.get("answer") or NO_ANSWER}
+        for item in state.get("answers") or []
+        if isinstance(item, dict)
+    ]
+
+
+def _previous(state: dict[str, Any]) -> dict[str, Any]:
+    rounds = [item for item in state.get("rounds") or [] if isinstance(item, dict)]
+    if not rounds:
+        return {}
+    last = rounds[-1]
+    asked = [_question(item)["text"] for item in last.get("questions") or []]
+    return {"process": state.get("process") or {}, "openQuestions": asked + list(last.get("open") or [])}
+
+
+def _question(item: Any) -> dict[str, str]:
+    if isinstance(item, dict):
+        return {"text": str(item.get("text") or ""), "why": str(item.get("why") or "")}
+    return {"text": str(item), "why": ""}
+
+
+def _chat(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Лента чата по кругам: ход ИИ (реплика и вопросы), затем сообщение сотрудника."""
+    answers = {item.get("round"): item for item in state.get("answers") or [] if isinstance(item, dict)}
+    messages: list[dict[str, Any]] = []
+    for turn in state.get("rounds") or []:
+        if not isinstance(turn, dict):
+            continue
+        questions = [_question(item) for item in turn.get("questions") or []]
+        messages.append({"role": "ai", "text": str(turn.get("reply") or ""), "questions": questions})
+        given = answers.get(turn.get("round"))
+        if given is None:
+            continue
+        if given.get("answer"):
+            messages.append({"role": "user", "text": str(given["answer"]), "questions": []})
+        if given.get("enough"):
+            messages.append({"role": "note", "text": "Вы попросили сформировать агента — ИИ пишет инструкцию", "questions": []})
+    return messages
+
+
 def _strings(value: Any, limit: int, size: int = 300) -> list[str]:
     return [str(item).strip()[:size] for item in value if str(item).strip()][:limit] if isinstance(value, list) else []
 
@@ -311,7 +358,8 @@ def _result(workspace: Path, number: int, *, final: bool) -> dict[str, Any]:
                 questions.append({"id": f"q{number}-{index}", "text": text[:600], "why": why[:400]})
         questions = questions[:MAX_QUESTIONS]
     instruction = "" if questions else documents._read_markdown(workspace / "instruction.md", "instruction.md")
-    return {"process": process, "questions": questions, "instruction": instruction}
+    reply = str(written.get("reply") or "").strip()[:REPLY_LIMIT]
+    return {"process": process, "questions": questions, "instruction": instruction, "reply": reply}
 
 
 def _finish_round(
@@ -331,7 +379,10 @@ def _finish_round(
                     "round": number,
                     "runId": run_id,
                     "at": _now().isoformat(),
-                    "questions": [item["text"] for item in result["questions"]],
+                    # Сотруднику задаётся только первый вопрос; остальные — список, который агент пересоберёт после ответа.
+                    "questions": [{"text": item["text"], "why": item["why"]} for item in result["questions"][:1]],
+                    "open": [item["text"] for item in result["questions"][1:]],
+                    "reply": result["reply"],
                 }
             )
             _save(
@@ -394,9 +445,13 @@ def _prompt(workspace: Path, who: str, *, final: bool) -> str:
         task = f"""Затем реши, хватает ли сведений, чтобы ИИ-агент выполнял этот процесс за сотрудника. Открытый вопрос — то,
 без чего агент не справится и чего не понять из расшифровок и прошлых ответов: откуда берутся входные данные,
 по какому правилу принимается решение на развилке, что делать в другом случае, куда уходит результат, как часто
-выполняется процесс, что на записи осталось непонятным. Ответ может закрыть и другие пробелы — закрытое не спрашивай,
-«{NO_ANSWER}» не переспрашивай. Не больше {MAX_QUESTIONS} вопросов, самые важные; каждый — одна понятная сотруднику
-фраза без технических терминов, why — коротко, что агент не сможет сделать без ответа.
+выполняется процесс, что на записи осталось непонятным.
+
+Вопросы задаются по одному, как в разговоре. Собери заново список открытых вопросов — не больше {MAX_QUESTIONS},
+по важности: первым тот, без которого агенту труднее всего. Сотрудник увидит только первый; после его ответа ты
+снова пересоберёшь список. Последний ответ мог закрыть и другие пробелы — закрытое убери, новое, что из ответа
+выяснилось, добавь; «{NO_ANSWER}» не переспрашивай. Каждый вопрос — одна понятная сотруднику фраза без
+технических терминов, why — коротко, что агент не сможет сделать без ответа.
 
 Если открытых вопросов нет — "questions": [] и в этот же ход напиши инструкцию.
 Если вопросы есть — instruction.md не пиши.
@@ -404,14 +459,16 @@ def _prompt(workspace: Path, who: str, *, final: bool) -> str:
 {_INSTRUCTION}"""
     return f"""Ты аналитик бизнес-процессов. Сотрудник {who} записал свой экран: показал, как выполняет рабочий
 процесс, и сам остановил запись. Запись шла фрагментами по 30 секунд, каждый фрагмент уже расшифрован Gemini.
-Сотрудника рядом нет: вопросы к нему — только через result.json.
+Сотрудник видит твой ход как сообщение в чате: reply и вопросы под ним; отвечает тоже сообщением в чате.
 
 В рабочем каталоге `{workspace}`:
 - timeline.json — расшифровки по порядку: day, from, to (часы сотрудника), active (был ли за работой), apps, summary,
   steps, objects, process_hint;
 - pauses.json — паузы записи (day, from, to, comment). В паузу записи нет — не додумывай, что он делал;
-- answers.json — вопросы, которые ты уже задавал, и ответы сотрудника по порядку (пусто — вопросов ещё не было);
-- previous.json — как ты понял процесс в прошлый ход (пусто — это первый ход).
+- answers.json — разговор по порядку: round, questions (что ты спросил) и answer — ответ сотрудника своими словами;
+  «{NO_ANSWER}» — сотрудник не ответил (пусто — вопросов ещё не было);
+- previous.json — прошлый ход: process (как ты понял процесс) и openQuestions (список открытых вопросов, первый из
+  них ты задал); пусто — это первый ход.
 
 Сначала пойми, что это за процесс. На записи всегда один процесс: случайные действия, простой, личные дела и сама
 программа «Конструктор» к нему не относятся. Названия программ, баз, форм, кнопок и документов бери из расшифровок дословно.
@@ -420,6 +477,7 @@ def _prompt(workspace: Path, who: str, *, final: bool) -> str:
 
 Формат result.json (сохрани файл целиком, валидный JSON в UTF-8):
 {{
+  "reply": "Сообщение сотруднику в чате, 1–2 предложения на «вы»: в первый ход — какой процесс ты увидел, дальше — что понял из его ответа; если вопросов нет — что инструкция готова. Вопрос сюда не пиши — он идёт отдельно",
   "process": {{
     "name": "Короткое название процесса",
     "description": "Цель, с чего начинается, основные шаги, результат, в каких программах",
@@ -429,7 +487,7 @@ def _prompt(workspace: Path, who: str, *, final: bool) -> str:
   "questions": [{{"text": "вопрос сотруднику", "why": "зачем агенту ответ"}}]
 }}
 Работай только с файлами этого каталога: исходный код системы, другие каталоги и .env не читай.
-В конце одной фразой: какой процесс и сколько вопросов осталось."""
+В конце одной фразой: какой процесс и сколько вопросов осталось открытыми."""
 
 
 # ---------- действия со страницы ----------
@@ -442,17 +500,23 @@ def owned(db: Session, user_id: str, campaign_id: str) -> ScreenWatchCampaign:
     return row
 
 
-def answer(db: Session, row: ScreenWatchCampaign, answers: list[dict[str, Any]], *, enough: bool = False) -> None:
-    """Ответы на текущие вопросы уходят агенту. enough — больше не спрашивать, сразу инструкция."""
+def answer(db: Session, row: ScreenWatchCampaign, message: str, *, enough: bool = False) -> None:
+    """Ответ сотрудника в чате на заданный вопрос. enough — «Сформировать агента»: сразу инструкция."""
     state = _state(row)
     if state.get("stage") != QUESTIONS:
         raise campaigns.WatchError("Вопросов сейчас нет")
-    given = {str(item.get("id") or ""): str(item.get("answer") or "").strip() for item in answers if isinstance(item, dict)}
-    number = len(state.get("rounds") or [])
+    text = str(message or "").strip()[:ANSWER_LIMIT]
+    if not text and not enough:
+        raise campaigns.WatchError("Напишите ответ")
     history = list(state.get("answers") or [])
-    for question in state.get("questions") or []:
-        text = given.get(question["id"], "")[:ANSWER_LIMIT]
-        history.append({"round": number, "question": question["text"], "answer": text or NO_ANSWER})
+    history.append(
+        {
+            "round": len(state.get("rounds") or []),
+            "questions": [item["text"] for item in (state.get("questions") or [])[:1]],
+            "answer": text,
+            "enough": bool(enough),
+        }
+    )
     _save(
         row,
         stage=THINKING,
@@ -538,11 +602,7 @@ def state_out(row: ScreenWatchCampaign) -> dict[str, Any]:
             for item in state.get("questions") or []
             if isinstance(item, dict) and item.get("id")
         ],
-        "answers": [
-            {"question": item.get("question") or "", "answer": item.get("answer") or ""}
-            for item in state.get("answers") or []
-            if isinstance(item, dict)
-        ],
+        "chat": _chat(state),
         "rounds": len(state.get("rounds") or []),
         "maxRounds": MAX_ROUNDS,
         "instruction": str(state.get("instruction") or "") if stage in {READY, CREATING, DONE} else "",

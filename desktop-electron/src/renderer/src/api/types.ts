@@ -1032,7 +1032,8 @@ export interface ScreenAgentInfo {
   stage: '' | 'transcribing' | 'thinking' | 'questions' | 'ready' | 'creating' | 'done' | 'empty' | 'error'
   process: { name: string; description: string; apps: string[]; steps: string[] }
   questions: { id: string; text: string; why: string }[]
-  answers: { question: string; answer: string }[]
+  /** Переписка по кругам: ход ИИ (реплика и вопросы), ответ сотрудника, note — «Сформировать агента». */
+  chat: { role: 'ai' | 'user' | 'note'; text: string; questions: { text: string; why: string }[] }[]
   rounds: number
   maxRounds: number
   instruction: string

@@ -164,8 +164,12 @@ export function ScreenAgentPage({ onBack, onOpenAgentSession }: ScreenAgentPageP
       'Не удалось остановить запись'
     )
 
-  const answer = (campaign: ScreenAgentCampaign, answers: { id: string; answer: string }[], enough: boolean): Promise<void> =>
-    run('answer', async () => void (await api.screenAgentAnswer(campaign.id, answers, enough)), 'Не удалось отправить ответы')
+  const answer = (campaign: ScreenAgentCampaign, text: string, enough: boolean): Promise<void> =>
+    run(
+      enough ? 'enough' : 'answer',
+      async () => void (await api.screenAgentAnswer(campaign.id, text, enough)),
+      'Не удалось отправить ответ'
+    )
 
   const retry = (campaign: ScreenAgentCampaign): Promise<void> =>
     run('retry', async () => void (await api.screenAgentRetry(campaign.id)), 'Не удалось повторить разбор')
@@ -288,26 +292,12 @@ export function ScreenAgentPage({ onBack, onOpenAgentSession }: ScreenAgentPageP
               <AgentPanel
                 campaign={campaign}
                 busy={busy}
-                onAnswer={(answers, enough) => void answer(campaign, answers, enough)}
+                onAnswer={(text, enough) => void answer(campaign, text, enough)}
                 onRetry={() => void retry(campaign)}
                 onCreate={() => void createAgent(campaign)}
                 onOpen={() => onOpenAgentSession(info.sessionId)}
                 onNew={() => setFresh(true)}
               />
-            )}
-
-            {info.answers.length > 0 && (
-              <section className="bp-panel">
-                <span className="bp-panel-title">Ваши ответы</span>
-                <ul className="sa-answers">
-                  {info.answers.map((item, index) => (
-                    <li key={index}>
-                      <span className="sa-question">{item.question}</span>
-                      <span>{item.answer}</span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
             )}
 
             {campaign.recent.length > 0 && (
@@ -412,7 +402,7 @@ function RecordingPanel({ campaign, local, busy, onEnableHere, onPause, onFinish
 interface AgentPanelProps {
   campaign: ScreenAgentCampaign
   busy: string
-  onAnswer: (answers: { id: string; answer: string }[], enough: boolean) => void
+  onAnswer: (message: string, enough: boolean) => void
   onRetry: () => void
   onCreate: () => void
   onOpen: () => void
@@ -421,150 +411,268 @@ interface AgentPanelProps {
 
 function AgentPanel({ campaign, busy, onAnswer, onRetry, onCreate, onOpen, onNew }: AgentPanelProps): React.JSX.Element {
   const info = campaign.agent
-  const [answers, setAnswers] = useState<Record<string, string>>({})
+  const [draft, setDraft] = useState('')
   const [showInstruction, setShowInstruction] = useState(false)
-  const questionKey = info.questions.map((item) => item.id).join('|')
+  const end = useRef<HTMLDivElement>(null)
+  const asking = info.stage === 'questions'
+  const upcoming = asking ? info.questions.slice(1) : []
+  const finished = ['done', 'empty', 'error'].includes(info.stage) || campaign.status === 'stopped'
 
   useEffect(() => {
-    setAnswers({})
-  }, [questionKey])
+    setDraft('')
+  }, [info.rounds])
 
-  const send = (enough: boolean): void =>
-    onAnswer(
-      info.questions.map((item) => ({ id: item.id, answer: (answers[item.id] || '').trim() })),
-      enough
-    )
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [info.chat.length, info.stage])
 
-  let status: React.ReactNode
-  if (campaign.status === 'stopped' && !info.stage) {
-    status = 'Запись остановлена без создания агента.'
-  } else if (info.stage === 'transcribing') {
-    status = (
-      <>
-        <span className="bp-spinner sw-spinner-inline" /> Расшифровываются последние фрагменты записи
-        {campaign.fragments.pending ? `: ${campaign.fragments.pending}` : '…'}
-      </>
-    )
-  } else if (info.stage === 'thinking') {
-    status = (
-      <>
-        <span className="bp-spinner sw-spinner-inline" />
-        {info.rounds ? ' ИИ учитывает ваши ответы…' : ' ИИ разбирается, что это за процесс…'}
-      </>
-    )
-  } else if (info.stage === 'questions') {
-    status = `У ИИ есть вопросы · круг ${info.rounds} из ${info.maxRounds}`
-  } else if (info.stage === 'ready' || info.stage === 'creating') {
-    status = info.createError ? (
-      `Агент не создался: ${info.createError}`
-    ) : (
-      <>
-        <span className="bp-spinner sw-spinner-inline" /> Инструкция готова — создаём агента…
-      </>
-    )
-  } else if (info.stage === 'done') {
-    status = 'Агент создаётся по инструкции из записи.'
-  } else if (info.stage === 'empty') {
-    status = info.error || 'В записи нечего разбирать.'
-  } else if (info.stage === 'error') {
-    status = `Разбор не удался: ${info.error}`
-  } else {
-    status = 'Запись остановлена.'
+  const send = (enough: boolean): void => {
+    const text = draft.trim()
+    if (!text && !enough) return
+    onAnswer(text, enough)
   }
 
   return (
-    <section className="bp-panel">
+    <section className="bp-panel sa-chat-panel">
       <div className="bp-panel-head">
-        <span className="sw-state idle">{status}</span>
-        <div className="sw-actions">
-          {info.stage === 'error' && (
-            <button className="bp-btn" type="button" disabled={busy !== ''} onClick={onRetry}>
-              Повторить
-            </button>
-          )}
-          {info.stage === 'ready' && info.createError && (
-            <button className="bp-btn" type="button" disabled={busy !== ''} onClick={onCreate}>
-              {busy === 'agent' ? <span className="bp-spinner sw-spinner-light" /> : null}
-              Создать агента
-            </button>
-          )}
-          {info.stage === 'done' && info.sessionId && (
-            <button className="bp-btn" type="button" onClick={onOpen}>
-              Открыть агента
-              <ChevronRight />
-            </button>
-          )}
-          {['done', 'empty', 'error'].includes(info.stage) || campaign.status === 'stopped' ? (
-            <button className="bp-btn secondary" type="button" disabled={busy !== ''} onClick={onNew}>
-              Записать новый процесс
-            </button>
-          ) : null}
-        </div>
+        <span className="bp-panel-title">Разговор с ИИ</span>
+        {finished && (
+          <button className="bp-btn secondary" type="button" disabled={busy !== ''} onClick={onNew}>
+            Записать новый процесс
+          </button>
+        )}
       </div>
 
-      {info.process.name && (
-        <div className="sa-process">
-          <h3 className="bp-card-title">{info.process.name}</h3>
-          {info.process.description && <p className="bp-card-summary">{info.process.description}</p>}
-          {info.process.apps.length > 0 && (
-            <div className="bp-chips">
-              {info.process.apps.map((app) => (
-                <span key={app} className="bp-chip">
-                  {app}
-                </span>
-              ))}
+      <div className="sa-chat" role="log" aria-live="polite">
+        {info.chat.map((item, index) =>
+          item.role === 'user' ? (
+            <div key={index} className="sa-msg user">
+              <div className="sa-bubble">{item.text}</div>
             </div>
-          )}
-        </div>
-      )}
+          ) : item.role === 'note' ? (
+            <div key={index} className="sa-note">
+              {item.text}
+            </div>
+          ) : (
+            <AiMessage key={index}>
+              {index === 0 && <ProcessCard process={info.process} />}
+              {item.text && <p>{item.text}</p>}
+              {item.questions.map((question, number) => (
+                <div key={number} className="sa-msg-question">
+                  {question.text}
+                  {question.why && <span className="sa-msg-why">{question.why}</span>}
+                </div>
+              ))}
+            </AiMessage>
+          )
+        )}
 
-      {info.stage === 'questions' && (
+        <StageMessage
+          campaign={campaign}
+          busy={busy}
+          showInstruction={showInstruction}
+          onToggleInstruction={() => setShowInstruction((prev) => !prev)}
+          onRetry={onRetry}
+          onCreate={onCreate}
+          onOpen={onOpen}
+        />
+        <div ref={end} />
+      </div>
+
+      {asking && (
         <form
-          className="sa-questions"
+          className="sa-composer"
           onSubmit={(event) => {
             event.preventDefault()
             send(false)
           }}
         >
-          <p className="bp-hint sw-note">
-            Ответьте своими словами. Если не знаете — оставьте поле пустым. Ответы уходят ИИ: он может закрыть ими и
-            другие пробелы или уточнить ещё.
-          </p>
-          {info.questions.map((item, index) => (
-            <label key={item.id} className="sw-away-label sa-question-field">
-              <span>
-                {index + 1}. {item.text}
-              </span>
-              {item.why && <span className="sw-confirm-hint">{item.why}</span>}
-              <textarea
-                rows={3}
-                value={answers[item.id] || ''}
-                maxLength={2000}
-                disabled={busy !== ''}
-                onChange={(event) => setAnswers((prev) => ({ ...prev, [item.id]: event.target.value }))}
-              />
-            </label>
-          ))}
-          <div className="sw-actions">
-            <button className="bp-btn secondary" type="button" disabled={busy !== ''} onClick={() => send(true)}>
-              Хватит вопросов — составить инструкцию
+          {upcoming.length > 0 && (
+            <div className="sa-upcoming">
+              <span className="sa-upcoming-title">Ещё хочу уточнить — список обновится после вашего ответа</span>
+              <ul>
+                {upcoming.map((item) => (
+                  <li key={item.id}>{item.text}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="sa-composer-box">
+            <textarea
+              rows={2}
+              value={draft}
+              maxLength={4000}
+              disabled={busy !== ''}
+              placeholder="Ваш ответ своими словами"
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault()
+                  send(false)
+                }
+              }}
+            />
+            <button
+              className="sa-send"
+              type="submit"
+              aria-label="Отправить ответ"
+              disabled={busy !== '' || !draft.trim()}
+            >
+              {busy === 'answer' ? <span className="bp-spinner sw-spinner-light" /> : <SendIcon />}
             </button>
-            <button className="bp-btn" type="submit" disabled={busy !== ''}>
-              {busy === 'answer' ? <span className="bp-spinner sw-spinner-light" /> : null}
-              Отправить ответы
+          </div>
+          <div className="sa-composer-foot">
+            <span className="bp-hint">
+              Не знаете ответа — так и напишите. Хватит вопросов — формируйте агента по тому, что уже есть.
+            </span>
+            <button className="bp-btn" type="button" disabled={busy !== ''} onClick={() => send(true)}>
+              {busy === 'enough' ? <span className="bp-spinner sw-spinner-light" /> : null}
+              Сформировать агента
             </button>
           </div>
         </form>
       )}
+    </section>
+  )
+}
 
-      {info.instruction && (
-        <div className="sa-instruction">
-          <button className="bp-toggle" type="button" onClick={() => setShowInstruction((prev) => !prev)}>
-            {showInstruction ? 'Скрыть инструкцию' : 'Показать инструкцию для агента'}
-          </button>
-          {showInstruction && <pre className="sa-instruction-text">{info.instruction}</pre>}
+function AiMessage({ children }: { children: React.ReactNode }): React.JSX.Element {
+  return (
+    <div className="sa-msg ai">
+      <span className="sa-avatar" aria-hidden="true">
+        ИИ
+      </span>
+      <div className="sa-bubble">{children}</div>
+    </div>
+  )
+}
+
+function ProcessCard({ process }: { process: ScreenAgentCampaign['agent']['process'] }): React.JSX.Element | null {
+  if (!process.name) return null
+  return (
+    <div className="sa-process">
+      <h3 className="bp-card-title">{process.name}</h3>
+      {process.description && <p className="bp-card-summary">{process.description}</p>}
+      {process.apps.length > 0 && (
+        <div className="bp-chips">
+          {process.apps.map((app) => (
+            <span key={app} className="bp-chip">
+              {app}
+            </span>
+          ))}
         </div>
       )}
-    </section>
+    </div>
+  )
+}
+
+interface StageMessageProps {
+  campaign: ScreenAgentCampaign
+  busy: string
+  showInstruction: boolean
+  onToggleInstruction: () => void
+  onRetry: () => void
+  onCreate: () => void
+  onOpen: () => void
+}
+
+function StageMessage(props: StageMessageProps): React.JSX.Element | null {
+  const { campaign, busy, showInstruction, onToggleInstruction, onRetry, onCreate, onOpen } = props
+  const info = campaign.agent
+  const typing = (text: string): React.JSX.Element => (
+    <AiMessage>
+      <p className="sa-typing">
+        <span className="bp-spinner sw-spinner-inline" /> {text}
+      </p>
+    </AiMessage>
+  )
+  const instruction = info.instruction ? (
+    <div className="sa-instruction">
+      <button className="bp-toggle" type="button" onClick={onToggleInstruction}>
+        {showInstruction ? 'Скрыть инструкцию' : 'Показать инструкцию для агента'}
+      </button>
+      {showInstruction && <pre className="sa-instruction-text">{info.instruction}</pre>}
+    </div>
+  ) : null
+
+  if (campaign.status === 'stopped' && !info.stage) {
+    return <div className="sa-note">Запись остановлена без создания агента.</div>
+  }
+  if (info.stage === 'transcribing') {
+    const left = campaign.fragments.pending
+    return typing(`Расшифровываю последние фрагменты записи${left ? `: осталось ${left}` : '…'}`)
+  }
+  if (info.stage === 'thinking') {
+    return typing(
+      info.rounds ? 'Учитываю ваш ответ и пересобираю вопросы…' : 'Смотрю запись и разбираюсь, что это за процесс…'
+    )
+  }
+  if (info.stage === 'ready' || info.stage === 'creating') {
+    if (!info.createError) {
+      return (
+        <AiMessage>
+          <p className="sa-typing">
+            <span className="bp-spinner sw-spinner-inline" /> Инструкция готова — формирую агента…
+          </p>
+          {instruction}
+        </AiMessage>
+      )
+    }
+    return (
+      <AiMessage>
+        <p>Агент не сформировался: {info.createError}</p>
+        {instruction}
+        <div className="sw-actions">
+          <button className="bp-btn" type="button" disabled={busy !== ''} onClick={onCreate}>
+            {busy === 'agent' ? <span className="bp-spinner sw-spinner-light" /> : null}
+            Сформировать агента
+          </button>
+        </div>
+      </AiMessage>
+    )
+  }
+  if (info.stage === 'done') {
+    return (
+      <AiMessage>
+        <p>Агент формируется по инструкции из записи.</p>
+        {instruction}
+        {info.sessionId && (
+          <div className="sw-actions">
+            <button className="bp-btn" type="button" onClick={onOpen}>
+              Открыть агента
+              <ChevronRight />
+            </button>
+          </div>
+        )}
+      </AiMessage>
+    )
+  }
+  if (info.stage === 'empty') {
+    return (
+      <AiMessage>
+        <p>{info.error || 'В записи нечего разбирать.'}</p>
+      </AiMessage>
+    )
+  }
+  if (info.stage === 'error') {
+    return (
+      <AiMessage>
+        <p>Разбор не удался: {info.error}</p>
+        <div className="sw-actions">
+          <button className="bp-btn" type="button" disabled={busy !== ''} onClick={onRetry}>
+            Повторить
+          </button>
+        </div>
+      </AiMessage>
+    )
+  }
+  return null
+}
+
+function SendIcon(): React.JSX.Element {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   )
 }
