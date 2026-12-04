@@ -312,9 +312,22 @@ def _execute(
     }
 
 
-def run_agent(run_id: str, workspace: Path, prompt: str, title: str) -> list[dict[str, Any]]:
-    """Ход конфигурации 2 в каталоге workspace (Cursor SDK)."""
+def run_agent(
+    run_id: str,
+    workspace: Path,
+    prompt: str,
+    title: str,
+    *,
+    model_params: list[dict[str, str]] | None = None,
+    timeout_s: int = access_advisor.TURN_TIMEOUT_S,
+) -> list[dict[str, Any]]:
+    """Один ход конфигурации 2 в каталоге workspace (Cursor SDK), сразу в режиме agent — без хода планирования.
+
+    model_params заменяют параметры модели из config.json.
+    """
     model, params = access_advisor._model()
+    if model_params is not None:
+        params = model_params
     access_advisor.SDK_STORE.mkdir(parents=True, exist_ok=True)
     request = {
         "type": "run",
@@ -331,13 +344,13 @@ def run_agent(run_id: str, workspace: Path, prompt: str, title: str) -> list[dic
         "resumeAgentId": "",
     }
     try:
-        return access_advisor._turn(request)
+        return access_advisor._turn(request, timeout_s=timeout_s)
     except RuntimeError as exc:
         # Лимит Cursor на выбранную модель не должен останавливать работу: SDK сам предлагает Auto.
         if model == FALLBACK_MODEL or "out of usage" not in str(exc).lower():
             raise
         logger.warning("screen watch agent %s: %s — retrying on %s", run_id, exc, FALLBACK_MODEL)
-        return access_advisor._turn({**request, "model": FALLBACK_MODEL, "modelParams": []})
+        return access_advisor._turn({**request, "model": FALLBACK_MODEL, "modelParams": []}, timeout_s=timeout_s)
 
 
 def _pauses(campaign_id: str) -> list[dict[str, str]]:

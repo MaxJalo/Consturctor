@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import zipfile
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine
@@ -396,7 +397,7 @@ def test_next_builds_instruction_per_process_and_regulation_last(db, monkeypatch
     monkeypatch.setattr(documents, "kick", lambda campaign_id: None)
     seen: list[str] = []
 
-    def agent(run_id, workspace, prompt, title):
+    def agent(run_id, workspace, prompt, title, **_):
         if (workspace / "process.json").is_file():
             process = json.loads((workspace / "process.json").read_text(encoding="utf-8"))
             fragments = json.loads((workspace / "fragments.json").read_text(encoding="utf-8"))
@@ -512,7 +513,7 @@ def test_rebuild_reanalyzes_everything_and_rebuilds_documents(db, monkeypatch, t
 
     seen: dict[str, object] = {}
 
-    def agent(run_id, workspace, prompt, title):
+    def agent(run_id, workspace, prompt, title, **_):
         seen["known"] = json.loads((workspace / "processes.json").read_text(encoding="utf-8"))
         (workspace / "processes.json").write_text(
             json.dumps({"summary": "Только почта", "processes": [PROCESSES[0]]}, ensure_ascii=False), encoding="utf-8"
@@ -545,7 +546,7 @@ def test_analyze_button_builds_regulation_in_the_middle_of_recording(db, monkeyp
     db.commit()
     assert documents.readiness(db, row)["stage"] == "recording"
 
-    def agent(run_id, workspace, prompt, title):
+    def agent(run_id, workspace, prompt, title, **_):
         (workspace / "processes.json").write_text(
             json.dumps({"summary": "Почта", "processes": [PROCESSES[0]]}, ensure_ascii=False), encoding="utf-8"
         )
@@ -592,6 +593,29 @@ def test_yes_create_regulation_rebuilds_documents_made_mid_recording(db, monkeyp
     assert len(rebuilt) == 3 and not rebuilt & early
 
 
+def test_documents_run_in_agent_mode_with_medium_fast_and_30_minutes(db, monkeypatch):
+    monkeypatch.setattr(documents, "kick", lambda campaign_id: None)
+    row = _finished_campaign(db, monkeypatch)
+    turns: list[tuple[dict, int]] = []
+
+    def turn(request, *, timeout_s):
+        turns.append((request, timeout_s))
+        name = "instruction.md" if (Path(request["cwd"]) / "process.json").is_file() else "regulation.md"
+        (Path(request["cwd"]) / name).write_text(_markdown("Документ"), encoding="utf-8")
+        return []
+
+    monkeypatch.setattr(analyst.access_advisor, "_model", lambda: ("grok-4.7", [{"id": "reasoning_effort", "value": "xhigh"}]))
+    monkeypatch.setattr(analyst.access_advisor, "SDK_STORE", documents.WORK_ROOT / "sdk")
+    monkeypatch.setattr(analyst.access_advisor, "_turn", turn)
+    documents.start(db, row)
+    documents.run(row.id)
+    assert len(turns) == 3
+    for request, timeout_s in turns:
+        assert request["mode"] == "agent" and request["model"] == "grok-4.7"
+        assert request["modelParams"] == [{"id": "reasoning_effort", "value": "medium"}, {"id": "fast", "value": "true"}]
+        assert timeout_s == 30 * 60
+
+
 def test_rebuild_needs_transcribed_fragments(db, monkeypatch):
     _today(monkeypatch, date(2026, 11, 12))
     row, _ = campaigns.create(db, _auth(), 1)
@@ -603,7 +627,7 @@ def test_failed_document_is_retried_and_others_are_kept(db, monkeypatch):
     row = _finished_campaign(db, monkeypatch)
     monkeypatch.setattr(documents, "kick", lambda campaign_id: None)
 
-    def agent(run_id, workspace, prompt, title):
+    def agent(run_id, workspace, prompt, title, **_):
         if (workspace / "process.json").is_file():
             process = json.loads((workspace / "process.json").read_text(encoding="utf-8"))
             if process["id"] == "bp-2":

@@ -511,7 +511,7 @@ def _execute(run_id: str, workspace: Path, docs: list[DocumentView], last_plan: 
     }
 
 
-def _turn(request: dict[str, Any]) -> list[dict[str, Any]]:
+def _turn(request: dict[str, Any], *, timeout_s: int = TURN_TIMEOUT_S) -> list[dict[str, Any]]:
     node = shutil.which("node") or "node"
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     proc = subprocess.Popen(
@@ -525,10 +525,10 @@ def _turn(request: dict[str, Any]) -> list[dict[str, Any]]:
     )
     payload = (json.dumps(request, ensure_ascii=False) + "\n").encode("utf-8")
     try:
-        out, err = proc.communicate(payload, timeout=TURN_TIMEOUT_S)
+        out, err = proc.communicate(payload, timeout=timeout_s)
     except subprocess.TimeoutExpired as exc:
         _kill(proc)
-        raise TimeoutError("ход конфигурации 2 не уложился в 15 минут") from exc
+        raise TimeoutError(f"ход конфигурации 2 не уложился в {timeout_s // 60} мин") from exc
     events = []
     for line in out.decode("utf-8", errors="replace").splitlines():
         try:
