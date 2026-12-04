@@ -10,6 +10,8 @@ export interface ApiResponse<T = unknown> {
 export interface ScreenWatchStatus {
   armed: boolean
   campaignId: string
+  /** agent — запись процесса для ИИ-агента; пусто — наблюдение для регламента. */
+  purpose: string
   recording: boolean
   paused: boolean
   pausedAt: number
@@ -287,6 +289,7 @@ const api = {
       daysTotal: number
       days: string[]
       untilDay?: string
+      purpose?: string
     }): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:arm', payload),
     disarm: (campaignId?: string): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:disarm', campaignId),
     status: (): Promise<ScreenWatchStatus> => ipcRenderer.invoke('screenWatch:status'),
@@ -323,6 +326,14 @@ const api = {
       ipcRenderer.on('screenWatch:status', listener)
       return () => {
         ipcRenderer.removeListener('screenWatch:status', listener)
+      }
+    },
+    /** Запись процесса для ИИ-агента остановили из трея или плашки — открыть её страницу с вопросами. */
+    onAgentRecorded: (callback: (campaignId: string) => void): (() => void) => {
+      const listener = (_event: unknown, campaignId: string): void => callback(campaignId)
+      ipcRenderer.on('screenWatch:agentRecorded', listener)
+      return () => {
+        ipcRenderer.removeListener('screenWatch:agentRecorded', listener)
       }
     },
     recorderInit: (): Promise<{

@@ -619,6 +619,20 @@ def _ensure_columns() -> None:
                     "ADD COLUMN documents_requested BOOLEAN NOT NULL DEFAULT FALSE"
                 )
             )
+        if watch_cols and "purpose" not in watch_cols:
+            conn.execute(
+                text("ALTER TABLE screen_watch_campaigns ADD COLUMN purpose VARCHAR(16) NOT NULL DEFAULT ''")
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_screen_watch_campaigns_purpose "
+                    "ON screen_watch_campaigns (purpose)"
+                )
+            )
+        if watch_cols and "agent" not in watch_cols:
+            conn.execute(
+                text("ALTER TABLE screen_watch_campaigns ADD COLUMN agent JSON NOT NULL DEFAULT '{}'::json")
+            )
         _ensure_external_order_columns(conn)
         key_rows = conn.execute(
             text(

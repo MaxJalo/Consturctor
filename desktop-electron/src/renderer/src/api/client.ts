@@ -61,6 +61,8 @@ import {
   type BpState,
   type ScreenWatchCampaign,
   type ScreenWatchState,
+  type ScreenAgentCampaign,
+  type ScreenAgentState,
   type LibraryInstruction,
   type LibraryList,
   type LibraryScope,
@@ -1272,6 +1274,13 @@ export class ApiClient {
     })
   }
 
+  /** Остановить запись без регламента и без агента. */
+  async screenWatchStop(campaignId: string): Promise<{ campaign: ScreenWatchCampaign }> {
+    return this.request('POST', `/api/v1/screen-watch/campaigns/${encodeURIComponent(campaignId)}/stop`, {
+      timeoutMs: 20_000
+    })
+  }
+
   async screenWatchRest(campaignId: string, resting: boolean, day: string): Promise<{ campaign: ScreenWatchCampaign }> {
     return this.request('POST', `/api/v1/screen-watch/campaigns/${encodeURIComponent(campaignId)}/rest`, {
       body: { resting, day },
@@ -1309,6 +1318,46 @@ export class ApiClient {
       token: this.token
     })
     if (!res.ok && !res.canceled) throw new ApiError(res.error || 'Не удалось сохранить документ')
+  }
+
+  async screenAgentState(): Promise<ScreenAgentState> {
+    return this.request<ScreenAgentState>('GET', '/api/v1/screen-watch/agent', { timeoutMs: 20_000 })
+  }
+
+  /** Начать запись процесса для ИИ-агента: без срока, до остановки. */
+  async screenAgentStart(): Promise<{ campaign: ScreenAgentCampaign; key: string }> {
+    return this.request('POST', '/api/v1/screen-watch/agent', { timeoutMs: 20_000 })
+  }
+
+  /** Сообщение в чате на вопросы ИИ. enough — «Сформировать агента»: больше не спрашивать, сразу инструкция. */
+  async screenAgentAnswer(campaignId: string, message: string, enough = false): Promise<{ campaign: ScreenAgentCampaign }> {
+    return this.request('POST', `/api/v1/screen-watch/agent/${encodeURIComponent(campaignId)}/answers`, {
+      body: { message, enough },
+      timeoutMs: 20_000
+    })
+  }
+
+  async screenAgentRetry(campaignId: string): Promise<{ campaign: ScreenAgentCampaign }> {
+    return this.request('POST', `/api/v1/screen-watch/agent/${encodeURIComponent(campaignId)}/retry`, {
+      timeoutMs: 20_000
+    })
+  }
+
+  /** Задача для «Создать ИИ-агента» по инструкции. Одна инструкция — один агент. */
+  async screenAgentClaim(campaignId: string): Promise<{ title: string; prompt: string }> {
+    return this.request('POST', `/api/v1/screen-watch/agent/${encodeURIComponent(campaignId)}/claim`, {
+      timeoutMs: 20_000
+    })
+  }
+
+  async screenAgentLink(
+    campaignId: string,
+    link: { sessionId: string; agentId: string } | { error: string }
+  ): Promise<{ campaign: ScreenAgentCampaign }> {
+    return this.request('POST', `/api/v1/screen-watch/agent/${encodeURIComponent(campaignId)}/link`, {
+      body: link,
+      timeoutMs: 20_000
+    })
   }
 
   async bpVersion(): Promise<{ version: number; activity: Record<string, string> }> {

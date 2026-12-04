@@ -32,6 +32,10 @@ MAX_FRAGMENT_BYTES = 64 * 1024 * 1024
 MAX_FRAGMENT_MS = 5 * 60_000
 MAX_EVENTS = 400
 ACTIVE, FINISHED, STOPPED = "active", "finished", "stopped"
+# Запись одного процесса для ИИ-агента: без срока, до остановки сотрудником, без регламента.
+AGENT = "agent"
+BUSY_FOR_AGENT = "Идёт наблюдение для регламента — остановите его на странице «Видео экрана», чтобы записать процесс для агента"
+BUSY_FOR_WATCH = "Идёт запись процесса для ИИ-агента — остановите её, чтобы начать наблюдение"
 ANALYSIS_EVERY = timedelta(minutes=30)
 RECENT = 12
 PAUSES_SHOWN = 50
@@ -81,12 +85,16 @@ def active_for(db: Session, user_id: str) -> ScreenWatchCampaign | None:
     ).first()
 
 
-def latest_for(db: Session, user_id: str) -> ScreenWatchCampaign | None:
-    return active_for(db, user_id) or db.scalars(
+def latest_for(db: Session, user_id: str, purpose: str = "") -> ScreenWatchCampaign | None:
+    """Последнее наблюдение для регламента (purpose пуст) или последняя запись для ИИ-агента."""
+    mine = (ScreenWatchCampaign.user_id == user_id, ScreenWatchCampaign.purpose == purpose)
+    return db.scalars(
         select(ScreenWatchCampaign)
-        .where(ScreenWatchCampaign.user_id == user_id)
+        .where(*mine, ScreenWatchCampaign.status == ACTIVE)
         .order_by(ScreenWatchCampaign.created_at.desc())
         .limit(1)
+    ).first() or db.scalars(
+        select(ScreenWatchCampaign).where(*mine).order_by(ScreenWatchCampaign.created_at.desc()).limit(1)
     ).first()
 
 
@@ -128,11 +136,14 @@ def create(db: Session, auth: AuthContext, days: int, until: str = "") -> tuple[
     elif days not in ALLOWED_DAYS:
         raise WatchError("Срок наблюдения: 1 день, 2 дня, неделя или дата окончания")
     now = _now()
-    for old in db.scalars(
+    running = db.scalars(
         select(ScreenWatchCampaign).where(
             ScreenWatchCampaign.user_id == auth.user_id, ScreenWatchCampaign.status == ACTIVE
         )
-    ).all():
+    ).all()
+    if any(old.purpose == AGENT for old in running):
+        raise WatchError(BUSY_FOR_WATCH)
+    for old in running:
         old.status = STOPPED
         old.finished_at = now
         old.key_hash = ""
@@ -146,6 +157,29 @@ def create(db: Session, auth: AuthContext, days: int, until: str = "") -> tuple[
         until_day=until_day,
         status=ACTIVE,
         processes=[],
+    )
+    key = _issue_key(row)
+    db.add(row)
+    db.commit()
+    return row, key
+
+
+def create_for_agent(db: Session, auth: AuthContext) -> tuple[ScreenWatchCampaign, str]:
+    """Запись процесса для ИИ-агента. Пока идёт другая запись экрана этого сотрудника, новая не начинается."""
+    running = active_for(db, auth.user_id)
+    if running is not None:
+        raise WatchError("Запись процесса для ИИ-агента уже идёт" if running.purpose == AGENT else BUSY_FOR_AGENT)
+    row = ScreenWatchCampaign(
+        id=uuid.uuid4().hex,
+        user_id=auth.user_id,
+        fio=auth.fio or "",
+        position=auth.position or "",
+        days_total=0,
+        days=[],
+        status=ACTIVE,
+        processes=[],
+        purpose=AGENT,
+        agent={},
     )
     key = _issue_key(row)
     db.add(row)
@@ -176,13 +210,17 @@ def finish(db: Session, row: ScreenWatchCampaign) -> None:
     """«Создать регламент сейчас»: период закончен досрочно. Ключ остаётся — дойдут фрагменты из очереди."""
     if row.status != ACTIVE:
         return
-    from app.services.screen_watch import documents
+    from app.services.screen_watch import documents, screen_agent
 
     row.status = FINISHED
     row.finished_at = _now()
-    # Документы, собранные по кнопке посреди записи, пересобираются по всей записи.
-    documents.discard(db, row, strict=False)
-    row.documents_requested = True
+    if row.purpose == AGENT:
+        # Регламента нет: после расшифровки хвоста ИИ разбирает показанный процесс для агента.
+        screen_agent.recorded(row)
+    else:
+        # Документы, собранные по кнопке посреди записи, пересобираются по всей записи.
+        documents.discard(db, row, strict=False)
+        row.documents_requested = True
     pause = open_pause(db, row)
     if pause is not None:
         _close_pause(pause, row.finished_at, "", "stop")
@@ -293,6 +331,8 @@ def by_key(db: Session, raw: str) -> ScreenWatchCampaign:
 
 def period_ended(row: ScreenWatchCampaign, today: str) -> bool:
     """Выбранный срок прошёл: календарный день окончания позади или все рабочие дни записаны и последний закончился."""
+    if row.purpose == AGENT:
+        return False
     if row.until_day:
         return today > row.until_day
     days = list(row.days or [])
@@ -316,7 +356,7 @@ def _take_day(row: ScreenWatchCampaign, day: str) -> bool:
     if row.until_day:
         if day > row.until_day:
             return False
-    elif len(days) >= row.days_total:
+    elif row.purpose != AGENT and len(days) >= row.days_total:
         return False
     row.days = sorted([*days, day])
     return True
@@ -493,6 +533,7 @@ def state_out(db: Session, row: ScreenWatchCampaign) -> dict[str, Any]:
         )
     return {
         "id": row.id,
+        "purpose": row.purpose or "",
         "status": row.status,
         "paused": current is not None,
         "pausedAt": _utc(current.started_at).isoformat() if current else "",

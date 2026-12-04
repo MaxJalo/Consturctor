@@ -17,6 +17,7 @@ import { pythonExe, scriptPath } from './inputWatcher'
 import { markBackgroundWindow } from './notifications'
 import { spawnHidden } from './spawnHidden'
 import { captureScreens } from './captureScreens'
+import { observeActive } from './observe'
 import { beginWindowDrag, endWindowDrag, isWindowDragging, prewarmWindowDrag } from './windowDrag'
 
 /**
@@ -66,6 +67,8 @@ interface Armed {
   campaignId: string
   key: string
   backendUrl: string
+  /** agent — запись одного процесса для ИИ-агента до остановки; пусто — наблюдение для регламента. */
+  purpose: string
   daysTotal: number
   days: string[]
   /** «Прочее»: последний день записи включительно. Пусто — срок в рабочих днях. */
@@ -104,6 +107,7 @@ interface QueueMeta {
 export interface ScreenWatchStatus {
   armed: boolean
   campaignId: string
+  purpose: string
   recording: boolean
   /** Сотрудник поставил запись на паузу. */
   paused: boolean
@@ -159,6 +163,7 @@ let watchdogStarted = false
 const status: ScreenWatchStatus = {
   armed: false,
   campaignId: '',
+  purpose: '',
   recording: false,
   paused: false,
   pausedAt: 0,
@@ -213,6 +218,7 @@ function loadArmed(): Armed | null {
       campaignId: String(raw.campaignId),
       key,
       backendUrl: String(raw.backendUrl).replace(/\/+$/, ''),
+      purpose: String(raw.purpose || ''),
       daysTotal: Number(raw.daysTotal) || 1,
       days: Array.isArray(raw.days) ? raw.days.map(String) : [],
       untilDay: String(raw.untilDay || ''),
@@ -276,6 +282,10 @@ function restingToday(): boolean {
   return Boolean(armed?.restDay) && armed?.restDay === localDay()
 }
 
+function forAgent(value: Armed | null = armed): boolean {
+  return value?.purpose === 'agent'
+}
+
 function setAutostart(on: boolean): void {
   if (process.platform !== 'win32' || !app.isPackaged) {
     // Сборка для разработки без Vite не запустится, поэтому автозапуск только у установленного приложения.
@@ -289,6 +299,7 @@ function setAutostart(on: boolean): void {
 function snapshot(): ScreenWatchStatus {
   status.armed = Boolean(armed)
   status.campaignId = armed?.campaignId || ''
+  status.purpose = armed?.purpose || ''
   status.daysTotal = armed?.daysTotal || 0
   status.days = armed?.days || []
   status.untilDay = armed?.untilDay || ''
@@ -536,6 +547,7 @@ function hookBadge(): void {
 // ---------- tray ----------
 
 function periodLabel(value: Armed): string {
+  if (forAgent(value)) return 'процесс для ИИ-агента'
   if (value.untilDay) {
     const [y, m, d] = value.untilDay.split('-').map(Number)
     return `до ${new Date(y, m - 1, d).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}`
@@ -563,7 +575,7 @@ function updateTray(): void {
     Menu.buildFromTemplate([
       { label: trayLabel(), enabled: false },
       { type: 'separator' },
-      restingToday()
+      restingToday() && !forAgent()
         ? { label: 'Продолжить запись сегодня', click: () => void setRest(false) }
         : armed?.paused
           ? { label: 'Продолжить запись', click: () => void setUserPause(false) }
@@ -946,9 +958,12 @@ async function evaluate(): Promise<void> {
     status.error = ''
   } catch {
     // Без связи решаем по последнему ответу сервера: день уже засчитан или дни ещё остались.
-    const inPeriod = armed.untilDay
-      ? day <= armed.untilDay
-      : armed.days.includes(day) || armed.days.length < armed.daysTotal
+    // Запись для ИИ-агента идёт без срока, до остановки.
+    const inPeriod = forAgent()
+      ? true
+      : armed.untilDay
+        ? day <= armed.untilDay
+        : armed.days.includes(day) || armed.days.length < armed.daysTotal
     recording = !armed.paused && !restingToday() && inPeriod
     status.error = 'Нет связи с сервером — запись идёт, фрагменты ждут отправки'
   }
@@ -961,6 +976,10 @@ async function evaluate(): Promise<void> {
 async function stopFromTray(): Promise<void> {
   const current = armed
   if (!current) return
+  if (forAgent(current)) {
+    await stopAgentRecording(current)
+    return
+  }
   const resting = restingToday()
   const answer = await dialog.showMessageBox({
     type: 'question',
@@ -981,25 +1000,52 @@ async function stopFromTray(): Promise<void> {
     return
   }
   if (answer.response !== 0) return
+  if (!(await finishOnServer(current, 'Остановите запись до завтра или поставьте на паузу'))) return
+  status.error = ''
+  await finishHere(current.campaignId)
+}
+
+/** Запись процесса для ИИ-агента: остановить — и ИИ разбирает процесс, вопросы ждут на странице записи. */
+async function stopAgentRecording(current: Armed): Promise<void> {
+  const answer = await dialog.showMessageBox({
+    type: 'question',
+    title: 'Видео экрана',
+    message: 'Остановить запись и создать ИИ-агента?',
+    detail:
+      'ИИ разберёт показанный процесс. Если что-то останется непонятным, он задаст вопросы в Конструкторе, ' +
+      'затем составит инструкцию и по ней начнёт создание агента.',
+    buttons: ['Остановить и создать агента', 'Продолжить запись'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true
+  })
+  if (armed !== current || answer.response !== 0) return
+  if (!(await finishOnServer(current, 'Поставьте запись на паузу'))) return
+  status.error = ''
+  await finishHere(current.campaignId)
+  hooks?.showMain()
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && win !== recorder && win !== badge) win.webContents.send('screenWatch:agentRecorded', current.campaignId)
+  }
+}
+
+/** Завершение должно дойти до сервера. Без связи запись продолжается, чтобы сервер и компьютер не разошлись. */
+async function finishOnServer(current: Armed, offline: string): Promise<boolean> {
   try {
     const response = await postJson(`${current.backendUrl}/api/v1/screen-watch/recorder/finish`, current.key, {})
     if (!response.ok && response.status !== 401 && response.status !== 404) throw new Error(`HTTP ${response.status}`)
+    return true
   } catch {
-    // Без связи завершение не зафиксировать — запись продолжается, чтобы сервер и компьютер не разошлись.
     await dialog.showMessageBox({
       type: 'warning',
       title: 'Видео экрана',
       message: 'Нет связи с сервером',
-      detail:
-        'Завершение должно дойти до сервера. Остановите запись до завтра или поставьте на паузу — это отправится, ' +
-        'когда связь появится.',
+      detail: `Завершение должно дойти до сервера. ${offline} — это отправится, когда связь появится.`,
       buttons: ['Понятно'],
       noLink: true
     })
-    return
+    return false
   }
-  status.error = ''
-  await finishHere(current.campaignId)
 }
 
 /** Наблюдение завершено на сервере: дописать текущий фрагмент в очередь и снять запись с компьютера. */
@@ -1294,11 +1340,20 @@ export function registerScreenWatchIpc(handle: Handle): void {
     const body = raw || {}
     if (!body.campaignId || !body.key || !body.backendUrl) return { ...snapshot(), error: 'Нет данных наблюдения' }
     if (!existsSync(app.getPath('userData'))) mkdirSync(app.getPath('userData'), { recursive: true })
+    const purpose = String(body.purpose || '')
+    // Запись для ИИ-агента не перебивает другую запись экрана на этом компьютере.
+    if (purpose === 'agent' && armed && armed.campaignId !== body.campaignId) {
+      return { ...snapshot(), error: 'На этом компьютере уже идёт запись экрана — остановите её, чтобы записать процесс' }
+    }
+    if (purpose === 'agent' && observeActive()) {
+      return { ...snapshot(), error: 'Идёт запись процесса из карточки — остановите её, чтобы начать новую' }
+    }
     if (armed && armed.campaignId !== body.campaignId) await closeRecorder()
     armed = {
       campaignId: String(body.campaignId),
       key: String(body.key),
       backendUrl: String(body.backendUrl).replace(/\/+$/, ''),
+      purpose,
       daysTotal: Number(body.daysTotal) || 1,
       days: Array.isArray(body.days) ? body.days.map(String) : [],
       untilDay: String(body.untilDay || ''),
