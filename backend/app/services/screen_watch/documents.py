@@ -90,7 +90,7 @@ def settle(db: Session, row: ScreenWatchCampaign) -> None:
             db.commit()
     if _analysis_running(row):
         return
-    if period_over(row):
+    if period_over(row) and not analyst.stalled(row):
         transcribing, unanalyzed = _queue(db, row)
         last = analyst._utc(row.analysis_started_at)
         if not transcribing and unanalyzed and (last is None or last < _now() - SETTLE_RETRY):
@@ -139,6 +139,12 @@ def readiness(db: Session, row: ScreenWatchCampaign) -> dict[str, Any]:
     transcribing, unanalyzed = _queue(db, row) if over else (0, 0)
     if transcribing:
         return {"stage": "settling", "ready": False, "reason": f"Расшифровываются последние фрагменты записи: {transcribing}"}
+    if unanalyzed and analyst.stalled(row) and not _analysis_running(row):
+        return {
+            "stage": "settling",
+            "ready": False,
+            "reason": "Разбор бизнес-процессов остановился после нескольких неудач — нажмите «Разобрать сейчас»",
+        }
     if unanalyzed or _analysis_running(row):
         return {"stage": "settling", "ready": False, "reason": "ИИ заканчивает разбор бизнес-процессов"}
     if not [item for item in row.processes or [] if isinstance(item, dict)]:

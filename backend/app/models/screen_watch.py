@@ -39,6 +39,8 @@ class ScreenWatchCampaign(Base):
     summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
     analysis_status: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     analysis_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Неудачные ходы разбора подряд: порция меньше; после analyst.MAX_FAILURES — только по кнопке.
+    analysis_failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     analysis_run: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     analysis_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     analyzed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

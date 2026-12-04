@@ -48,7 +48,8 @@ TRANSCRIBING, THINKING, QUESTIONS, READY, CREATING, DONE, EMPTY, ERROR = (
 # После стольких вопросов агент пишет инструкцию по тому, что есть.
 MAX_ROUNDS = 8
 MAX_QUESTIONS = 5
-MAX_FRAGMENTS = 360
+# Промежутков ленты после сжатия (простой убран, фрагменты одного процесса склеены).
+MAX_TIMELINE = 240
 ANSWER_LIMIT = 4000
 REPLY_LIMIT = 1500
 NO_ANSWER = "Не знаю"
@@ -64,6 +65,8 @@ CLAIM_LEASE = timedelta(minutes=3)
 WORK_ROOT = analyst.WORK_ROOT / "agent"
 # Ходы идут потоками процесса API: ход, начатый до перезапуска, уже не закончится.
 BOOT = uuid.uuid4().hex
+# Ход, прерванный столько раз подряд (перезапуск, out of memory), сам больше не начинается.
+MAX_RESTARTS = 2
 
 _busy: set[str] = set()
 _busy_lock = threading.Lock()
@@ -144,7 +147,11 @@ def _advance(db: Session, row: ScreenWatchCampaign) -> str:
         _save(row, stage=THINKING, runStartedAt=now.isoformat(), runBoot=BOOT, error="")
         return "run"
     if stage == THINKING and _run_lost(state):
-        _save(row, runStartedAt=now.isoformat(), runBoot=BOOT, error="")
+        restarts = int(state.get("restarts") or 0) + (1 if state.get("runStartedAt") else 0)
+        if restarts > MAX_RESTARTS:
+            _save(row, stage=ERROR, runStartedAt="", restarts=0, error="Ход ИИ несколько раз подряд прерывался — нажмите «Повторить»")
+            return ""
+        _save(row, runStartedAt=now.isoformat(), runBoot=BOOT, restarts=restarts, error="")
         return "run"
     return ""
 
@@ -236,7 +243,7 @@ def _timeline(db: Session, campaign_id: str) -> list[dict[str, Any]]:
         .where(ScreenWatchFragment.campaign_id == campaign_id, ScreenWatchFragment.status == "done")
         .order_by(ScreenWatchFragment.started_at.asc())
     ).all()
-    return [analyst._timeline_item(item) for item in documents._evenly(list(rows), MAX_FRAGMENTS)]
+    return documents._evenly(analyst.compact([analyst._timeline_item(item) for item in rows]), MAX_TIMELINE)
 
 
 def _round(campaign_id: str) -> None:
@@ -250,6 +257,9 @@ def _round(campaign_id: str) -> None:
         who = _employee(row)
     finally:
         db.close()
+    if not timeline:
+        _finish_empty(campaign_id)
+        return
     number = len(state.get("rounds") or []) + 1
     final = number >= MAX_ROUNDS or bool(state.get("enough"))
     run_id = str(uuid.uuid4())
@@ -257,20 +267,32 @@ def _round(campaign_id: str) -> None:
     prompt, events = "", []
     try:
         workspace.mkdir(parents=True, exist_ok=True)
+        # «Повторить» идёт в тот же каталог: ответ прошлой попытки не должен сойти за новый.
+        for name in ("result.json", "instruction.md"):
+            (workspace / name).unlink(missing_ok=True)
         _write(workspace / "timeline.json", timeline)
         _write(workspace / "pauses.json", analyst._pauses(campaign_id))
         _write(workspace / "answers.json", _answers_for_agent(state))
         _write(workspace / "previous.json", _previous(state))
         prompt = _prompt(workspace, who, final=final)
-        events = analyst.run_agent(
-            run_id,
-            workspace,
-            prompt,
-            AGENT_TITLE,
-            model_params=documents.MODEL_PARAMS,
-            timeout_s=documents.TURN_TIMEOUT_S,
-        )
-        result = _result(workspace, number, final=final)
+        try:
+            events = analyst.run_agent(
+                run_id,
+                workspace,
+                prompt,
+                AGENT_TITLE,
+                model_params=documents.MODEL_PARAMS,
+                timeout_s=documents.TURN_TIMEOUT_S,
+            )
+        except TimeoutError as exc:
+            # Агент мог успеть сохранить ход — его не выбрасываем.
+            try:
+                result = _result(workspace, number, final=final)
+            except Exception:
+                raise exc from None
+            logger.warning("screen watch agent round %s for %s: %s, сохранённый ход принят", number, campaign_id, exc)
+        else:
+            result = _result(workspace, number, final=final)
     except Exception as exc:
         logger.exception("screen watch agent round %s failed for %s", number, campaign_id)
         _finish_round(campaign_id, run_id, number, error=str(exc) or exc.__class__.__name__)
@@ -362,6 +384,17 @@ def _result(workspace: Path, number: int, *, final: bool) -> dict[str, Any]:
     return {"process": process, "questions": questions, "instruction": instruction, "reply": reply}
 
 
+def _finish_empty(campaign_id: str) -> None:
+    db = SessionLocal()
+    try:
+        row = _agent_campaign(db, campaign_id, lock=True)
+        if row is not None:
+            _save(row, stage=EMPTY, runStartedAt="", restarts=0, error="На записи не видно работы — запишите процесс ещё раз")
+            db.commit()
+    finally:
+        db.close()
+
+
 def _finish_round(
     campaign_id: str, run_id: str, number: int, *, result: dict[str, Any] | None = None, error: str = ""
 ) -> None:
@@ -372,7 +405,7 @@ def _finish_round(
             return
         rounds = list(_state(row).get("rounds") or [])
         if result is None:
-            _save(row, stage=ERROR, error=error[:2000], runStartedAt="")
+            _save(row, stage=ERROR, error=error[:2000], runStartedAt="", restarts=0)
         else:
             rounds.append(
                 {
@@ -393,6 +426,7 @@ def _finish_round(
                 instruction=result["instruction"],
                 rounds=rounds,
                 runStartedAt="",
+                restarts=0,
                 error="",
             )
         db.commit()
@@ -462,8 +496,8 @@ def _prompt(workspace: Path, who: str, *, final: bool) -> str:
 Сотрудник видит твой ход как сообщение в чате: reply и вопросы под ним; отвечает тоже сообщением в чате.
 
 В рабочем каталоге `{workspace}`:
-- timeline.json — расшифровки по порядку: day, from, to (часы сотрудника), active (был ли за работой), apps, summary,
-  steps, objects, process_hint;
+- timeline.json — расшифровки по порядку: day, from, to (часы сотрудника), apps, summary, steps, objects,
+  process_hint. Простой уже убран, подряд идущие фрагменты с одной подсказкой process_hint склеены в один промежуток;
 - pauses.json — паузы записи (day, from, to, comment). В паузу записи нет — не додумывай, что он делал;
 - answers.json — разговор по порядку: round, questions (что ты спросил) и answer — ответ сотрудника своими словами;
   «{NO_ANSWER}» — сотрудник не ответил (пусто — вопросов ещё не было);
@@ -486,6 +520,7 @@ def _prompt(workspace: Path, who: str, *, final: bool) -> str:
   }},
   "questions": [{{"text": "вопрос сотруднику", "why": "зачем агенту ответ"}}]
 }}
+Сначала сохрани result.json, потом пиши instruction.md: если ход прервётся по времени, сохранённое не пропадёт.
 Работай только с файлами этого каталога: исходный код системы, другие каталоги и .env не читай.
 В конце одной фразой: какой процесс и сколько вопросов осталось открытыми."""
 
