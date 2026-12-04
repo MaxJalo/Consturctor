@@ -36,6 +36,10 @@ AGENT_TITLE = "Видео экрана: регламент и инструкци
 HISTORY_AGENT_ID = "server-screen-watch-docs"
 INSTRUCTION, REGULATION = "instruction", "regulation"
 MAX_FRAGMENTS = 240
+# Инструкция и регламент пишутся одним ходом без планирования: средняя глубина рассуждения и быстрый режим.
+MODEL_PARAMS = [{"id": "reasoning_effort", "value": "medium"}, {"id": "fast", "value": "true"}]
+TURN_TIMEOUT_S = 30 * 60
+# Аренда документа дольше хода: иначе тик вернёт в очередь документ, который ещё пишется.
 RUN_LEASE = timedelta(minutes=40)
 # Последний разбор после конца периода запускаем сами, но не чаще, чем раз в несколько минут.
 SETTLE_RETRY = timedelta(minutes=5)
@@ -524,7 +528,7 @@ def _instruction(workspace: Path, doc: dict[str, Any], campaign: dict[str, Any])
 Сохрани инструкцию в файл instruction.md в рабочем каталоге (UTF-8) один раз целиком, повторно не переписывай.
 Работай только с файлами этого каталога:
 исходный код системы, другие каталоги и .env не читай. В конце одной фразой: сколько шагов в инструкции."""
-    events = analyst.run_agent(doc["run_id"], workspace, prompt, f"{AGENT_TITLE}: {name}"[:100])
+    events = _run_agent(doc, workspace, prompt, f"{AGENT_TITLE}: {name}"[:100])
     return prompt, events, _read_markdown(workspace / "instruction.md", "instruction.md")
 
 
@@ -582,8 +586,14 @@ def _regulation(workspace: Path, doc: dict[str, Any], campaign: dict[str, Any]) 
 Сохрани регламент в файл regulation.md в рабочем каталоге (UTF-8) один раз целиком, повторно не переписывай.
 Работай только с файлами этого каталога:
 исходный код системы, другие каталоги и .env не читай. В конце одной фразой: сколько процессов в регламенте."""
-    events = analyst.run_agent(doc["run_id"], workspace, prompt, AGENT_TITLE)
+    events = _run_agent(doc, workspace, prompt, AGENT_TITLE)
     return prompt, events, _read_markdown(workspace / "regulation.md", "regulation.md")
+
+
+def _run_agent(doc: dict[str, Any], workspace: Path, prompt: str, title: str) -> list[dict[str, Any]]:
+    return analyst.run_agent(
+        doc["run_id"], workspace, prompt, title, model_params=MODEL_PARAMS, timeout_s=TURN_TIMEOUT_S
+    )
 
 
 def _read_markdown(path: Path, name: str) -> str:
