@@ -633,6 +633,10 @@ def _ensure_columns() -> None:
             conn.execute(
                 text("ALTER TABLE screen_watch_campaigns ADD COLUMN agent JSON NOT NULL DEFAULT '{}'::json")
             )
+        if watch_cols and "analysis_failures" not in watch_cols:
+            conn.execute(
+                text("ALTER TABLE screen_watch_campaigns ADD COLUMN analysis_failures INTEGER NOT NULL DEFAULT 0")
+            )
         _ensure_external_order_columns(conn)
         key_rows = conn.execute(
             text(

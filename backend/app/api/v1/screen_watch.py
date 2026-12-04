@@ -92,7 +92,8 @@ def _after_finish(row: Any) -> None:
     if row.purpose == campaigns.AGENT:
         screen_agent.kick(row.id)
     else:
-        analyst.analyze_soon(row.id)
+        # Сотрудник сам остановил запись — разбор, остановленный неудачами, пробуем снова.
+        analyst.analyze_soon(row.id, manual=True)
 
 
 @router.get("")
@@ -214,7 +215,7 @@ def analyze_campaign(
             db.commit()
     except Exception as exc:
         raise _fail(exc) from None
-    analyst.analyze_soon(campaign_id, fresh=fresh)
+    analyst.analyze_soon(campaign_id, fresh=fresh, manual=True)
     return {"ok": True, "fresh": fresh}
 
 

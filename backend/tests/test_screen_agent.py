@@ -290,6 +290,77 @@ def test_failed_round_can_be_retried_and_failed_creation_returns_the_instruction
     assert screen_agent.claim(db, row)["title"] == "Счета"
 
 
+def test_timeout_keeps_the_saved_turn_and_the_retry_ignores_the_previous_attempt(db, monkeypatch):
+    row, _ = campaigns.create_for_agent(db, _auth())
+    for index in range(4):
+        _fragment(db, row, f"10:00:{index * 10:02d}", f"Шаг {index}")
+    campaigns.finish(db, row)
+    _after_tail(monkeypatch, row)
+    timelines: list[list] = []
+
+    def agent(run_id, workspace, prompt, title, **_):
+        timelines.append(json.loads((workspace / "timeline.json").read_text(encoding="utf-8")))
+        result = {"reply": "Вижу счета", "process": {"name": "Счета"}, "questions": [{"text": "Откуда счета?"}]}
+        (workspace / "result.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+        raise TimeoutError("ход конфигурации 2 не уложился в 30 мин")
+
+    monkeypatch.setattr(screen_agent.analyst, "run_agent", agent)
+    screen_agent.run(row.id)
+    db.expire_all()
+    # Вопрос был сохранён до конца лимита — ход принят.
+    state = screen_agent.state_out(row)
+    assert state["stage"] == screen_agent.QUESTIONS and state["questions"][0]["text"] == "Откуда счета?"
+    assert len(timelines[0]) == 4
+
+    # Повтор упавшего хода не принимает result.json прошлой попытки за свой.
+    screen_agent.answer(db, row, "С почты")
+
+    def silent(run_id, workspace, prompt, title, **_):
+        raise TimeoutError("ход конфигурации 2 не уложился в 30 мин")
+
+    monkeypatch.setattr(screen_agent.analyst, "run_agent", silent)
+    screen_agent.run(row.id)
+    db.expire_all()
+    assert screen_agent.state_out(row)["stage"] == screen_agent.ERROR
+    stale = screen_agent.WORK_ROOT / row.id / "round-2" / "result.json"
+    stale.write_text(json.dumps({"process": {"name": "Счета"}, "questions": []}), encoding="utf-8")
+    screen_agent.retry(db, row)
+    screen_agent.run(row.id)
+    db.expire_all()
+    state = screen_agent.state_out(row)
+    assert state["stage"] == screen_agent.ERROR and "не уложился" in state["error"]
+
+
+def test_turn_cut_by_restarts_stops_after_a_few_attempts(db, monkeypatch):
+    row, _ = campaigns.create_for_agent(db, _auth())
+    _fragment(db, row, "10:00:00", "Открыл счёт")
+    campaigns.finish(db, row)
+    _after_tail(monkeypatch, row)
+    for restart in range(screen_agent.MAX_RESTARTS + 1):
+        monkeypatch.setattr(screen_agent, "BOOT", f"boot-{restart}")
+        assert screen_agent._step(row.id) == "run"
+        db.expire_all()
+    monkeypatch.setattr(screen_agent, "BOOT", "boot-last")
+    assert screen_agent._step(row.id) == ""
+    db.expire_all()
+    state = screen_agent.state_out(row)
+    assert state["stage"] == screen_agent.ERROR and "Повторить" in state["error"]
+
+
+def test_recording_with_only_idle_fragments_ends_empty(db, monkeypatch):
+    row, _ = campaigns.create_for_agent(db, _auth())
+    _fragment(db, row, "10:00:00", "Экран заблокирован")
+    item = db.query(ScreenWatchFragment).one()
+    item.transcript = {**item.transcript, "active": False}
+    db.commit()
+    campaigns.finish(db, row)
+    _after_tail(monkeypatch, row)
+    monkeypatch.setattr(screen_agent.analyst, "run_agent", lambda *a, **k: pytest.fail("агенту нечего смотреть"))
+    screen_agent.run(row.id)
+    db.expire_all()
+    assert screen_agent.state_out(row)["stage"] == screen_agent.EMPTY
+
+
 def test_recording_without_transcribed_fragments_ends_empty(db, monkeypatch):
     row, _ = campaigns.create_for_agent(db, _auth())
     campaigns.finish(db, row)
