@@ -204,6 +204,7 @@ const api = {
   }): Promise<{ ok: boolean; canceled?: boolean; path?: string; error?: string }> =>
     ipcRenderer.invoke('fs:copyLocalFile', opts),
   saveClipboardImage: (): Promise<string> => ipcRenderer.invoke('clipboard:saveImage'),
+  readLocalImage: (filePath: string): Promise<string> => ipcRenderer.invoke('local:imageDataUrl', filePath),
   startNotifications: (token: string): Promise<{ ok: boolean }> =>
     ipcRenderer.invoke('notifications:start', token),
   stopNotifications: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('notifications:stop'),
@@ -329,6 +330,11 @@ const api = {
     devMode: boolean
   }> => ipcRenderer.invoke('updater:check'),
   installUpdate: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('updater:install'),
+  itcStaff: (): Promise<{
+    ok: boolean
+    people: { fio: string; position: string; department: string }[]
+    error?: string
+  }> => ipcRenderer.invoke('orch:itc-staff'),
   loadOdataExternalEnv: (): Promise<{
     ok: boolean
     path: string

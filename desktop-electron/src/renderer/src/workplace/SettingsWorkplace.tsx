@@ -986,7 +986,7 @@ export function SettingsWorkplace({
             <h2>Сопровождение</h2>
             <div className="wp-actions">
               <button className="btn-primary" type="button" onClick={onSupport}>
-                Чат поддержки
+                Поддержка
               </button>
               <button className="btn-ghost" type="button" onClick={onTickets}>
                 Журнал заявок

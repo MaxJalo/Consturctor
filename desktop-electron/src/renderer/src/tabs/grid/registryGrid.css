@@ -86,6 +86,15 @@
   grid-template-rows: auto 40px minmax(0, 1fr);
 }
 
+.orch-grid-registry .orch-slot-tab-canvas:has(.registry-org-switch) {
+  grid-template-rows: auto 87px 40px minmax(0, 1fr);
+  grid-template-areas:
+    'orgs'
+    'tiles'
+    'filters'
+    'board';
+}
+
 .orch-grid-registry .tab-chrome-filters-bar {
   height: 40px;
   max-height: 40px;

@@ -60,6 +60,9 @@ interface OrchGridShellProps {
   pinnedExtensionNav?: SidebarNavItem[]
   /** Полоса идущих агентов над сеткой вкладки. */
   topStrip?: ReactNode
+  showSupportDesk?: boolean
+  supportDeskActive?: boolean
+  onOpenSupportDesk?: () => void
   children: ReactNode
 }
 
@@ -92,6 +95,9 @@ export function OrchGridShell({
   subpage = false,
   pinnedExtensionNav = [],
   topStrip = null,
+  showSupportDesk = false,
+  supportDeskActive = false,
+  onOpenSupportDesk,
   children
 }: OrchGridShellProps): React.JSX.Element {
   const meta = TAB_REGISTRY[activeKey]
@@ -192,6 +198,9 @@ export function OrchGridShell({
           refreshAt={chatRefreshAt}
           pinnedExtensionNav={pinnedExtensionNav}
           hidePeers
+          showSupportDesk={showSupportDesk}
+          supportDeskActive={supportDeskActive}
+          onOpenSupportDesk={onOpenSupportDesk}
           collapsedOverride={childDock ? !childParentOpen : messengerOpen}
           chatPanelOpen={messengerOpen}
           onCollapseToggle={() => setMessengerOpen((open) => !open)}

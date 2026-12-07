@@ -70,6 +70,7 @@ export type UserPageKey =
   | 'docflow'
   | 'meetings'
   | 'decisions'
+  | 'salary'
   | 'knowledge'
   | 'onec_chatbot'
   | 'extensions'
@@ -117,6 +118,7 @@ export const PAGE_LABELS: Record<PageKey, string> = {
   task_create: 'Создание задачи',
   platform_task_create: 'Задача в платформе',
   kpi: 'KPI',
+  salary: 'Зарплата',
   history: 'История',
   settings: 'Настройки'
 }
@@ -145,6 +147,7 @@ const USER_ITEMS: { key: PageKey; label: string }[] = [
   { key: 'meetings', label: PAGE_LABELS.meetings },
   { key: 'decisions', label: PAGE_LABELS.decisions },
   { key: 'kpi', label: PAGE_LABELS.kpi },
+  { key: 'salary', label: PAGE_LABELS.salary },
   { key: 'history', label: PAGE_LABELS.history },
   { key: 'knowledge', label: PAGE_LABELS.knowledge },
   { key: 'onec_chatbot', label: PAGE_LABELS.onec_chatbot },
@@ -176,6 +179,10 @@ interface SidebarProps {
   chatPanelOpen?: boolean
   /** Список собеседников вынесен в отдельную рейку. */
   hidePeers?: boolean
+  /** Стол заявок для руководителя сектора ИИ и промпт-инженеров. */
+  showSupportDesk?: boolean
+  supportDeskActive?: boolean
+  onOpenSupportDesk?: () => void
 }
 
 export function Sidebar({
@@ -194,7 +201,10 @@ export function Sidebar({
   collapsedOverride,
   onCollapseToggle,
   chatPanelOpen,
-  hidePeers = false
+  hidePeers = false,
+  showSupportDesk = false,
+  supportDeskActive = false,
+  onOpenSupportDesk
 }: SidebarProps): React.JSX.Element {
   const productAdmin = showAdminNav && adminPageKeys.includes('overview')
   const quickMode = !showAdminNav || productAdmin
@@ -263,6 +273,7 @@ export function Sidebar({
     for (const item of pinnedExtensionNav) picked.add(item.key)
     picked.add('knowledge')
     picked.add('changes')
+    picked.add('salary')
     return availableNavKeys.filter((key) => picked.has(key))
   }, [quickStored, availableNavKeys, pinnedExtensionNav])
   const quickItems = quickKeys.map((key) => itemByKey.get(key)).filter((item): item is SidebarNavItem => Boolean(item))
@@ -487,6 +498,28 @@ export function Sidebar({
     onPointerCancel: finishNodeDrag,
     onClick: (event) => event.stopPropagation()
   })
+
+  const renderSupportDesk = (): React.JSX.Element | null => {
+    if (!showSupportDesk || !onOpenSupportDesk) return null
+    return (
+      <button
+        type="button"
+        className={supportDeskActive ? 'nav-item active' : 'nav-item'}
+        title="Поддержка"
+        onClick={onOpenSupportDesk}
+      >
+        <span className="nav-icon" aria-hidden>
+          <svg className="nav-support-icon" viewBox="0 0 24 24">
+            <path
+              fill="currentColor"
+              d="M12 3c5 0 9 3.4 9 7.5S17 18 12 18c-.7 0-1.4-.1-2-.2L6 21v-3.3C4.2 16.4 3 14.6 3 12.5 3 6.4 7 3 12 3z"
+            />
+          </svg>
+        </span>
+        {!collapsed && <span className="nav-label">Поддержка</span>}
+      </button>
+    )
+  }
 
   const renderNavTab = (item: SidebarNavItem, parentFolderId: string | null = null): React.JSX.Element => {
     const isActive = item.key === active
@@ -789,6 +822,7 @@ export function Sidebar({
 
       {quickMode ? (
         <nav className="nav nav-quick" aria-label="Быстрый доступ">
+          {renderSupportDesk()}
           {quickItems.map((item) => renderNavTab(item))}
             <button
             ref={quickToggleRef}
@@ -900,6 +934,7 @@ export function Sidebar({
         className={['nav', editMode ? 'nav-editing' : '', draggedNode ? 'nav-dragging' : ''].filter(Boolean).join(' ')}
         data-nav-root
       >
+        {renderSupportDesk()}
         {folderEditor === 'new' ? (
           <div className="nav-folder-editor">
             <Folder size={17} aria-hidden />

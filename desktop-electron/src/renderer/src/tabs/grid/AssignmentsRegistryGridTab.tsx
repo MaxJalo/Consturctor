@@ -5,7 +5,14 @@ import type { UserProfile } from '../../api/types'
 import { StandardTabChrome, summaryTilesAsChrome } from './TabChromeGrid'
 import { DEFAULT_ASSIGNMENTS_REGISTRY_LAYOUT } from './useTabChromeLayout'
 import { KpiDayPicker } from '../../pages/KpiRangePicker'
+import { filterRegistryRowsByPeriod } from '../../workplace/assignmentRegistryRange'
 import { useAssignmentRegistry } from '../../workplace/useAssignmentRegistry'
+import { usePsdRegistryBook } from '../../workplace/usePsdRegistryBook'
+import {
+  isRegistryOrgId,
+  REGISTRY_ORG_OPTIONS,
+  type RegistryOrgId
+} from '../../workplace/registryOrganizations'
 import { isCompletedAssignment, isDueWithinDays, parseRegistryDay } from '../../workplace/assignmentRegistryMappers'
 import { selectRegistryReportRows } from '../../workplace/registryReportRows'
 import {
@@ -208,7 +215,8 @@ export function AssignmentsRegistryGridTab({
       from: range.from,
       to: range.to,
       tile: 'all' as AssignmentRegistryTileId | 'all',
-      columns: emptyRegistryColumnFilters()
+      columns: emptyRegistryColumnFilters(),
+      org: 'npo' as RegistryOrgId
     }
     try {
       const raw = sessionStorage.getItem(filtersKey)
@@ -218,7 +226,9 @@ export function AssignmentsRegistryGridTab({
         to?: string
         tile?: string
         columns?: unknown
+        org?: string
       }
+      const savedOrg = String(parsed.org || '')
       return {
         from:
           /^\d{4}-\d{2}-\d{2}$/.test(parsed.from || '') && !isLegacyPeriodStart(String(parsed.from))
@@ -228,7 +238,8 @@ export function AssignmentsRegistryGridTab({
         tile: TILE_FILTER_IDS.has(parsed.tile || '')
           ? (parsed.tile as AssignmentRegistryTileId)
           : ('all' as const),
-        columns: readRegistryColumnFilters(parsed.columns)
+        columns: readRegistryColumnFilters(parsed.columns),
+        org: isRegistryOrgId(savedOrg) ? savedOrg : fallback.org
       }
     } catch {
       return fallback
@@ -242,19 +253,27 @@ export function AssignmentsRegistryGridTab({
     navTile ?? initialFilters.tile
   )
   const [columnFilters, setColumnFilters] = useState(initialFilters.columns)
+  const [org, setOrg] = useState<RegistryOrgId>(initialFilters.org)
+  const [fileReload, setFileReload] = useState(0)
   const { query: pageQuery, setQuery: setPageQuery } = usePageSearch()
 
   const persistFilters = (
     from: string,
     to: string,
     tile: AssignmentRegistryTileId | 'all',
-    columns: Record<RegistryColumnFilterKey, string> = columnFilters
+    columns: Record<RegistryColumnFilterKey, string> = columnFilters,
+    nextOrg: RegistryOrgId = org
   ): void => {
     try {
-      sessionStorage.setItem(filtersKey, JSON.stringify({ from, to, tile, columns }))
+      sessionStorage.setItem(filtersKey, JSON.stringify({ from, to, tile, columns, org: nextOrg }))
     } catch {
       /* ignore */
     }
+  }
+  const changeOrg = (next: RegistryOrgId): void => {
+    setOrg(next)
+    persistFilters(dateFrom, dateTo, 'all', columnFilters, next)
+    setTileFilter('all')
   }
   const changeDateFrom = (value: string): void => {
     setDateFrom(value)
@@ -302,12 +321,36 @@ export function AssignmentsRegistryGridTab({
     dateFrom,
     dateTo
   )
+  const book = usePsdRegistryBook(fileReload)
+  const refreshRegistry = (): void => {
+    refresh()
+    setFileReload((value) => value + 1)
+  }
   const [lineOverlay, setLineOverlay] = useState<Record<string, AssignmentRegistryLine[]>>({})
   const [detailLinesLoading, setDetailLinesLoading] = useState(false)
 
+  const sourceRows = useMemo(() => {
+    if (org === 'npo') return rows
+    return filterRegistryRowsByPeriod(book.buckets[org], dateFrom, dateTo)
+  }, [org, rows, book.buckets, dateFrom, dateTo])
+
+  const orgCounts = useMemo(() => {
+    const count = (id: RegistryOrgId): number | null => {
+      if (id === 'npo') return firstRowReady ? rows.length : null
+      if (!book.ready) return null
+      return filterRegistryRowsByPeriod(book.buckets[id], dateFrom, dateTo).length
+    }
+    return {
+      npo: count('npo'),
+      itc: count('itc'),
+      avion: count('avion'),
+      other: count('other')
+    }
+  }, [firstRowReady, rows.length, book.ready, book.buckets, dateFrom, dateTo])
+
   const rowsHydrated = useMemo(
-    () => mergeRowsWithLines(rows, new Map(Object.entries(lineOverlay))),
-    [rows, lineOverlay]
+    () => mergeRowsWithLines(sourceRows, new Map(Object.entries(lineOverlay))),
+    [sourceRows, lineOverlay]
   )
 
   const pickRow = (row: { id: string } | null): void => {
@@ -715,7 +758,37 @@ export function AssignmentsRegistryGridTab({
       userId={user.id || ''}
       defaults={DEFAULT_ASSIGNMENTS_REGISTRY_LAYOUT}
       hideGlobalPeriod
-      labels={{ main: 'Таблица' }}
+      labels={{ main: 'Таблица', side: 'Карточка поручения' }}
+      lead={
+        <div className="registry-org-switch" role="tablist" aria-label="Организация реестра">
+          {REGISTRY_ORG_OPTIONS.map((option) => {
+            const count = orgCounts[option.id]
+            const active = org === option.id
+            return (
+              <button
+                key={option.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`registry-org-switch-btn${active ? ' is-active' : ''}`}
+                title={option.title}
+                onClick={() => {
+                  changeOrg(option.id)
+                  setSelectedId(null)
+                }}
+              >
+                <span>{option.label}</span>
+                <span className="registry-org-switch-count">{count == null ? '…' : count}</span>
+              </button>
+            )
+          })}
+          {org !== 'npo' && book.fileName ? (
+            <span className="registry-org-switch-file" title={book.fileName}>
+              {book.fileName}
+            </span>
+          ) : null}
+        </div>
+      }
       chromeTiles={summaryTilesAsChrome(tiles, activeTileId, onTileSelect)}
       filterToolbarExtra={
         <div className="registry-filter-toolbar-actions">
@@ -762,7 +835,7 @@ export function AssignmentsRegistryGridTab({
                 onChange={changeDateTo}
                 ariaLabel="Дата окончания периода"
               />
-              <button type="button" className="today-link-btn" onClick={() => refresh()}>
+              <button type="button" className="today-link-btn" onClick={() => refreshRegistry()}>
                 Обновить
               </button>
               <button
@@ -824,7 +897,9 @@ export function AssignmentsRegistryGridTab({
         main: (
           <div className="registry-board registry-widget-fill">
           <div className="wp-card registry-table-card registry-widget-fill">
-            {error ? <p className="registry-table-error">{error}</p> : null}
+            {(org === 'npo' ? error : book.error) ? (
+              <p className="registry-table-error">{org === 'npo' ? error : book.error}</p>
+            ) : null}
             {printError ? <p className="registry-table-error">{printError}</p> : null}
             {aiError ? <p className="registry-table-error">{aiError}</p> : null}
             {closureNotice ? (
@@ -837,10 +912,10 @@ export function AssignmentsRegistryGridTab({
             ) : null}
             {formError ? <p className="registry-table-error">{formError}</p> : null}
             {createNotice ? <p className="registry-table-hint registry-table-success">{createNotice}</p> : null}
-            {refreshing && rows.length && !loadingMore ? (
+            {org === 'npo' && refreshing && rows.length && !loadingMore ? (
               <p className="registry-table-hint">Обновление данных…</p>
             ) : null}
-            {loadingMore && rows.length ? (
+            {org === 'npo' && loadingMore && rows.length ? (
               <p className="registry-table-hint registry-table-hint--progress">
                 Загружено {rows.length}… подгружаем следующие поручения
               </p>
@@ -856,7 +931,14 @@ export function AssignmentsRegistryGridTab({
             ) : (
               <AssignmentsRegistryTable
                 rows={filteredRows}
-                loading={(!firstRowReady && !error) || (loading && !rows.length)}
+                loading={
+                  org === 'npo'
+                    ? (!firstRowReady && !error) || (loading && !rows.length)
+                    : book.loading && !sourceRows.length
+                }
+                loadingText={
+                  org === 'npo' ? 'Загружаем реестр из 1С… (до 1 мин)' : 'Загружаем реестр из файла…'
+                }
                 selectedId={selectedId}
                 stateKey={tableStateKey}
                 checkedIds={checkedIds}

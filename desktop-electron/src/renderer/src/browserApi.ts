@@ -183,6 +183,8 @@ function installBrowserApi(): void {
     printDialog: async () => ({ ok: false, error: 'Только в Electron' }),
     readLocalFilePreview: async () => ({ ok: false, error: 'Только в Electron' }),
     copyLocalFile: async () => ({ ok: false, error: 'Только в Electron' }),
+    saveClipboardImage: async () => '',
+    readLocalImage: async () => '',
     startNotifications: async () => ({ ok: true }),
     stopNotifications: async () => ({ ok: true }),
     showNotification: async () => ({ ok: true }),
@@ -213,6 +215,11 @@ function installBrowserApi(): void {
     }),
     installUpdate: async () => ({ ok: false, error: 'Только в Electron' }),
     onUpdateStatus: noopUnsub,
+    itcStaff: async () => ({
+      ok: false,
+      people: [],
+      error: 'Список ИТЦ доступен в приложении Оркестратор'
+    }),
     loadOdataExternalEnv: async () => ({
       ok: false,
       path: '',

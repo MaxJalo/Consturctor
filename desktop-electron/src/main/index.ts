@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, ipcMain, dialog, type IpcMainInvokeEvent } from 'electron'
+import { app, shell, BrowserWindow, clipboard, ipcMain, dialog, type IpcMainInvokeEvent } from 'electron'
 import { spawn } from 'node:child_process'
 import { join, basename, dirname, extname } from 'node:path'
 
@@ -20,6 +20,7 @@ import {
   isLoopback,
   pingBackendHealth
 } from './ensureBackend'
+import { loadItcEmployees } from './itcOdata'
 import { loadExternalOdataEnv } from './odataExternalEnv'
 import { getUpdateStatus, installAvailableUpdate, requestUpdateCheck, startUpdater, stopUpdater } from './updater'
 import {
@@ -103,10 +104,8 @@ function preferLocalBackend(env: Record<string, string>): boolean {
   )
     .trim()
     .toLowerCase()
-  if (flag === '0' || flag === 'false' || flag === 'no') return false
-  if (flag === '1' || flag === 'true' || flag === 'yes') return true
-  // Dev: default to loopback so new API routes work before LAN gateway redeploy.
-  return !app.isPackaged
+  // Local backend is opt-in (run_dev_local.bat). Otherwise tickets stay on the Constructor gateway.
+  return flag === '1' || flag === 'true' || flag === 'yes'
 }
 
 const CURSOR_SYNC_KEYS = ['CURSOR_API_KEY', 'CURSOR_API_BASE_URL', 'CURSOR_SDK_MODEL'] as const
@@ -158,27 +157,22 @@ function isLoopbackUrl(url: string): boolean {
   return /127\.0\.0\.1|localhost|\[::1\]|^::1/i.test(url)
 }
 
-/** Explicit BACKEND_URL wins. Packaged profile often keeps stale 127.0.0.1 from an old installer. */
+/** Same host as Constructor, so support tickets and replies are one queue. */
 function resolveBackendUrl(env: Record<string, string>): string {
   const cwdEnvPath = join(process.cwd(), '.env')
   const cwdEnv =
     !app.isPackaged && existsSync(cwdEnvPath) ? parseEnvFile(cwdEnvPath) : ({} as Record<string, string>)
-
-  const explicit = (
-    process.env.BACKEND_URL ||
-    env.BACKEND_URL ||
-    cwdEnv.BACKEND_URL ||
-    ''
-  )
-    .trim()
-    .replace(/\/+$/, '')
-  if (explicit && !(app.isPackaged && isLoopbackUrl(explicit))) return explicit
-
-  if (!app.isPackaged && preferLocalBackend({ ...env, ...cwdEnv })) {
-    return LOCAL_BACKEND
+  const merged = { ...env, ...cwdEnv }
+  if (!app.isPackaged && preferLocalBackend(merged)) {
+    const fromProcess = (process.env.BACKEND_URL || '').trim().replace(/\/+$/, '')
+    return fromProcess && isLoopbackUrl(fromProcess) ? fromProcess : LOCAL_BACKEND
   }
 
-  return app.isPackaged ? LAN_BACKEND : LOCAL_BACKEND
+  const candidates = [process.env.BACKEND_URL || '', env.BACKEND_URL || '', cwdEnv.BACKEND_URL || '']
+  const urls = candidates.map((item) => item.trim().replace(/\/+$/, '')).filter(Boolean)
+  const shared = urls.find((item) => !isLoopbackUrl(item))
+  if (shared) return shared
+  return LAN_BACKEND
 }
 
 function loadWorkspaceDevGateway(env: Record<string, string>): {
@@ -1337,6 +1331,26 @@ function ipcHandle(channel: string, handler: IpcHandler): void {
   ipcMain.handle(channel, handler)
 }
 
+function localImageDataUrl(filePath: string): string {
+  const ext = extname(filePath).toLowerCase()
+  const mime =
+    ext === '.png'
+      ? 'image/png'
+      : ext === '.jpg' || ext === '.jpeg'
+        ? 'image/jpeg'
+        : ext === '.gif'
+          ? 'image/gif'
+          : ext === '.webp'
+            ? 'image/webp'
+            : ext === '.bmp'
+              ? 'image/bmp'
+              : ''
+  if (!mime || !existsSync(filePath)) return ''
+  const stat = statSync(filePath)
+  if (!stat.isFile() || stat.size <= 0 || stat.size > 12 * 1024 * 1024) return ''
+  return `data:${mime};base64,${readFileSync(filePath).toString('base64')}`
+}
+
 function registerMainIpcHandlers(): void {
   ipcHandle(
     'session:setComSecret',
@@ -1443,6 +1457,30 @@ function registerMainIpcHandlers(): void {
     const result = await dialog.showOpenDialog(win!, options)
     return result.canceled ? [] : result.filePaths
   })
+  ipcHandle('clipboard:saveImage', async () => {
+    try {
+      const items = await clipboard.read()
+      for (const item of items) {
+        const mime = item.types.find((type) => type.toLowerCase().startsWith('image/'))
+        if (!mime) continue
+        const payload = await item.getType(mime)
+        if (!(payload instanceof Blob)) continue
+        const buffer = Buffer.from(await payload.arrayBuffer())
+        if (!buffer.length) continue
+        const subtype = mime.split('/')[1]?.split(';')[0] || 'png'
+        const ext = subtype === 'jpeg' ? 'jpg' : subtype.replace(/[^a-z0-9]/g, '') || 'png'
+        const dir = join(app.getPath('temp'), 'orchestrator-pastes')
+        mkdirSync(dir, { recursive: true })
+        const file = join(dir, `screenshot-${Date.now()}.${ext}`)
+        writeFileSync(file, buffer)
+        return file
+      }
+    } catch {
+      return ''
+    }
+    return ''
+  })
+  ipcHandle('local:imageDataUrl', (_evt, filePath: string) => localImageDataUrl(String(filePath || '')))
   ipcHandle('shell:focusOutlook', async () => {
     if (process.platform !== 'win32') {
       return { ok: false, error: 'Outlook открывается только в Windows' }
@@ -1523,6 +1561,7 @@ function registerMainIpcHandlers(): void {
   ipcHandle('updater:getStatus', () => getUpdateStatus())
   ipcHandle('updater:check', () => requestUpdateCheck())
   ipcHandle('updater:install', () => installAvailableUpdate())
+  ipcHandle('orch:itc-staff', () => loadItcEmployees())
   ipcHandle('orch:load-odata-external-env', () => {
     const loaded = loadExternalOdataEnv()
     return {

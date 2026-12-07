@@ -1,4 +1,5 @@
 import {
+  Banknote,
   BarChart3,
   BookOpen,
   Bot,
@@ -48,6 +49,7 @@ const PAGE_ICONS: Record<PageKey, LucideIcon> = {
   meetings: CalendarClock,
   decisions: ClipboardCheck,
   kpi: BarChart3,
+  salary: Banknote,
   history: History,
   knowledge: BookOpen,
   onec_chatbot: MessageSquare,
