@@ -32,12 +32,18 @@ export const ATTACHED_FILES = {
 
 export const PROTOCOL_FILES = 'Catalog_ТД_ПротоколПрисоединенныеФайлы'
 
+/** Каталог присоединённых файлов. Вид без каталога (приказ о депремировании) даёт пустую строку. */
+export function filesCatalog(kind: string | null | undefined): string {
+  if (kind === 'protocol') return PROTOCOL_FILES
+  if (kind && Object.prototype.hasOwnProperty.call(ATTACHED_FILES, kind)) {
+    return ATTACHED_FILES[kind as keyof typeof ATTACHED_FILES]
+  }
+  return ''
+}
+
 /** Каталог присоединённых файлов по названию документа задачи. */
 export function attachedFilesEntity(title: string): string {
-  const kind = taskDocumentKind(title)
-  if (kind === 'protocol') return PROTOCOL_FILES
-  if (kind && kind in ATTACHED_FILES) return ATTACHED_FILES[kind]
-  return ''
+  return filesCatalog(taskDocumentKind(title))
 }
 
 function rowsFromResult(result: unknown): Record<string, unknown>[] {

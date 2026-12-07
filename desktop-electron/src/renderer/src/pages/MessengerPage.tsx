@@ -648,20 +648,19 @@ export function MessengerPage({
         replyLabel?: string
         replyText?: string
       }>).detail
-      if (!detail?.clientId) return
+      const clientId = detail?.clientId || ''
+      if (!clientId) return
       setMessages((prev) => {
-        const known = prev.some((item) => item.clientId === detail.clientId)
+        const known = prev.some((item) => item.clientId === clientId)
         if (!known) {
           if (!detail.peerId || detail.peerId !== thread.peerId) return prev
-          return [
-            ...prev,
-            {
-              id: `local-${detail.clientId}`,
+          const message: ChatMessage = {
+              id: `local-${clientId}`,
               threadId: thread.id,
               senderId: me.id,
               mine: true,
               text: detail.text || 'Проверяю задачу…',
-              clientId: detail.clientId,
+              clientId,
               createdAt: new Date().toISOString(),
               editedAt: '',
               deleted: false,
@@ -671,11 +670,11 @@ export function MessengerPage({
               replyLabel: detail.replyLabel || '',
               replyText: detail.replyText || '',
               replyKind: 'check'
-            }
-          ]
+          }
+          return [...prev, message]
         }
         return prev.map((item) =>
-          item.clientId === detail.clientId
+          item.clientId === clientId
             ? { ...item, text: detail.text || item.text, receipt: detail.failed ? 'failed' : item.receipt }
             : item
         )
@@ -1845,7 +1844,20 @@ export function MessengerPage({
         )}
       </section>
       {stageTask ? (
-        <TaskStagePanel user={me} task={stageTask} onClose={() => setStageTask(null)} />
+        <TaskStagePanel
+          user={me}
+          task={{
+            id: stageTask.id,
+            kind: stageTask.kind,
+            text: stageTask.text,
+            number: stageTask.number,
+            refKey: stageTask.refKey,
+            statusLabel: stageTask.statusLabel,
+            taskId: stageTask.docflowTaskId,
+            taskNumber: ''
+          }}
+          onClose={() => setStageTask(null)}
+        />
       ) : null}
 
       {!isSupport && sideOpen && (

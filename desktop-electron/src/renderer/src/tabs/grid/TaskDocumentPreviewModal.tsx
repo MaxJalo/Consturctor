@@ -7,7 +7,7 @@ import {
   documentKindLabel,
   type TaskDocumentKind
 } from '../../workplace/documentOpen'
-import { ATTACHED_FILES, PROTOCOL_FILES, attachmentFileName, openDocflowAttachment } from '../../workplace/docflowAttachments'
+import { attachmentFileName, filesCatalog, openDocflowAttachment } from '../../workplace/docflowAttachments'
 import {
   readDocflowDocument,
   type DocflowCard,
@@ -465,13 +465,7 @@ export function TaskDocumentPreviewModal({
                         key={file.id}
                         user={user}
                         file={file}
-                        entity={
-                          kind === 'protocol'
-                            ? PROTOCOL_FILES
-                            : kind && kind in ATTACHED_FILES
-                              ? ATTACHED_FILES[kind]
-                              : ''
-                        }
+                        entity={filesCatalog(kind)}
                       />
                     ))}
                   </ul>
