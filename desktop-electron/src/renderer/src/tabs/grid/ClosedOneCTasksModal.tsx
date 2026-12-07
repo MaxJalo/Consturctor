@@ -173,6 +173,7 @@ export function ClosedOneCTasksModal({
                           title={row.title}
                           documentTitle={row.documentTitle}
                           statement={row.statement}
+                          taskName={row.taskName}
                         />
                       </strong>
                     </td>

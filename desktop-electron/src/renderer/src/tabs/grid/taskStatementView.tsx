@@ -24,15 +24,36 @@ function sameDocument(left: string, right: string): boolean {
   return Boolean(a && b && a === b)
 }
 
+const TASK_POINT = /задач[ауи]\s*№\s*(\d+)/i
+
+/** «Проверить: Задача №6» и «Исполнить задачу №5» → «задача №6». */
+export function taskPointLabel(...sources: Array<string | undefined>): string {
+  for (const source of sources) {
+    const match = TASK_POINT.exec(tidy(source))
+    if (match) return `задача №${match[1]}`
+  }
+  return ''
+}
+
+function withoutPointPrefix(text: string, point: string): string {
+  if (!point || !text) return text
+  const number = point.replace(/\D/g, '')
+  return text
+    .replace(new RegExp(`^задач[ауи]\\s*№\\s*${number}\\s*[,.:;—–-]*\\s*`, 'i'), '')
+    .trim()
+}
+
 export function taskTableStatement(row: {
   title?: string
   documentTitle?: string
   statement?: string
-}): { document: string; text: string } {
+  taskName?: string
+}): { document: string; point: string; text: string } {
   const title = tidy(row.title)
   const statement = tidy(row.statement)
   const named = documentCaption(row.documentTitle)
   const document = named || (DOCUMENT_HEAD.test(title) ? documentCaption(title) : '')
+  const point = taskPointLabel(row.taskName, title, statement)
   let text = statement || title
   if (document && sameDocument(text, document)) {
     text = statement && !sameDocument(statement, document) ? statement : ''
@@ -41,37 +62,46 @@ export function taskTableStatement(row: {
   if (document && text && fold(text).startsWith(fold(document))) {
     text = text.slice(document.length).replace(/^[\s,.:;—–-]+/, '').trim()
   }
-  if (!document && !text) text = title
-  return { document, text }
+  text = withoutPointPrefix(text, point)
+  if (!document && !point && !text) text = title
+  return { document, point, text }
 }
 
 export function taskTableStatementLine(row: {
   title?: string
   documentTitle?: string
   statement?: string
+  taskName?: string
 }): string {
-  const { document, text } = taskTableStatement(row)
-  if (document && text) return `${document}, ${text}`
-  return document || text
+  const { document, point, text } = taskTableStatement(row)
+  return [document, point, text].filter(Boolean).join(', ')
 }
 
 export function TaskStatementText({
   title,
   documentTitle,
-  statement
+  statement,
+  taskName
 }: {
   title: string
   documentTitle?: string
   statement?: string
+  taskName?: string
 }): React.JSX.Element {
-  const parts = taskTableStatement({ title, documentTitle, statement })
-  if (!parts.document) return <>{parts.text}</>
-  if (!parts.text) return <span className="task-statement-doc">{parts.document}</span>
+  const parts = taskTableStatement({ title, documentTitle, statement, taskName })
+  const bits: React.ReactNode[] = []
+  if (parts.document) bits.push(<span key="doc" className="task-statement-doc">{parts.document}</span>)
+  if (parts.point) bits.push(<span key="point" className="task-statement-no">{parts.point}</span>)
+  if (parts.text) bits.push(<span key="text">{parts.text}</span>)
+  if (!bits.length) return <>{title}</>
   return (
     <>
-      <span className="task-statement-doc">{parts.document}</span>
-      {', '}
-      {parts.text}
+      {bits.map((bit, index) => (
+        <span key={index}>
+          {index ? ', ' : null}
+          {bit}
+        </span>
+      ))}
     </>
   )
 }

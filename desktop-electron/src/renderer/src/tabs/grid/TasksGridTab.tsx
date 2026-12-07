@@ -488,6 +488,7 @@ export function TasksGridTab({
               title={row.title}
               documentTitle={row.documentTitle}
               statement={row.statement}
+              taskName={row.taskName}
             />
           </strong>
           {kind === 'check' && row.executorName ? (
@@ -662,6 +663,7 @@ export function TasksGridTab({
                           title={selected.title}
                           documentTitle={selected.documentTitle}
                           statement={selected.statement}
+                          taskName={selected.taskName}
                         />
                       </h2>
                       <SpecPill tone={selected.statusTone}>{selected.status}</SpecPill>
