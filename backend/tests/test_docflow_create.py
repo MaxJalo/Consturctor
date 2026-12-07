@@ -69,6 +69,26 @@ def test_performance_fields_follow_schema_order() -> None:
     assert performers[0].findtext(f"{{{DM}}}dueDate") == "2026-09-25T23:59:59"
     assert node.findtext(f"{{{DM}}}importance/{{{DM}}}objectID/{{{DM}}}id") == "Высокая"
     assert node.findtext(f"{{{DM}}}importance/{{{DM}}}name") == "Высокая важность"
+    assert node.findtext(f"{{{DM}}}author/{{{DM}}}name") == ME["name"]
+
+
+def test_checker_replaces_the_process_author() -> None:
+    node = _new_process("DMBusinessProcessPerformance")
+    dok_create.fill_process(
+        node,
+        "DMBusinessProcessPerformance",
+        title="Собрать цифры",
+        description="",
+        due=None,
+        performers=[{"user": ME}],
+        verifier=COLLEAGUE,
+        author=COLLEAGUE,
+    )
+    names = _names(node)
+    assert names.index("author") < names.index("importance")
+    assert node.findtext(f"{{{DM}}}author/{{{DM}}}name") == COLLEAGUE["name"]
+    assert node.findtext(f"{{{DM}}}author/{{{DM}}}objectID/{{{DM}}}id") == COLLEAGUE["id"]
+    assert node.findtext(f"{{{DM}}}author/{{{DM}}}objectID/{{{DM}}}type") == "DMUser"
 
 
 def test_parse_due_keeps_time_and_defaults_to_end_of_day() -> None:
@@ -101,6 +121,33 @@ def test_performer_template_keeps_structure_and_drops_old_task() -> None:
     assert node.findtext(f"{{{DM}}}user/{{{DM}}}name") == COLLEAGUE["name"]
     assert node.findtext(f"{{{DM}}}personalTaskName") == "Новая"
     assert node.find(f"{{{DM}}}personalDueDate").get(f"{{{XSI}}}nil") == "true"
+
+
+def test_performer_due_switches_relative_option_to_exact_date() -> None:
+    template = ET.fromstring(
+        f'<m:performers xmlns:m="{DM}">'
+        "<m:dueDateSpecificationOption>"
+        "<m:name>Относительный срок</m:name>"
+        "<m:objectID><m:id>ОтносительныйСрок</m:id>"
+        "<m:presentation>Относительный срок</m:presentation>"
+        "<m:type>DMDueDateSpecificationOption</m:type></m:objectID>"
+        "</m:dueDateSpecificationOption>"
+        "<m:dueDateDays>3</m:dueDateDays>"
+        "</m:performers>"
+    )
+    node = dok_create.performance_participant(
+        COLLEAGUE,
+        due=datetime(2026, 12, 7, 23, 59, 59),
+        note="",
+        task_name="Задача 2",
+        responsible=False,
+        template=template,
+    )
+    assert node.findtext(f"{{{DM}}}dueDate") == "2026-12-07T23:59:59"
+    assert node.findtext(f"{{{DM}}}personalDueDate") == "2026-12-07T23:59:59"
+    assert node.findtext(f"{{{DM}}}dueDateSpecificationOption/{{{DM}}}name") == "Точный срок"
+    assert node.findtext(f"{{{DM}}}dueDateSpecificationOption/{{{DM}}}objectID/{{{DM}}}id") == "ТочныйСрок"
+    assert node.findtext(f"{{{DM}}}dueDateDays") is None
 
 
 def test_launch_request_wraps_process_with_type(monkeypatch) -> None:
@@ -171,6 +218,115 @@ def test_missing_target_creates_internal_document(monkeypatch) -> None:
     assert "Поручение" in request
 
 
+def test_rename_signs_number_and_registration_date(monkeypatch) -> None:
+    sent: list[str] = []
+    retrieved = ET.fromstring(
+        f'<r xmlns:m="{DM}"><m:objects>'
+        "<m:name>Поручение</m:name>"
+        "<m:objectID><m:id>doc-1</m:id><m:type>DMInternalDocument</m:type></m:objectID>"
+        "<m:title>старое</m:title>"
+        "</m:objects></r>"
+    )
+
+    def fake_execute(_config, request_xml: str, *, timeout: float) -> ET.Element:
+        sent.append(request_xml)
+        return retrieved
+
+    monkeypatch.setattr(dok_create, "execute_dm", fake_execute)
+    config = DokConfig(server="h", port=81, user="u", password="p", timeout=30.0, base_path="/doc")
+    dok_create.rename_internal_document(
+        config,
+        "doc-1",
+        title="Поручения (ТД) АСТ00-00137 от 03.12.2026 09:28:20",
+        reg_number="АСТ00-00137",
+        timeout=10.0,
+        assignment_id="doc-1",
+        registered_at="2026-12-03T09:28:20",
+    )
+    update = sent[-1]
+    assert "DMUpdateRequest" in update
+    assert "<dm:regDate>2026-12-03T09:28:20</dm:regDate>" in update
+    assert update.index("<dm:regDate>") < update.index("<dm:regNumber>")
+    assert "<dm:externalObject" not in update
+
+
+def test_rename_puts_registration_date_before_responsible(monkeypatch) -> None:
+    """Живая карточка уже содержит responsible и status. regDate перед status ломает XDTO."""
+    sent: list[str] = []
+    retrieved = ET.fromstring(
+        f'<r xmlns:m="{DM}"><m:objects>'
+        "<m:name>тестирование переноса и карточки поручения</m:name>"
+        "<m:objectID><m:id>doc-1</m:id><m:type>DMInternalDocument</m:type></m:objectID>"
+        "<m:organization><m:name>ТУРБУЛЕНТНОСТЬ-ДОН</m:name></m:organization>"
+        "<m:responsible><m:name>Ильченко Екатерина Александровна</m:name></m:responsible>"
+        "<m:status><m:name>Проект</m:name></m:status>"
+        "<m:subdivision><m:name>Управление делами</m:name></m:subdivision>"
+        "<m:title>тестирование переноса и карточки поручения</m:title>"
+        "</m:objects></r>"
+    )
+
+    def fake_execute(_config, request_xml: str, *, timeout: float) -> ET.Element:
+        sent.append(request_xml)
+        return retrieved
+
+    monkeypatch.setattr(dok_create, "execute_dm", fake_execute)
+    config = DokConfig(server="h", port=81, user="u", password="p", timeout=30.0, base_path="/doc")
+    dok_create.rename_internal_document(
+        config,
+        "doc-1",
+        title="Поручения (ТД) АСТ00-00142 от 07.12.2026 11:13:46",
+        reg_number="АСТ00-00142",
+        timeout=10.0,
+        assignment_id="doc-1",
+        registered_at="2026-12-07T11:13:46",
+    )
+    update = sent[-1]
+    assert update.index("<dm:regDate>") < update.index("<dm:responsible>")
+    assert update.index("<dm:responsible>") < update.index("<dm:regNumber>")
+    assert update.index("<dm:regNumber>") < update.index("<dm:status>")
+    assert "<dm:externalObject" not in update
+
+
+def test_create_writes_external_assignment_on_create(monkeypatch) -> None:
+    sent: list[str] = []
+    blank = ET.fromstring(
+        f'<r xmlns:m="{DM}" xmlns:xsi="{XSI}"><m:return xsi:type="m:DMInternalDocument">'
+        "<m:name></m:name><m:objectID><m:id></m:id><m:type>DMInternalDocument</m:type></m:objectID>"
+        "<m:summary></m:summary><m:title></m:title>"
+        "</m:return></r>"
+    )
+    created = ET.fromstring(
+        f'<r xmlns:m="{DM}"><m:object><m:name>Поручение</m:name>'
+        "<m:objectID><m:id>preset-1</m:id><m:type>DMInternalDocument</m:type></m:objectID>"
+        "<m:externalObject><m:name>Поручение</m:name><m:id>preset-1</m:id>"
+        "<m:type>Документ.ТД_Поручения</m:type></m:externalObject></m:object></r>"
+    )
+
+    def fake_execute(_config, request_xml: str, *, timeout: float) -> ET.Element:
+        sent.append(request_xml)
+        return created if "DMCreateRequest" in request_xml else blank
+
+    monkeypatch.setattr(dok_create, "execute_dm", fake_execute)
+    monkeypatch.setattr(dok_create, "list_internal_document_types", lambda config, *, timeout: [])
+    monkeypatch.setattr(dok_create, "list_internal_document_folders", lambda config, *, query, timeout: [])
+    config = DokConfig(server="h", port=81, user="u", password="p", timeout=30.0, base_path="/doc")
+    result = dok_create.create_internal_document(
+        config,
+        title="Поручение",
+        summary="Тема",
+        timeout=10.0,
+        document_id="preset-1",
+        assignment_id="preset-1",
+        assignment_title="Поручения (ТД)",
+    )
+    assert result["id"] == "preset-1"
+    create = sent[-1]
+    assert create.index("</dm:objectID>") < create.index("<dm:externalObject")
+    assert "<dm:id>preset-1</dm:id>" in create
+    assert "<dm:type>Документ.ТД_Поручения</dm:type>" in create
+    assert "Поручения (ТД)" in create
+
+
 def test_link_request_binds_assignment_to_its_card(monkeypatch) -> None:
     sent: list[str] = []
 
@@ -189,12 +345,13 @@ def test_link_request_binds_assignment_to_its_card(monkeypatch) -> None:
     )
     dok_create.link_assignment_document(
         config,
-        "same",
-        "same",
+        "c16a001e-eee2-11f1-98d9-6cb31113810e",
+        "c16a001e-eee2-11f1-98d9-6cb31113810e",
         title="Поручение",
         timeout=10.0,
     )
-    assert len(sent) == 1
+    assert len(sent) == 2
+    assert sent[1].count("c16a001e-eee2-11f1-98d9-6cb31113810e") == 2
     assert "DMAddObjectLinkRequest" in sent[0]
     assert "Документ.ТД_Поручения" in sent[0]
     assert "65d190fa-dc30-11f1-98c0-6cb31113810c" in sent[0]

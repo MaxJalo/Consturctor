@@ -2,10 +2,16 @@
 
 Карточка АСТ00 пишется в ERP. Исполнитель строки сам задачу в Документообороте
 не получает: её выпускает процесс «Исполнение» по внутреннему документу.
-Сначала берём документ с тем же GUID: вкладка «Документооборот» открывает именно его.
+Документ ДО создаётся до записи ERP с заранее выбранным GUID: поручение
+получает тот же идентификатор, а «Связан с» (externalObject) пишется сразу при
+создании — позже DMUpdate это поле не сохраняет. После записи карточка получает
+номер, дату регистрации и DMAddObjectLink: вкладка «Документооборот» показывает
+задачи. То же повторяется при отправке задач, в том числе из правки.
 Если ДО отвечает «объект не найден», ищем карточку по номеру или создаём её и
 связываем с поручением, иначе вкладка останется пустой при уже отправленных задачах.
-Здесь — одна задача на мероприятие, проверяющий — руководитель поручения.
+Здесь — одна задача на мероприятие. Проверяющий берётся из строки:
+от его имени уходит задача, и он же проверяет исполнение.
+Пустой проверяющий оставляет прежнее: автор — вошедший, проверяет руководитель.
 Ошибка отправки не отменяет уже записанную карточку. Проба CONSTRUCTOR_PROBE молчит.
 """
 
@@ -13,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import re
+import uuid
 from datetime import datetime
 from typing import Any
 
@@ -21,6 +28,7 @@ logger = logging.getLogger(__name__)
 _PROCESS = "DMBusinessProcessPerformance"
 _TARGET_TYPE = "DMInternalDocument"
 _GUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+_EMPTY_GUID = "00000000-0000-0000-0000-000000000000"
 _LOOKUP_TIMEOUT = 60.0
 _LAUNCH_TIMEOUT = 90.0
 
@@ -51,6 +59,25 @@ def _clip(value: Any, size: int = 180) -> str:
     return text[:size].rstrip() + "…" if len(text) > size else text
 
 
+def _guid(value: Any) -> str:
+    key = str(value or "").strip()
+    if not _GUID_RE.match(key) or key.casefold() == _EMPTY_GUID:
+        return ""
+    return key
+
+
+def _line_person(raw: dict[str, Any], key_name: str, name_name: str) -> tuple[str, str]:
+    """Ссылка на сотрудника и ФИО, если в поле уже имя, а не GUID."""
+    key = _guid(raw.get(key_name))
+    if key:
+        return key, ""
+    named = str(raw.get(name_name) or "").strip()
+    raw_key = str(raw.get(key_name) or "").strip()
+    if raw_key and raw_key.casefold() != _EMPTY_GUID and not _GUID_RE.match(raw_key):
+        return "", named or raw_key
+    return "", named
+
+
 def _measures(body: dict[str, Any]) -> tuple[list[dict[str, str]], int]:
     """Строки с исполнителем и число мероприятий, где исполнитель не выбран."""
     topic = str(body.get("ОЧем") or "").strip()
@@ -63,21 +90,19 @@ def _measures(body: dict[str, Any]) -> tuple[list[dict[str, str]], int]:
         text = str(raw.get("Мероприятие") or "").strip()
         if not text:
             continue
-        key = str(raw.get("ОтветственноеЛицо_Key") or "").strip()
-        named = str(raw.get("executor") or "").strip()
-        if _GUID_RE.match(key):
-            fio = ""
-        else:
-            fio = named or key
-            key = ""
+        key, fio = _line_person(raw, "ОтветственноеЛицо_Key", "executor")
+        checker_key, checker_fio = _line_person(raw, "Проверяющий_Key", "checker")
         if not key and not fio:
             without += 1
             continue
         ready.append(
             {
+                "line": str(raw.get("LineNumber") or "").strip(),
                 "text": text,
                 "key": key,
                 "fio": fio,
+                "checker_key": checker_key,
+                "checker_fio": checker_fio,
                 "due": _day(raw.get("СрокИсполнения")) or header_due,
                 "priority": task_priority(raw.get("Приоритет")),
                 "title": task_title(text, topic),
@@ -133,15 +158,177 @@ def _subject_opens(config: Any, ref_key: str) -> bool:
     return not process_target_missing(node)
 
 
-def _card_title(number: str, topic: str) -> str:
+def _stamp(when: str) -> str:
+    text = (when or "").strip()
+    if len(text) >= 19 and text[4] == "-" and "T" in text[:19]:
+        try:
+            return datetime.fromisoformat(text[:19]).strftime("%d.%m.%Y %H:%M:%S")
+        except ValueError:
+            pass
+    from app.services.moscow_time import moscow_now
+
+    return moscow_now().strftime("%d.%m.%Y %H:%M:%S")
+
+
+def _card_title(number: str, topic: str, when: str = "") -> str:
     """Как у карточки, которую 1С показывает на вкладке «Документооборот»."""
     number = number.strip()
     if number:
-        from app.services.moscow_time import moscow_now
-
-        stamp = moscow_now().strftime("%d.%m.%Y %H:%M:%S")
-        return f"Поручения (ТД) {number} от {stamp}"[:150]
+        return f"Поручения (ТД) {number} от {_stamp(when)}"[:150]
     return topic.strip() or "Поручение"
+
+
+def share_assignment_document(body: dict[str, Any], *, actor_fio: str, args: dict[str, Any] | None) -> str:
+    """Карточка ДО до записи поручения. Её id становится Ref_Key, и 1С открывает форму поручения.
+
+    GUID выбираем сами и сразу пишем «Связан с» на этот же id: после создания
+    поле через SOAP уже не обновляется. Пустая строка — проба, нет пароля сеанса
+    или ДО недоступен. Тогда поручение записывается как раньше, своим id.
+    """
+    from app.services.erp_assignments import is_probe_topic
+
+    topic = str(body.get("ОЧем") or "")
+    basis = str(body.get("Основание") or "")
+    if is_probe_topic(topic) or is_probe_topic(basis):
+        return ""
+    if not _password(args or {}):
+        return ""
+    document_id = str(uuid.uuid1())
+    try:
+        config = _open_config(args or {}, actor_fio)
+        from app.tools.onec.dok_create import create_internal_document
+
+        created = create_internal_document(
+            config,
+            title=_card_title("", topic),
+            summary=topic.strip() or "Поручение",
+            timeout=_LOOKUP_TIMEOUT,
+            document_id=document_id,
+            assignment_id=document_id,
+            assignment_title=_card_title("", topic),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Общая карточка поручения в ДО не создана: %s", exc)
+        return ""
+    actual_id = str(created.get("id") or "").strip()
+    if not _GUID_RE.match(actual_id):
+        logger.warning("ДО вернул не идентификатор карточки поручения: %s", actual_id)
+        return ""
+    if actual_id.casefold() != document_id.casefold():
+        logger.warning(
+            "ДО записал карточку %s вместо запрошенного %s — Ref_Key поручения может не совпасть",
+            actual_id,
+            document_id,
+        )
+    return actual_id
+
+
+def settle_shared_assignment_document(
+    document_id: str,
+    *,
+    actual_ref: str,
+    number: str,
+    topic: str,
+    when: str = "",
+    actor_fio: str,
+    args: dict[str, Any] | None,
+) -> None:
+    """Подписывает карточку номером АСТ00 либо убирает её, если ERP сохранила другой id."""
+    shared = str(document_id or "").strip()
+    actual = str(actual_ref or "").strip()
+    if not shared:
+        return
+    if actual.casefold() != shared.casefold():
+        logger.error(
+            "Поручение записано с идентификатором %s, карточка ДО %s останется помеченной на удаление",
+            actual or "—",
+            shared,
+        )
+        release_shared_assignment_document(shared, actor_fio=actor_fio, args=args)
+        return
+    if not number.strip():
+        return
+    try:
+        config = _open_config(args or {}, actor_fio)
+        _publish_assignment_card(
+            config,
+            shared,
+            assignment_id=shared,
+            number=number,
+            topic=topic,
+            when=when,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Поручение %s не связано с карточкой документооборота: %s", number, exc)
+
+
+def release_shared_assignment_document(
+    document_id: str,
+    *,
+    actor_fio: str,
+    args: dict[str, Any] | None,
+) -> None:
+    shared = str(document_id or "").strip()
+    if not shared:
+        return
+    try:
+        config = _open_config(args or {}, actor_fio)
+        from app.tools.onec.dok_create import discard_internal_document
+
+        discard_internal_document(config, shared, timeout=_LOOKUP_TIMEOUT)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Лишняя карточка ДО %s не помечена на удаление: %s", shared, exc)
+
+
+def _publish_assignment_card(
+    config: Any,
+    document_id: str,
+    *,
+    assignment_id: str,
+    number: str,
+    topic: str,
+    when: str,
+) -> None:
+    """Карточка ДО после записи поручения: номер, дата и связь для вкладки.
+
+    «Связан с» уже записан при создании карточки. Здесь — номер/дата и
+    DMAddObjectLink для вкладки «Документооборот». Нужно при создании и при
+    повторной отправке задач.
+    """
+    from app.tools.onec.dok_create import link_assignment_document, rename_internal_document
+
+    shared = document_id.strip()
+    owner = assignment_id.strip()
+    if not shared or not owner:
+        return
+    title = _card_title(number, topic, when) if number.strip() and _registration_known(when) else ""
+    try:
+        rename_internal_document(
+            config,
+            shared,
+            title=title,
+            reg_number=number.strip(),
+            timeout=_LOOKUP_TIMEOUT,
+            assignment_id=owner,
+            registered_at=when,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Карточка %s не подписана номером поручения %s: %s", shared, number or owner, exc)
+    try:
+        link_assignment_document(
+            config,
+            owner,
+            shared,
+            title=title or _card_title(number, topic, when),
+            timeout=_LOOKUP_TIMEOUT,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Поручение %s не связано с карточкой %s: %s", number or owner, shared, exc)
+
+
+def _registration_known(when: str) -> bool:
+    text = (when or "").strip()
+    return len(text) >= 19 and text[4] == "-" and ("T" in text[:19] or " " in text[:19])
 
 
 def _remember_link(config: Any, assignment_id: str, document_id: str, title: str) -> None:
@@ -183,6 +370,8 @@ def _subject_id(config: Any, ref_key: str, number: str, topic: str) -> str:
         summary=topic.strip() or title,
         timeout=_LOOKUP_TIMEOUT,
         reg_number=number.strip(),
+        assignment_id=ref_key.strip(),
+        assignment_title=title,
     )
     created_id = str(created["id"])
     if not _subject_opens(config, created_id):
@@ -203,6 +392,7 @@ def launch_measure(
     verifier: dict[str, str],
     template: Any,
     priority: str,
+    author: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """Один процесс «Исполнение» по поручению. Предмет — документ ДО, который ещё открывается."""
     from app.tools.onec.dok_create import (
@@ -228,8 +418,9 @@ def launch_measure(
         title=title,
         description=description,
         due=due_at,
-        performers=[{"user": performer, "due": due_at, "note": ""}],
+        performers=[{"user": performer, "due": due_at, "note": description}],
         verifier=verifier,
+        author=author,
         performer_template=template,
         priority=priority,
     )
@@ -287,6 +478,25 @@ def dispatch_assignment_tasks(
 
 def _fold_text(value: Any) -> str:
     return " ".join(str(value or "").casefold().replace("ё", "е").split())
+
+
+def _bind_processes(ref_key: str, launched: list[dict[str, str]]) -> None:
+    """Номер процесса на строке поручения: без него вкладка «Документооборот» пустая."""
+    bindings = [
+        {"line": item.get("line") or "", "text": item.get("text") or "", "process_id": item.get("process_id") or ""}
+        for item in launched
+        if item.get("process_id")
+    ]
+    if not bindings:
+        return
+    try:
+        from app.services.erp_assignments import bind_measure_processes
+
+        written = bind_measure_processes(ref_key, bindings)
+        if written:
+            logger.info("Поручение %s: в карточку записано процессов %s", ref_key, written)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Процесс не записан в карточку поручения %s: %s", ref_key, exc)
 
 
 def _attach_task_ids(config: Any, subject_id: str, launched: list[dict[str, str]]) -> None:
@@ -397,8 +607,9 @@ def _dispatch(
             "execution": [],
         }
     keys = [item["key"] for item in measures if item["key"]]
-    customer_key = str(body.get("Руководитель_Key") or "").strip()
-    if _GUID_RE.match(customer_key):
+    keys.extend(item["checker_key"] for item in measures if item["checker_key"])
+    customer_key = _guid(body.get("Руководитель_Key"))
+    if customer_key:
         keys.append(customer_key)
     try:
         names = _names(keys) if keys else {}
@@ -413,29 +624,24 @@ def _dispatch(
     for item in measures:
         if not item["fio"] and item["key"]:
             item["fio"] = str(names.get(item["key"]) or "").strip()
-    verifier_fio = str(names.get(customer_key) or "").strip() or actor_fio.strip()
-    users = _users(config, verifier_fio, measures)
+        if not item["checker_fio"] and item["checker_key"]:
+            item["checker_fio"] = str(names.get(item["checker_key"]) or "").strip()
+    fallback_fio = str(names.get(customer_key) or "").strip() or actor_fio.strip()
+    users = _users(config, fallback_fio, measures)
     template = None
     try:
         template = _participant_template(config)
     except (DocflowError, RuntimeError, ValueError, OSError) as exc:
         logger.info("Образец участника исполнения не прочитан: %s", exc)
-    verifier = users.get(verifier_fio)
     actor = actor_fio.strip()
-    if verifier is None and actor and actor != verifier_fio:
+    fallback = users.get(fallback_fio)
+    if fallback is None and actor and actor != fallback_fio:
         try:
-            verifier = _do_user(config, actor)
-            users[actor] = verifier
+            fallback = _do_user(config, actor)
+            users[actor] = fallback
         except (DocflowError, RuntimeError, ValueError, OSError) as exc:
             logger.info("Проверяющий %s не найден в ДО: %s", actor, exc)
-            verifier = None
-    if verifier is None:
-        return {
-            "sent": [],
-            "failed": [{"who": verifier_fio, "error": "проверяющий не найден в документообороте"}],
-            "summary": "Задачи исполнителям не отправлены: проверяющий не найден в документообороте",
-            "execution": [],
-        }
+            fallback = None
     try:
         subject_id = _subject_id(config, ref_key.strip(), number, topic)
     except (DocflowError, RuntimeError, ValueError, OSError) as exc:
@@ -446,10 +652,20 @@ def _dispatch(
             "summary": f"Задачи исполнителям не отправлены: {_clip(exc)}",
             "execution": [],
         }
+    _publish_assignment_card(
+        config,
+        subject_id,
+        assignment_id=ref_key.strip(),
+        number=number,
+        topic=topic,
+        when=str(body.get("Date") or ""),
+    )
     sent: list[str] = []
     failed: list[dict[str, str]] = []
     launched: list[dict[str, str]] = []
     existing = _existing_tasks(args, ref_key.strip(), number) if avoid_duplicates else None
+    from app.tools.onec.dok_soap import person_names_match
+
     head = " ".join(part for part in (number.strip(), topic.strip()) if part)
     for item in measures:
         fio = item["fio"]
@@ -462,11 +678,24 @@ def _dispatch(
             continue
         if _already_sent(existing, fio, item["text"]):
             continue
+        own_checker = item["checker_fio"]
+        if item["checker_key"] and not own_checker:
+            failed.append({"who": item["text"][:80], "error": "у проверяющего нет ФИО в 1С"})
+            continue
+        verifier = users.get(own_checker) if own_checker else fallback
+        if verifier is None:
+            failed.append(
+                {
+                    "who": own_checker or fallback_fio or fio,
+                    "error": "проверяющий не найден в документообороте",
+                }
+            )
+            continue
         description = item["text"]
         if head and head not in description:
             description = f"{description}\n\nПоручение {head}"
         try:
-            launch_measure(
+            started = launch_measure(
                 config,
                 ref_key=subject_id,
                 title=item["title"],
@@ -476,6 +705,7 @@ def _dispatch(
                 verifier=verifier,
                 template=template,
                 priority=item["priority"],
+                author=verifier if own_checker and not person_names_match(own_checker, actor) else None,
             )
         except (DocflowError, RuntimeError, ValueError, OSError) as exc:
             logger.warning("Задача мероприятия не запущена (%s): %s", fio, exc)
@@ -483,8 +713,17 @@ def _dispatch(
             continue
         if fio not in sent:
             sent.append(fio)
-        launched.append({"fio": fio, "text": item["text"], "task_id": ""})
+        launched.append(
+            {
+                "fio": fio,
+                "text": item["text"],
+                "line": item["line"],
+                "process_id": str(started.get("id") or "").strip(),
+                "task_id": "",
+            }
+        )
     _attach_task_ids(config, subject_id, launched)
+    _bind_processes(ref_key, launched)
     if sent:
         logger.info("Поручение %s: задачи отправлены %s", number or topic, ", ".join(sent))
     return {
@@ -499,7 +738,11 @@ def _users(config: Any, verifier_fio: str, measures: list[dict[str, str]]) -> di
     from app.services.docflow_tasks import DocflowError
 
     found: dict[str, dict[str, str]] = {}
-    names = [verifier_fio, *[item["fio"] for item in measures if item["fio"]]]
+    names = [
+        verifier_fio,
+        *[item["fio"] for item in measures if item["fio"]],
+        *[item["checker_fio"] for item in measures if item.get("checker_fio")],
+    ]
     for fio in dict.fromkeys(name for name in names if name):
         try:
             found[fio] = _do_user(config, fio)

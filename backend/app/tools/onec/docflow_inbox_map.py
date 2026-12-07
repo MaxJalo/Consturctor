@@ -105,7 +105,7 @@ def map_inbox_row(row: dict[str, Any], *, fio: str) -> dict[str, Any]:
         "step": step,
         "task_name": name,
         "importance": str(row.get("importance") or "").strip(),
-        "kind": docflow_task_kind(step, name),
+        "kind": docflow_task_kind(step, name, str(row.get("description") or "")),
         "on_behalf_of": str(row.get("on_behalf_of") or "").strip(),
     }
 

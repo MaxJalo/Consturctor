@@ -451,6 +451,28 @@ def memo_open_tasks(number: str) -> list[dict[str, Any]]:
     return memo_tasks_index().get(_memo_number_key(number), [])
 
 
+def merge_target_tasks(*groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Одна задача из двух выборок ДО: пустые поля дополняются, executed не затирается."""
+    unique: dict[str, dict[str, Any]] = {}
+    for rows in groups:
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            key = str(row.get("id") or "").strip().casefold()
+            if not key:
+                continue
+            current = unique.get(key)
+            if current is None:
+                unique[key] = dict(row)
+                continue
+            for field, value in row.items():
+                if value in (None, "", False):
+                    continue
+                if current.get(field) in (None, "", False):
+                    current[field] = value
+    return list(unique.values())
+
+
 def tasks_for_target(
     config: DokConfig,
     target_id: str,
@@ -458,7 +480,11 @@ def tasks_for_target(
     *,
     timeout: float,
 ) -> list[dict[str, Any]]:
-    """Все задачи документа ДО (и исполненные): история маршрута служебной записки."""
+    """Задачи документа ДО: история маршрута и текущий открытый шаг.
+
+    withExecuted=true в этой базе отдаёт только исполненные задачи. Открытая
+    «Проверить исполнение» в такую выборку не попадает — её читаем отдельно.
+    """
     target_id = str(target_id or "").strip()
     if not target_id:
         return []
@@ -476,7 +502,13 @@ def tasks_for_target(
         "</dm:request>",
         timeout=timeout,
     )
-    return [row for row in parse_tasks(root) if row["target_id"].casefold() == target_id.casefold()]
+    executed = [row for row in parse_tasks(root) if row["target_id"].casefold() == target_id.casefold()]
+    try:
+        opened = open_tasks_for_target(config, target_id, target_type, timeout=timeout)
+    except (RuntimeError, ValueError, OSError) as exc:
+        logger.warning("open tasks for target %s failed: %s", target_id, str(exc)[:200])
+        opened = []
+    return merge_target_tasks(executed, opened)
 
 
 def invalidate_inbox_cache() -> None:

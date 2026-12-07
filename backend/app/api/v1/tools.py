@@ -433,11 +433,12 @@ async def invoke_named_tool(
 @router.get("/onec-artifacts/{file_id}")
 async def download_onec_artifact(
     file_id: str,
+    entity: str = "",
     auth: AuthContext = Depends(get_current_user),
 ) -> Response:
     _ = auth
     try:
-        artifact = load_artifact_file(file_id)
+        artifact = load_artifact_file(file_id, entity=entity)
     except ArtifactError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     safe_name = Path(artifact.filename).name.encode("ascii", "replace").decode("ascii")

@@ -37,6 +37,77 @@ from app.tools.onec.dok_soap import (
 logger = logging.getLogger(__name__)
 
 _OBJECT_ORDER = ["name", "objectID", "externalObject", "externalObjects"]
+# DMObject, затем DMDocument, затем DMInternalDocument. XDTO отклоняет обновление,
+# если regDate оказывается после responsible или regNumber.
+_INTERNAL_DOCUMENT_ORDER = _OBJECT_ORDER + [
+    "accessLevel",
+    "currency",
+    "comment",
+    "organization",
+    "performanceDate",
+    "regDate",
+    "activityMatter",
+    "responsible",
+    "regNumber",
+    "status",
+    "subdivision",
+    "sum",
+    "summary",
+    "title",
+    "additionalProperties",
+    "files",
+    "relations",
+    "organizationEnabled",
+    "activityMatterEnabled",
+    "accessLevelEnabled",
+    "filesEnabled",
+    "documentTypeEnabled",
+    "statusEnabled",
+    "statusChangeEnabled",
+    "signatures",
+    "enabledProperties",
+    "limitPropertiesAvailability",
+    "keyPropertiesValue",
+    "chronometrationSettings",
+    "projectsEnabled",
+    "project",
+    "statusRegistration",
+    "statusConsideration",
+    "statusApproval",
+    "statusConfirmation",
+    "statusSigning",
+    "statusPerformance",
+    "containsScannedOriginals",
+    "deletionMark",
+    "titleBlockedByTemplate",
+    "checkRelations",
+    "registrationAvailable",
+    "numberOfSheets",
+    "numberOfAnnexes",
+    "sheetsInAnnexes",
+    "numberOfCopies",
+    "contentAvailable",
+    "caseFilesCatalog",
+    "caseFileDossier",
+    "useCaseFiles",
+    "documentType",
+    "folder",
+    "author",
+    "signer",
+    "beginDate",
+    "endDate",
+    "openEnded",
+    "correspondent",
+    "contactPerson",
+    "prolongationProcedure",
+    "cashFlowRows",
+    "visas",
+    "resolutions",
+    "template",
+    "VAT",
+    "productRows",
+    "addressee",
+]
 _PROCESS_ORDER = _OBJECT_ORDER + [
     "author",
     "importance",
@@ -194,6 +265,39 @@ def _insert_ordered(node: ET.Element, child: ET.Element, order: list[str]) -> No
     node.append(child)
 
 
+def mark_exact_due(node: ET.Element) -> None:
+    """Вариант срока «Точный срок»: маршрут копирует дату в задачу исполнителя."""
+    option = node.find("m:dueDateSpecificationOption", NS)
+    if option is None:
+        option = ET.Element(_tag("dueDateSpecificationOption"))
+        _insert_ordered(node, option, _PARTICIPANT_ORDER)
+    name = option.find("m:name", NS)
+    if name is None:
+        name = ET.Element(_tag("name"))
+        option.insert(0, name)
+    name.text = "Точный срок"
+    object_id = option.find("m:objectID", NS)
+    if object_id is None:
+        object_id = ET.SubElement(option, _tag("objectID"))
+    ident = object_id.find("m:id", NS)
+    if ident is None:
+        ident = ET.Element(_tag("id"))
+        object_id.insert(0, ident)
+    ident.text = "ТочныйСрок"
+    presentation = object_id.find("m:presentation", NS)
+    if presentation is None:
+        presentation = ET.SubElement(object_id, _tag("presentation"))
+    presentation.text = "Точный срок"
+    kind = object_id.find("m:type", NS)
+    if kind is None:
+        kind = ET.SubElement(object_id, _tag("type"))
+    kind.text = "DMDueDateSpecificationOption"
+    for field in ("dueDateDays", "dueDateHours", "dueDateMinutes"):
+        found = node.find(f"m:{field}", NS)
+        if found is not None:
+            found.text = "0"
+
+
 def performance_participant(
     user: dict[str, str],
     *,
@@ -217,6 +321,9 @@ def performance_participant(
     personal_due = set_child(node, "personalDueDate", _PARTICIPANT_ORDER, due_text)
     if due:
         set_child(node, "dueDate", _PARTICIPANT_ORDER, due_text)
+        # Образец процесса часто «Относительный срок». Без «Точный срок» ДО не копирует
+        # дату в задачу, и у исполнителя в колонке «Срок» остаётся пустая дата 0001-01-01.
+        mark_exact_due(node)
     else:
         personal_due.set(_XSI_NIL, "true")
     set_child(node, "personalDescription", _PARTICIPANT_ORDER, note)
@@ -568,11 +675,17 @@ def fill_process(
     due: datetime | None,
     performers: list[dict[str, Any]],
     verifier: dict[str, str] | None = None,
+    author: dict[str, str] | None = None,
     performer_template: ET.Element | None = None,
     priority: str = "",
 ) -> ET.Element:
-    """Заполнить заготовку процесса полями формы. Сроки приходят уже со временем (parse_due)."""
+    """Заполнить заготовку процесса полями формы. Сроки приходят уже со временем (parse_due).
+
+    author подменяет автора, которого ДО поставил по сеансу: задача уходит от этого человека.
+    """
     order = PROCESS_FIELD_ORDER[process_type]
+    if author:
+        set_child(node, "author", order, user_element("author", author))
     if title:
         set_child(node, "name", order, title)
     set_child(node, "description", order, description)
@@ -711,11 +824,21 @@ def _insert_before(node: ET.Element, element: ET.Element, successor_name: str) -
     node.insert(list(node).index(successor), element)
 
 
-def _ensure_text(node: ET.Element, name: str, text: str, *, before: str) -> None:
+def _ensure_text(
+    node: ET.Element,
+    name: str,
+    text: str,
+    *,
+    before: str = "",
+    order: list[str] | None = None,
+) -> None:
     child = node.find(f"m:{name}", NS)
     if child is None:
         child = ET.Element(_tag(name))
-        _insert_before(node, child, before)
+        if order is not None:
+            _insert_ordered(node, child, order)
+        else:
+            _insert_before(node, child, before)
     child.attrib.pop(_XSI_NIL, None)
     child.text = text
 
@@ -797,12 +920,13 @@ def link_assignment_document(
 ) -> None:
     """Вкладка «Документооборот» поручения читает задачи по этой связи.
 
-    Повторный вызов для той же пары безопасен. Карточка с тем же GUID, что у
-    поручения, находится и без связи.
+    Повторный вызов для той же пары безопасен. Одинаковый идентификатор —
+    это общая карточка: типы разные (поручение ERP и внутренний документ),
+    без связи вкладка остаётся пустой.
     """
     owner = assignment_id.strip()
     linked = document_id.strip()
-    if not owner or not linked or owner.casefold() == linked.casefold():
+    if not owner or not linked:
         return
     execute_dm(
         config,
@@ -821,6 +945,26 @@ def link_assignment_document(
     )
 
 
+def _set_object_id(node: ET.Element, document_id: str) -> None:
+    """Задать идентификатор до DMCreateRequest: общий GUID с поручением ERP."""
+    wanted = document_id.strip()
+    if not wanted:
+        return
+    object_id = node.find("m:objectID", NS)
+    if object_id is None:
+        object_id = ET.Element(_tag("objectID"))
+        _insert_ordered(node, object_id, _INTERNAL_DOCUMENT_ORDER)
+    id_node = object_id.find("m:id", NS)
+    if id_node is None:
+        id_node = ET.Element(_tag("id"))
+        object_id.insert(0, id_node)
+    id_node.text = wanted
+    type_node = object_id.find("m:type", NS)
+    if type_node is None:
+        type_node = ET.SubElement(object_id, _tag("type"))
+    type_node.text = "DMInternalDocument"
+
+
 def create_internal_document(
     config: DokConfig,
     *,
@@ -828,8 +972,15 @@ def create_internal_document(
     summary: str,
     timeout: float,
     reg_number: str = "",
+    document_id: str = "",
+    assignment_id: str = "",
+    assignment_title: str = "",
 ) -> dict[str, str]:
-    """Карточка внутреннего документа, на которую можно стартовать «Исполнение»."""
+    """Карточка внутреннего документа, на которую можно стартовать «Исполнение».
+
+    «Связан с» (externalObject) эта база принимает только при создании. Позже
+    DMUpdateRequest поле не меняет — поэтому assignment_id пишем сразу сюда.
+    """
     root = execute_dm(
         config,
         '<dm:request xsi:type="dm:DMGetNewObjectRequest"><dm:type>DMInternalDocument</dm:type></dm:request>',
@@ -839,15 +990,25 @@ def create_internal_document(
     if node is None:
         raise RuntimeError("Документооборот не вернул заготовку внутреннего документа")
     heading = title.strip()[:150] or "Поручение"
-    _ensure_text(node, "name", heading, before="objectID")
-    _ensure_text(node, "summary", (summary or heading).strip()[:1000], before="organizationEnabled")
-    _ensure_text(node, "title", heading, before="organizationEnabled")
+    _ensure_text(node, "name", heading, order=_INTERNAL_DOCUMENT_ORDER)
+    _ensure_text(node, "summary", (summary or heading).strip()[:1000], order=_INTERNAL_DOCUMENT_ORDER)
+    _ensure_text(node, "title", heading, order=_INTERNAL_DOCUMENT_ORDER)
     number = reg_number.strip()
     if number:
-        _ensure_text(node, "regNumber", number, before="status")
+        _ensure_text(node, "regNumber", number, order=_INTERNAL_DOCUMENT_ORDER)
+    preset = document_id.strip()
+    if preset:
+        _set_object_id(node, preset)
+    owner = (assignment_id or preset).strip()
+    if owner:
+        _bind_external_assignment(node, owner, title=assignment_title or heading)
     kind = _preferred_internal_type(list_internal_document_types(config, timeout=timeout))
     if kind and node.find("m:documentType", NS) is None:
-        _insert_before(node, _ref_block("documentType", kind["name"], kind["id"], "DMInternalDocumentType"), "author")
+        _insert_ordered(
+            node,
+            _ref_block("documentType", kind["name"], kind["id"], "DMInternalDocumentType"),
+            _INTERNAL_DOCUMENT_ORDER,
+        )
     elif kind:
         _set_document_type_inplace(node, kind)
     if node.find("m:folder", NS) is None:
@@ -857,7 +1018,11 @@ def create_internal_document(
             None,
         )
         if folder:
-            _insert_before(node, _ref_block("folder", folder["name"], folder["id"], "DMInternalDocumentFolder"), "author")
+            _insert_ordered(
+                node,
+                _ref_block("folder", folder["name"], folder["id"], "DMInternalDocumentFolder"),
+                _INTERNAL_DOCUMENT_ORDER,
+            )
     created = execute_dm(
         config,
         '<dm:request xsi:type="dm:DMCreateRequest">'
@@ -872,9 +1037,111 @@ def create_internal_document(
     return {"id": doc_id, "type": xml_text(obj, "m:objectID/m:type") or "DMInternalDocument", "name": xml_text(obj, "m:name") or heading}
 
 
+def _internal_document(config: DokConfig, document_id: str, timeout: float) -> ET.Element:
+    root = execute_dm(
+        config,
+        '<dm:request xsi:type="dm:DMRetrieveRequest">'
+        "<dm:objectIds>"
+        f"<dm:id>{xml_escape(document_id.strip())}</dm:id>"
+        "<dm:type>DMInternalDocument</dm:type>"
+        "</dm:objectIds>"
+        "</dm:request>",
+        timeout=timeout,
+    )
+    node = root.find(".//m:objects", NS)
+    if node is None:
+        raise RuntimeError("Документооборот не вернул внутренний документ")
+    return node
+
+
+def _update_document(config: DokConfig, node: ET.Element, timeout: float) -> None:
+    execute_dm(
+        config,
+        '<dm:request xsi:type="dm:DMUpdateRequest">'
+        f"{_object_xml(node)}"
+        "</dm:request>",
+        timeout=timeout,
+    )
+
+
+def _bind_external_assignment(node: ET.Element, assignment_id: str, *, title: str = "") -> None:
+    """«Связан с» — карточка поручения. Без неё 1С открывает внутренний документ.
+
+    На этой базе поле сохраняется только в DMCreateRequest. DMUpdateRequest его
+    не меняет: retrieve после обновления показывает прежнее значение или связь
+    из DMAddObjectLink, а форма «Связан с» остаётся пустой.
+    """
+    owner = assignment_id.strip()
+    if not owner:
+        return
+    for existing in list(node.findall("m:externalObject", NS)):
+        node.remove(existing)
+    element = ET.Element(_tag("externalObject"))
+    element.set(XSI_TYPE, "ExternalObject")
+    name = ET.SubElement(element, _tag("name"))
+    heading = title.strip()
+    if heading:
+        name.text = heading[:150]
+    else:
+        name.set(_XSI_NIL, "true")
+    ET.SubElement(element, _tag("id")).text = owner
+    ET.SubElement(element, _tag("type")).text = _ASSIGNMENT_EXTERNAL_TYPE
+    _insert_ordered(node, element, _INTERNAL_DOCUMENT_ORDER)
+
+
+def _registration_stamp(when: str) -> str:
+    text = (when or "").strip().replace(" ", "T")
+    if len(text) >= 19 and text[4] == "-" and "T" in text[:19]:
+        return text[:19]
+    return ""
+
+
+def _registration_blank(value: str) -> bool:
+    text = value.strip()
+    return not text or text.startswith("0001")
+
+
+def rename_internal_document(
+    config: DokConfig,
+    document_id: str,
+    *,
+    title: str,
+    reg_number: str,
+    timeout: float,
+    assignment_id: str = "",
+    registered_at: str = "",
+) -> None:
+    """Подписывает карточку номером и датой регистрации.
+
+    «Связан с» здесь не пишем: DMUpdate его не сохраняет. Связь с поручением
+    задаётся при create_internal_document. Дата регистрации пустой не остаётся:
+    без неё вкладка «Документооборот» не находит карточку.
+    """
+    node = _internal_document(config, document_id, timeout)
+    heading = title.strip()[:150]
+    if heading:
+        _ensure_text(node, "name", heading, order=_INTERNAL_DOCUMENT_ORDER)
+        _ensure_text(node, "title", heading, order=_INTERNAL_DOCUMENT_ORDER)
+    number = reg_number.strip()
+    if number and xml_text(node, "m:regNumber").strip() != number:
+        _ensure_text(node, "regNumber", number, order=_INTERNAL_DOCUMENT_ORDER)
+    stamp = _registration_stamp(registered_at)
+    if stamp and _registration_blank(xml_text(node, "m:regDate")):
+        _ensure_text(node, "regDate", stamp, order=_INTERNAL_DOCUMENT_ORDER)
+    _update_document(config, node, timeout)
+
+
+def discard_internal_document(config: DokConfig, document_id: str, *, timeout: float) -> None:
+    """Карточка, под которую ERP не записала поручение, не должна оставаться в списке."""
+    node = _internal_document(config, document_id, timeout)
+    _ensure_text(node, "deletionMark", "true", before="titleBlockedByTemplate")
+    _update_document(config, node, timeout)
+
+
 __all__ = [
     "PROCESS_FIELD_ORDER",
     "create_internal_document",
+    "discard_internal_document",
     "fill_process",
     "find_internal_document",
     "link_assignment_document",
@@ -883,6 +1150,7 @@ __all__ = [
     "list_internal_document_types",
     "new_business_process",
     "process_target_missing",
+    "rename_internal_document",
     "parse_due",
     "response_object",
     "sample_performer",

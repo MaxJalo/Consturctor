@@ -139,6 +139,15 @@ def _task_view(row: dict[str, Any], *, source: str) -> dict[str, Any]:
     }
 
 
+def _history_target_id(rows: list[dict[str, Any]]) -> str:
+    """Предмет ДО из уже прочитанной истории. Пусто, если задач ещё нет."""
+    for item in rows:
+        found = _text(item.get("target_id"))
+        if _GUID_RE.match(found):
+            return found
+    return ""
+
+
 def _route_summary(tasks: list[dict[str, Any]]) -> dict[str, Any]:
     performers: list[str] = []
     for task in tasks:
@@ -326,6 +335,7 @@ def memo_card(args: dict[str, Any]) -> dict[str, Any]:
     number = _text(row.get("Number"))
     open_rows = memo_open_tasks(number)
     history = _docflow_history(open_rows, args) or open_rows
+    target_id = _history_target_id(history) or ref
     tasks = [_task_view(task, source="docflow") for task in history] + _erp_tasks(ref)
     tasks.sort(key=lambda task: task.get("begin") or "")
     status = _text(row.get("Статус"))
@@ -350,6 +360,8 @@ def memo_card(args: dict[str, Any]) -> dict[str, Any]:
             "fields": flat,
         },
         "tasks": tasks,
+        "target_id": target_id,
+        "target_type": "DMInternalDocument",
         "route": {
             **_route_summary(tasks),
             "total": len(tasks),

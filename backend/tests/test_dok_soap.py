@@ -22,8 +22,10 @@ from app.tools.onec.dok_soap import (
     load_config,
     normalize_person,
     object_id_value,
+    merge_target_tasks,
     parse_tasks,
     parse_users,
+    tasks_for_target,
     performer_value,
     slice_dump_for_user,
     soap_configured,
@@ -182,6 +184,55 @@ def test_parse_tasks_and_map_inbox_row() -> None:
     assert mapped["due_at"].startswith("2026-09-10")
     assert mapped["ref_key"] == "task-9"
     assert mapped["done"] is False
+
+
+def test_tasks_for_target_keeps_open_check_beside_executed_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    """withExecuted в этой базе не отдаёт открытый шаг. Маршрут должен показать и его."""
+    root = _soap(
+        '<dm:return xmlns:dm="http://www.1c.ru/dm">'
+        "<dm:items><dm:object>"
+        "<dm:name>Исполнить задачу №6</dm:name>"
+        "<dm:objectID><dm:id>exec-6</dm:id><dm:type>DMBusinessProcessTask</dm:type></dm:objectID>"
+        "<dm:executed>true</dm:executed>"
+        "<dm:businessProcessStep>Исполнить</dm:businessProcessStep>"
+        "<dm:target><dm:name>Протокол</dm:name>"
+        "<dm:objectID><dm:id>doc-047</dm:id><dm:type>DMInternalDocument</dm:type></dm:objectID></dm:target>"
+        "</dm:object></dm:items>"
+        "</dm:return>"
+    )
+    monkeypatch.setattr("app.tools.onec.dok_soap.execute_dm", lambda *_args, **_kwargs: root)
+    monkeypatch.setattr(
+        "app.tools.onec.dok_soap.open_tasks_for_target",
+        lambda *_args, **_kwargs: [
+            {
+                "id": "check-6",
+                "name": "Проверить: Задача №6",
+                "step": "Проверить исполнение",
+                "executed": False,
+                "target_id": "doc-047",
+            }
+        ],
+    )
+    config = DokConfig("host", 81, "user", "secret", 5, "/doc")
+    rows = tasks_for_target(config, "doc-047", "DMInternalDocument", timeout=5)
+    assert [row["id"] for row in rows] == ["exec-6", "check-6"]
+    assert rows[1]["step"] == "Проверить исполнение"
+
+
+def test_merge_target_tasks_does_not_clear_executed() -> None:
+    merged = merge_target_tasks(
+        [{"id": "exec-6", "executed": True, "step": "Исполнить", "end": "2026-12-04T16:31:13"}],
+        [{"id": "exec-6", "executed": False, "step": "", "comment": "уточнение"}],
+    )
+    assert merged == [
+        {
+            "id": "exec-6",
+            "executed": True,
+            "step": "Исполнить",
+            "end": "2026-12-04T16:31:13",
+            "comment": "уточнение",
+        }
+    ]
 
 
 def test_completion_date_comes_from_execution_history() -> None:

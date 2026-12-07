@@ -207,6 +207,47 @@ def test_assignments_write_create_notifies(monkeypatch) -> None:
     }
 
 
+def test_assignments_write_create_uses_shared_document(monkeypatch) -> None:
+    shared = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
+    posted: dict = {}
+
+    def post(args):
+        posted["body"] = args["body"]
+        return {
+            "data": {"Number": "АСТ00-00008", "Ref_Key": shared, "Date": "2026-12-02T11:40:00"},
+            "erp_document_id": shared,
+        }
+
+    monkeypatch.setattr(ea, "_odata_post", post)
+    monkeypatch.setattr(ea, "resolve_user", lambda name: {"ref_key": ACTOR_KEY, "fio": name})
+    monkeypatch.setattr(
+        "app.services.assignment_task_dispatch.share_assignment_document",
+        lambda body, *, actor_fio, args: shared,
+    )
+    settled: dict = {}
+
+    def settle(document_id, **kwargs):
+        settled["id"] = document_id
+        settled.update(kwargs)
+
+    monkeypatch.setattr("app.services.assignment_task_dispatch.settle_shared_assignment_document", settle)
+    monkeypatch.setattr("app.services.assignment_notifications.notify_assignment_created", lambda *args, **kwargs: [])
+    ea.handle_assignments_write(
+        {
+            "action": "create",
+            "topic": "Справка",
+            "customer": ACTOR,
+            "lines": [{"text": "Собрать", "executor": EXECUTOR}],
+        },
+        actor_user_id="ilch",
+        actor_fio=ACTOR,
+    )
+    assert posted["body"]["Ref_Key"] == shared
+    assert settled["actual_ref"] == shared
+    assert settled["number"] == "АСТ00-00008"
+    assert settled["when"] == "2026-12-02T11:40:00"
+
+
 def test_pending_keeps_every_assignment_notice() -> None:
     first = SimpleNamespace(id="1", title=NOTICE_TITLE)
     second = SimpleNamespace(id="2", title=NOTICE_TITLE)

@@ -1182,6 +1182,17 @@ def _session_catalog_ref_key(
     return str(args.get("session_customer_key") or args.get("session_onec_ref") or "").strip()
 
 
+def _checker_key(raw: dict[str, Any]) -> str:
+    """Проверяющий строки: ссылка или ФИО. Пустая ссылка 1С — поля нет."""
+    key = str(raw.get("checker_key") or raw.get("Проверяющий_Key") or "").strip()
+    named = str(raw.get("checker") or "").strip()
+    if key and not _empty_guid(key):
+        return key
+    if named:
+        return resolve_user(named)["ref_key"]
+    return ""
+
+
 def build_create_body(
     args: dict[str, Any],
     *,
@@ -1225,6 +1236,9 @@ def build_create_body(
                     line["СрокИсполнения"] = _odata_datetime(parsed)
             if executor_key:
                 line["ОтветственноеЛицо_Key"] = executor_key
+            checker_key = _checker_key(raw)
+            if checker_key:
+                line["Проверяющий_Key"] = checker_key
             lines.append(line)
     if not lines:
         lines = [{"LineNumber": "1", "Мероприятие": topic, "Приоритет": ""}]
@@ -1272,6 +1286,11 @@ def build_update_body(args: dict[str, Any]) -> dict[str, Any]:
         parsed = _parse_day(due)
         if parsed is not None:
             body["СрокПолногоУстраненияНарушений"] = _odata_datetime(parsed)
+    report = str(args.get("final_report_date") or args.get("ДатаИтоговогоДоклада") or "").strip()
+    if report:
+        parsed_report = _parse_day(report)
+        if parsed_report is not None:
+            body["ДатаИтоговогоДоклада"] = _odata_datetime(parsed_report)
     topic = str(args.get("topic") or args.get("ОЧем") or "").strip()
     if topic:
         body["ОЧем"] = topic
@@ -1297,6 +1316,9 @@ def build_update_body(args: dict[str, Any]) -> dict[str, Any]:
                     line["СрокИсполнения"] = _odata_datetime(parsed)
             if executor_key:
                 line["ОтветственноеЛицо_Key"] = executor_key
+            checker_key = _checker_key(raw)
+            if checker_key:
+                line["Проверяющий_Key"] = checker_key
             rebuilt.append(line)
         body["Поручения"] = rebuilt
     if not body:
@@ -1304,8 +1326,27 @@ def build_update_body(args: dict[str, Any]) -> dict[str, Any]:
     return body
 
 
+def raised_full_due(current: str, line_dues: list[str]) -> str:
+    """Срок поручения — самая поздняя дата мероприятия, если перенос уводит её дальше текущей.
+
+    Пустая строка значит, что «срок полного устранения нарушений» не меняется:
+    новый максимум не позже уже записанного срока.
+    """
+    latest = max((day for day in line_dues if day), default="")
+    header = (current or "")[:10]
+    if header.startswith("0001"):
+        header = ""
+    if latest and (not header or latest > header):
+        return latest
+    return ""
+
+
 def build_line_due_args(document: dict[str, Any], *, line_no: str, due: str) -> dict[str, Any]:
-    """Тело update_due: срок одной строки поручения, остальные строки как в карточке."""
+    """Тело update_due: срок строки и, если он стал самым поздним, оба срока шапки.
+
+    Вместе со «сроком полного устранения нарушений» сдвигается «дата итогового
+    доклада»: доклад не может остаться раньше нового срока поручения.
+    """
     ref_key = str(document.get("Ref_Key") or "").strip()
     day = assignment_due_day(due)
     marker = str(line_no or "").strip()
@@ -1331,6 +1372,9 @@ def build_line_due_args(document: dict[str, Any], *, line_no: str, due: str) -> 
         executor_key = str(raw.get("ОтветственноеЛицо_Key") or "").strip()
         if executor_key and not _empty_guid(executor_key):
             item["executor_key"] = executor_key
+        checker_key = str(raw.get("Проверяющий_Key") or "").strip()
+        if checker_key and not _empty_guid(checker_key):
+            item["checker_key"] = checker_key
         lines.append(item)
     if not matched:
         raise AssignmentError(f"В поручении нет строки {marker}")
@@ -1339,6 +1383,15 @@ def build_line_due_args(document: dict[str, Any], *, line_no: str, due: str) -> 
         args["lines"] = lines
     if marker in {"", "header"} or len(lines) <= 1:
         args["due"] = day
+    else:
+        raised = raised_full_due(
+            _due_prefix(document.get("СрокПолногоУстраненияНарушений")),
+            [str(item.get("due") or "") for item in lines],
+        )
+        if raised:
+            args["due"] = raised
+    if args.get("due"):
+        args["final_report_date"] = args["due"]
     if not args.get("lines") and "due" not in args:
         raise AssignmentError("В поручении нечего обновлять")
     return args
@@ -1405,6 +1458,63 @@ def _paint_measure(row: dict[str, Any], change: dict[str, Any], checker: str) ->
     return dirty
 
 
+def bind_measure_processes(ref_key: str, bindings: list[dict[str, str]]) -> int:
+    """Пишет ПроцессID запущенного «Исполнения» в строку мероприятия.
+
+    Форма поручения показывает задачи только по этому полю. Пустой ПроцессID
+    оставляет вкладку «Документооборот» пустой, хотя процесс уже запущен.
+    """
+    ref_key = str(ref_key or "").strip()
+    wanted = [
+        item
+        for item in bindings
+        if _looks_like_guid(str(item.get("process_id") or "").strip())
+    ]
+    if not _looks_like_guid(ref_key) or not wanted:
+        return 0
+    head = _odata_get(
+        {
+            "entity": ASSIGNMENT_ENTITY,
+            "ref_key": ref_key,
+            "top": 1,
+            "select": "Ref_Key,ОЧем,Основание",
+        }
+    )
+    cards = [row for row in (head.get("value") or []) if isinstance(row, dict)]
+    if not cards:
+        return 0
+    topic = " ".join(str(cards[0].get(name) or "") for name in ("ОЧем", "Основание"))
+    if is_probe_topic(topic):
+        return 0
+    _, lines = _fetch_lines_for_document(ref_key)
+    if not lines:
+        return 0
+    by_line = {str(item.get("line") or "").strip(): item for item in wanted if str(item.get("line") or "").strip()}
+    by_text = {
+        " ".join(str(item.get("text") or "").split()): item
+        for item in wanted
+        if " ".join(str(item.get("text") or "").split())
+    }
+    payload: list[dict[str, Any]] = []
+    changed = 0
+    for raw in lines:
+        row = _measure_payload(raw)
+        binding = by_line.get(str(raw.get("LineNumber") or "").strip())
+        if binding is None:
+            binding = by_text.get(" ".join(str(raw.get("Мероприятие") or "").split()))
+        process_id = str((binding or {}).get("process_id") or "").strip()
+        if binding is not None and process_id and str(row.get("ПроцессID") or "").strip() != process_id:
+            row["ПроцессID"] = process_id
+            if row.get("Отправлена") is not True:
+                row["Отправлена"] = True
+            changed += 1
+        payload.append(row)
+    if not changed:
+        return 0
+    _odata_patch({"entity": ASSIGNMENT_ENTITY, "ref_key": ref_key, "body": {"Поручения": payload}})
+    return changed
+
+
 def apply_measure_flags(ref_key: str, changes: list[dict[str, Any]]) -> int:
     """Пишет в мероприятие поручения Отправлена / Выполнена / Подтверждена.
 
@@ -1446,6 +1556,18 @@ def apply_measure_flags(ref_key: str, changes: list[dict[str, Any]]) -> int:
         return 0
     _odata_patch({"entity": ASSIGNMENT_ENTITY, "ref_key": ref_key, "body": {"Поручения": payload}})
     return changed
+
+
+def line_no_for_process(ref_key: str, process_id: str) -> str:
+    """Номер мероприятия, в которое записан этот процесс «Исполнение»."""
+    process_id = str(process_id or "").strip()
+    if not _looks_like_guid(ref_key) or not _looks_like_guid(process_id):
+        return ""
+    _, lines = _fetch_lines_for_document(ref_key)
+    for raw in lines:
+        if str(raw.get("ПроцессID") or "").strip().casefold() == process_id.casefold():
+            return str(raw.get("LineNumber") or "").strip()
+    return ""
 
 
 def shift_assignment_line_due(*, ref_key: str, line_no: str, due: str) -> dict[str, Any]:
@@ -1501,13 +1623,33 @@ def handle_assignments_write(
             actor_fio=actor_fio,
             actor_onec_ref=actor_onec_ref,
         )
-        result = _odata_post({"entity": ASSIGNMENT_ENTITY, "body": body})
-        data = result.get("data") if isinstance(result.get("data"), dict) else {}
-        number = str(data.get("Number") or result.get("number") or "")
-        document_key = str(data.get("Ref_Key") or result.get("erp_document_id") or "")
         from app.services.assignment_task_dispatch import (
             dispatch_assignment_tasks,
             release_assignment_task_cache,
+            release_shared_assignment_document,
+            settle_shared_assignment_document,
+            share_assignment_document,
+        )
+
+        shared = share_assignment_document(body, actor_fio=actor_fio, args=args)
+        if shared:
+            body["Ref_Key"] = shared
+        try:
+            result = _odata_post({"entity": ASSIGNMENT_ENTITY, "body": body})
+        except Exception:
+            release_shared_assignment_document(shared, actor_fio=actor_fio, args=args)
+            raise
+        data = result.get("data") if isinstance(result.get("data"), dict) else {}
+        number = str(data.get("Number") or result.get("number") or "")
+        document_key = str(data.get("Ref_Key") or result.get("erp_document_id") or "")
+        settle_shared_assignment_document(
+            shared,
+            actual_ref=document_key,
+            number=number,
+            topic=str(body.get("ОЧем") or ""),
+            when=str(data.get("Date") or body.get("Date") or ""),
+            actor_fio=actor_fio,
+            args=args,
         )
 
         dispatched = dispatch_assignment_tasks(

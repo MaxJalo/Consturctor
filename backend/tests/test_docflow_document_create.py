@@ -227,6 +227,10 @@ def test_create_attaches_files(fake: FakeClient) -> None:
     assert real_file["Description"] == "счёт"
     assert real_file["Расширение"] == "pdf"
     assert real_file["ТипХраненияФайла"] == "ВИнформационнойБазе"
+    assert real_file["Редактирует_Key"] == dc.EMPTY_GUID
+    assert real_file["СтатусИзвлеченияТекста"] == "НеИзвлечен"
+    stored = next(row for row in fake.stored.values() if row.get("Description") == "счёт")
+    assert stored["ФайлХранилище_Base64Data"] == real_file["ФайлХранилище_Base64Data"]
     assert "Файлов прикреплено: 1" in result["summary"]
 
 
@@ -399,6 +403,29 @@ def test_read_document_resolves_names_and_keys(fake: FakeClient) -> None:
     assert result["keys"]["Организация_Key"] == ORG
     assert result["values"]["ТемаСлужебнойЗаписки"] == "Старая тема"
     assert result["values"]["Направление"] == "КоммерческийДиректор"
+
+
+def test_read_incentive_comes_from_docflow_not_odata(monkeypatch: pytest.MonkeyPatch) -> None:
+    def card(args: dict[str, Any]) -> dict[str, Any]:
+        assert args["ref_key"] == CREATED
+        return {
+            "order": {
+                "number": "00-1",
+                "date": "2026-11-30T00:00:00",
+                "title": "За неисполнение поставленной задачи №2",
+                "employee": "Уставицкий Андрей Алексеевич",
+                "percent": 10,
+                "salary_period": "ноябрь 2026",
+                "task": "Задача №2",
+                "status": "На согласовании",
+            }
+        }
+
+    monkeypatch.setattr("app.services.docflow_incentive_orders.incentive_order_card", card)
+    result = dc.handle_docflow_document_create({"action": "read", "kind": "incentive", "ref_key": CREATED})
+    assert result["values"]["employee"] == "Уставицкий Андрей Алексеевич"
+    assert result["values"]["percent"] == "10"
+    assert result["editable"] is False
 
 
 def test_update_patches_only_changed_fields(fake: FakeClient) -> None:
@@ -634,6 +661,7 @@ def test_assignment_create_notifies_participants(fake: FakeClient, monkeypatch: 
                     {
                         "Мероприятие": "Собрать цифры",
                         "ОтветственноеЛицо_Key": executor,
+                        "Проверяющий_Key": "66666666-6666-6666-6666-666666666666",
                         "СрокИсполнения": "2026-04-01",
                     }
                 ]
@@ -647,8 +675,88 @@ def test_assignment_create_notifies_participants(fake: FakeClient, monkeypatch: 
     assert seen["actor_fio"] == "Жалыбин Максим Дмитриевич"
     assert seen["body"]["Руководитель_Key"] == USER
     assert seen["body"]["Поручения"][0]["ОтветственноеЛицо_Key"] == executor
+    assert seen["body"]["Поручения"][0]["Проверяющий_Key"] == "66666666-6666-6666-6666-666666666666"
     assert seen["body"]["Поручения"][0]["Мероприятие"] == "Собрать цифры"
     assert seen["number"]
+
+
+def test_assignment_create_writes_the_document_id(fake: FakeClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    shared = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
+    monkeypatch.setattr(dc, "ensure_probe", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "app.services.assignment_task_dispatch.share_assignment_document",
+        lambda body, *, actor_fio, args: shared,
+    )
+    settled: dict = {}
+
+    def settle(document_id, **kwargs):
+        settled["id"] = document_id
+        settled.update(kwargs)
+
+    monkeypatch.setattr("app.services.assignment_task_dispatch.settle_shared_assignment_document", settle)
+    monkeypatch.setattr("app.services.assignment_notifications.notify_assignment_created", lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        "app.services.assignment_task_dispatch.dispatch_assignment_tasks",
+        lambda *args, **kwargs: {"sent": [], "failed": [], "summary": "", "execution": []},
+    )
+
+    def post(entity: str, body: dict[str, Any]) -> dict[str, Any]:
+        fake.posted.append(body)
+        key = str(body.get("Ref_Key") or CREATED)
+        row = {**body, "Ref_Key": key, "Number": body.get("Number") or "АСТ00-00001"}
+        return row
+
+    monkeypatch.setattr(fake, "post", post)
+    result = dc.create_document(
+        "assignment",
+        {
+            "password": "secret",
+            "values": {
+                "Организация_Key": ORG,
+                "ОЧем": "Подготовить справку",
+                "СрокПолногоУстраненияНарушений": "2026-04-01",
+            },
+        },
+        actor_fio="Жалыбин Максим Дмитриевич",
+    )
+    assert fake.posted[-1]["Ref_Key"] == shared
+    assert result["ref_key"] == shared
+    assert settled["id"] == shared
+    assert settled["actual_ref"] == shared
+    assert settled["number"].startswith("АСТ00-")
+
+
+def test_assignment_create_drops_the_document_when_erp_rejects(
+    fake: FakeClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
+    monkeypatch.setattr(dc, "ensure_probe", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "app.services.assignment_task_dispatch.share_assignment_document",
+        lambda body, *, actor_fio, args: shared,
+    )
+    released: list[str] = []
+    monkeypatch.setattr(
+        "app.services.assignment_task_dispatch.release_shared_assignment_document",
+        lambda document_id, **kwargs: released.append(document_id),
+    )
+    def reject(client, kind, body):
+        raise dc.DocumentCreateError("занят")
+
+    monkeypatch.setattr(dc, "_post_document", reject)
+    with pytest.raises(dc.DocumentCreateError):
+        dc.create_document(
+            "assignment",
+            {
+                "values": {
+                    "Организация_Key": ORG,
+                    "ОЧем": "Подготовить справку",
+                    "СрокПолногоУстраненияНарушений": "2026-04-01",
+                }
+            },
+            actor_fio="Жалыбин Максим Дмитриевич",
+        )
+    assert released == [shared]
 
 
 def test_assignment_gets_default_event_row(fake: FakeClient) -> None:

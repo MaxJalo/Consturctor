@@ -419,6 +419,13 @@ KINDS: dict[str, dict[str, Any]] = {
                 "columns": [
                     {"key": "Мероприятие", "label": "Мероприятие", "type": "text", "required": True},
                     {"key": "ОтветственноеЛицо_Key", "label": "Исполнитель", "type": "ref", "catalog": USERS, "hint": "Выберите исполнителя"},
+                    {
+                        "key": "Проверяющий_Key",
+                        "label": "Проверяющий",
+                        "type": "ref",
+                        "catalog": USERS,
+                        "hint": "От чьего имени уйдёт задача",
+                    },
                     {"key": "СрокИсполнения", "label": "Срок", "type": "date"},
                     {"key": "Приоритет", "label": "Приоритет", "type": "enum", "options": _enum(
                         ("Критический", "Критический"),
@@ -1592,6 +1599,22 @@ def _post_file(
         client.patch(entity, file_key, {"Редактирует_Key": EMPTY_GUID})
     except Exception:  # noqa: BLE001
         pass
+    binary = str(body.get("ФайлХранилище_Base64Data") or "")
+    if binary:
+        try:
+            # Вид хранения на создании ещё «в томах», и 1С не сохраняет байты.
+            # Повторная запись, когда вид уже «в базе», кладёт содержимое — файл открывается.
+            client.patch(
+                entity,
+                file_key,
+                {
+                    "ТипХраненияФайла": "ВИнформационнойБазе",
+                    "ФайлХранилище_Type": str(body.get("ФайлХранилище_Type") or "application/octet-stream"),
+                    "ФайлХранилище_Base64Data": binary,
+                },
+            )
+        except Exception:  # noqa: BLE001
+            pass
     return file_key
 
 
@@ -1811,8 +1834,29 @@ def create_document(
             basis=_basis_arg(args.get("basis")),
             post=post,
         )
-        data = _post_document(client, kind, body)
-        created = {"ref_key": str(data.get("Ref_Key") or ""), "number": str(data.get("Number") or data.get("Code") or ""), "body": body}
+        shared = ""
+        if kind_id == "assignment":
+            from app.services.assignment_task_dispatch import (
+                release_shared_assignment_document,
+                share_assignment_document,
+            )
+
+            shared = share_assignment_document(body, actor_fio=actor_fio, args=args)
+            if shared:
+                body["Ref_Key"] = shared
+        try:
+            data = _post_document(client, kind, body)
+        except Exception:
+            if shared:
+                release_shared_assignment_document(shared, actor_fio=actor_fio, args=args)
+            raise
+        created = {
+            "ref_key": str(data.get("Ref_Key") or ""),
+            "number": str(data.get("Number") or data.get("Code") or ""),
+            "body": body,
+            "shared_document": shared,
+            "date": str(data.get("Date") or body.get("Date") or ""),
+        }
     ref_key = created["ref_key"]
     number = created["number"]
     title = kind["title"]
@@ -1828,8 +1872,18 @@ def create_document(
         from app.services.assignment_task_dispatch import (
             dispatch_assignment_tasks,
             release_assignment_task_cache,
+            settle_shared_assignment_document,
         )
 
+        settle_shared_assignment_document(
+            str(created.get("shared_document") or ""),
+            actual_ref=ref_key,
+            number=number,
+            topic=str(written.get("ОЧем") or ""),
+            when=str(created.get("date") or ""),
+            actor_fio=actor_fio,
+            args=args,
+        )
         dispatched = dispatch_assignment_tasks(
             written,
             ref_key=ref_key,

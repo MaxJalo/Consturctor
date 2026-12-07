@@ -415,6 +415,9 @@ def list_docflow_tasks(
     if warning and not tasks:
         raise DocflowError(warning)
     if tasks:
+        from app.tools.onec.docflow_check_context import enrich_check_tasks
+
+        tasks = enrich_check_tasks(tasks, auth_args=auth_args)
         set_cached_tasks(key, tasks)
     return _cap_docflow_tasks(tasks, requested)
 
@@ -515,6 +518,19 @@ def handle_docflow_tasks(
             auth_args=auth_args,
         )
         if tasks:
+            set_cached_tasks(key, tasks)
+    if tasks and not closed_only:
+        from app.tools.onec.docflow_check_context import enrich_check_tasks
+
+        if any(
+            not row.get("done")
+            and str(row.get("kind") or "") == "check"
+            and row.get("target_id")
+            and not row.get("check_context")
+            for row in tasks
+            if isinstance(row, dict)
+        ):
+            tasks = enrich_check_tasks(tasks, auth_args=auth_args)
             set_cached_tasks(key, tasks)
     tasks = _cap_docflow_tasks(tasks, requested)
     summary = (
