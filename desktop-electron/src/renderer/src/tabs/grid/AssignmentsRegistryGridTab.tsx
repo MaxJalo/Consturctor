@@ -895,6 +895,7 @@ export function AssignmentsRegistryGridTab({
           </div>
         ),
         main: (
+          <div className="registry-board registry-widget-fill">
           <div className="wp-card registry-table-card registry-widget-fill">
             {(org === 'npo' ? error : book.error) ? (
               <p className="registry-table-error">{org === 'npo' ? error : book.error}</p>
@@ -962,17 +963,18 @@ export function AssignmentsRegistryGridTab({
               />
             )}
           </div>
-        ),
-        side: (
-          <div className="wp-card registry-side-card registry-widget-fill">
-            <AssignmentsRegistryDetailPanel
-              user={user}
-              row={selectedRow}
-              linesLoading={detailLinesLoading}
-              onClose={() => pickRow(null)}
-              onOpenForm={selectedRow ? () => openAssignmentForm(selectedRow) : undefined}
-              check={selectedRow ? closureByNumber.get(selectedRow.number) : undefined}
-            />
+          {selectedRow ? (
+            <div className="wp-card registry-side-card registry-widget-fill">
+              <AssignmentsRegistryDetailPanel
+                user={user}
+                row={selectedRow}
+                linesLoading={detailLinesLoading}
+                onClose={() => pickRow(null)}
+                onOpenForm={() => openAssignmentForm(selectedRow)}
+                check={closureByNumber.get(selectedRow.number)}
+              />
+            </div>
+          ) : null}
           </div>
         )
       }}

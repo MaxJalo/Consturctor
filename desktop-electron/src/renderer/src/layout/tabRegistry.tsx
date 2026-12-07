@@ -7,6 +7,7 @@ import {
 } from '../workplace/specV04Components'
 import { CreateTaskHeaderButton } from './CreateTaskHeaderButton'
 import { DocflowRefreshButton } from './DocflowRefreshButton'
+import { TasksRefreshButton } from './TasksRefreshButton'
 import { KpiExportReportButton } from './KpiExportReportButton'
 
 export type WorkplaceTabKey =
@@ -65,7 +66,12 @@ export const TAB_REGISTRY: Record<WorkplaceTabKey, TabRegistryEntry> = {
   tasks: {
     title: PAGE_LABELS.tasks,
     subtitle: 'Единый центр управления задачами сотрудника',
-    headerActions: <CreateTaskHeaderButton />
+    headerActions: (
+      <>
+        <TasksRefreshButton />
+        <CreateTaskHeaderButton />
+      </>
+    )
   },
   projects: {
     title: PAGE_LABELS.projects,

@@ -12,7 +12,6 @@
     "src/renderer/src/pages/AgentRunPage.tsx": 1,
     "src/renderer/src/pages/KpiPage.tsx": 1,
     "src/renderer/src/pages/LoginPage.tsx": 2,
-    "src/renderer/src/pages/MessengerPage.tsx": 1,
     "src/renderer/src/store/runs.tsx": 2,
     "src/renderer/src/tabs/grid/AssignmentDocflowTasks.tsx": 1,
     "src/renderer/src/tabs/grid/DocflowCreateDialog.tsx": 1,

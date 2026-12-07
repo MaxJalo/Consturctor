@@ -751,8 +751,10 @@
   color: #102033;
   cursor: pointer;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.tc-combo-list.is-capped li {
+  white-space: normal;
 }
 
 .tc-combo-list li.is-active {

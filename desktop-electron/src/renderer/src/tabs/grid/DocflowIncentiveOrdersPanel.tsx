@@ -19,6 +19,8 @@ import {
 } from '../../workplace/fetchDocflowIncentiveOrders'
 import { formatAmount } from '../../workplace/fetchDocflowPaymentRequests'
 import type { DocflowKindId } from '../../workplace/docflowDocumentCreate'
+import { DocflowCardTabs } from '../../pages/TaskStagePanel'
+import { DocflowCardFrame } from './DocflowCardFrame'
 import { DocflowOpenFormBar } from './DocflowOpenFormBar'
 import { DocflowSearch, SortTh, useDocflowTable } from './docflowTableTools'
 
@@ -132,7 +134,7 @@ function Fact({ label, value }: { label: string; value: string }): React.JSX.Ele
   )
 }
 
-function IncentiveOrderCardView({ row }: { row: IncentiveOrderRow }): React.JSX.Element {
+function IncentiveOrderCardView({ row, user }: { row: IncentiveOrderRow; user: UserProfile }): React.JSX.Element {
   return (
     <>
       <header className="docflow-detail-head">
@@ -143,6 +145,13 @@ function IncentiveOrderCardView({ row }: { row: IncentiveOrderRow }): React.JSX.
         <StatusPill row={row} />
       </header>
       {row.title ? <p className="docflow-side-subject">{row.title}</p> : null}
+      <DocflowCardTabs
+        user={user}
+        targetId={row.id}
+        targetType="DMInternalDocument"
+        title={row.number ? `Приказ ${row.number}` : row.title}
+        cardLabel="Приказ"
+      >
       <div className="docflow-side-scroll">
         <section className="docflow-card-block">
           <h4>Мера</h4>
@@ -206,6 +215,7 @@ function IncentiveOrderCardView({ row }: { row: IncentiveOrderRow }): React.JSX.
           </section>
         ) : null}
       </div>
+      </DocflowCardTabs>
     </>
   )
 }
@@ -356,6 +366,14 @@ export function DocflowIncentiveOrdersPanel({
       })
   }
 
+  const closeCard = (): void => {
+    cardForRef.current = ''
+    setSelectedId('')
+    setCard(null)
+    setCardError('')
+    setCardLoading(false)
+  }
+
   const resetFilters = (): void => {
     setEmployee('')
     setEmployeeDepartment('')
@@ -478,12 +496,13 @@ export function DocflowIncentiveOrdersPanel({
                     key={row.id}
                     className={`docflow-row${selectedId === row.id ? ' is-selected' : ''}`}
                     tabIndex={0}
-                    onClick={() => openCard(row)}
+                    onClick={() => (selectedId === row.id ? closeCard() : openCard(row))}
                     onDoubleClick={() => onOpenDocument?.('incentive', row.id)}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault()
-                        openCard(row)
+                        if (selectedId === row.id) closeCard()
+                        else openCard(row)
                       }
                     }}
                   >
@@ -513,28 +532,26 @@ export function DocflowIncentiveOrdersPanel({
           ) : null}
         </div>
       </div>
-      <aside className="docflow-side wp-card" aria-label="Карточка приказа о мерах материального стимулирования">
-        {selected ? (
+      {selected ? (
+        <DocflowCardFrame label="Карточка приказа о мерах материального стимулирования" onClose={closeCard}>
           <DocflowOpenFormBar
             refKey={selected.id}
             onOpen={onOpenDocument && (() => onOpenDocument('incentive', selected.id))}
           />
-        ) : null}
-        {!selected ? (
-          <p className="docflow-status">Выберите приказ, чтобы увидеть карточку</p>
-        ) : cardLoading ? (
-          <p className="docflow-status">Загружаем приказ № {selected.number}…</p>
-        ) : cardError ? (
-          <p className="docflow-status docflow-status-error">
-            {cardError}
-            <button type="button" className="docflow-retry" onClick={() => openCard(selected)}>
-              Повторить
-            </button>
-          </p>
-        ) : card ? (
-          <IncentiveOrderCardView row={card} />
-        ) : null}
-      </aside>
+          {cardLoading ? (
+            <p className="docflow-status">Загружаем приказ № {selected.number}…</p>
+          ) : cardError ? (
+            <p className="docflow-status docflow-status-error">
+              {cardError}
+              <button type="button" className="docflow-retry" onClick={() => openCard(selected)}>
+                Повторить
+              </button>
+            </p>
+          ) : card ? (
+            <IncentiveOrderCardView row={card} user={user} />
+          ) : null}
+        </DocflowCardFrame>
+      ) : null}
     </div>
   )
 }

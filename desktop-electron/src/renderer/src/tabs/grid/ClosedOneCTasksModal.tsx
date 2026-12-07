@@ -8,6 +8,7 @@ import { loadClosedOneCTasks } from '../../workplace/fetchClosedOneCTasks'
 import { formatSurnameInitials } from '../../workplace/tileFilters'
 import { DOCFLOW_KIND_LABEL, DOCFLOW_KIND_TONE, docflowTaskKind } from '../../workplace/docflowTaskKind'
 import { rowMatchesWords } from './docflowTableTools'
+import { TaskStatementText, taskTableStatementLine } from './taskStatementView'
 
 function cell(value: string | undefined): string {
   return (value || '').trim() || '—'
@@ -77,7 +78,7 @@ export function ClosedOneCTasksModal({
     if (!query.trim()) return rows
     return rows.filter((row) =>
       rowMatchesWords(
-        [row.title, row.source, row.process, row.author, row.performer, row.deadline, row.status]
+        [taskTableStatementLine(row), row.title, row.documentTitle, row.source, row.process, row.author, row.performer, row.deadline, row.status]
           .filter(Boolean)
           .join(' '),
         query
@@ -163,11 +164,18 @@ export function ClosedOneCTasksModal({
                 </tr>
               ) : null}
               {visible.map((row) => {
-                const kind = row.sourceKind === 'docflow' ? row.docflowKind ?? docflowTaskKind(row.step, row.taskName) : null
+                const kind = row.sourceKind === 'docflow' ? docflowTaskKind(row.step, row.taskName, row.docflowKind, row.title) : null
                 return (
                   <tr key={row.id}>
                     <td>
-                      <strong>{row.title}</strong>
+                      <strong>
+                        <TaskStatementText
+                          title={row.title}
+                          documentTitle={row.documentTitle}
+                          statement={row.statement}
+                          taskName={row.taskName}
+                        />
+                      </strong>
                     </td>
                     <td>
                       {kind ? <SpecPill tone={DOCFLOW_KIND_TONE[kind]}>{DOCFLOW_KIND_LABEL[kind]}</SpecPill> : '—'}

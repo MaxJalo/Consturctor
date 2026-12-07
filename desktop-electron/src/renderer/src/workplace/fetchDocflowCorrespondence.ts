@@ -542,6 +542,92 @@ export function loadDocflowOrdersSession(user: UserProfile | null): Promise<{ ro
   return load
 }
 
+const JOURNAL_BODY_ENTITY = {
+  order: 'Document_ТД_Приказ',
+  directive: 'Document_ТД_Распоряжение',
+  incoming: INCOMING_ENTITY,
+  outgoing: OUTGOING_ENTITY
+} as const
+
+export type JournalBodyKind = keyof typeof JOURNAL_BODY_ENTITY
+
+function plainDocumentText(value: string): string {
+  return value
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<\/div>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim()
+}
+
+function joinUnique(parts: string[]): string {
+  const unique: string[] = []
+  for (const part of parts) {
+    const text = part.trim()
+    if (!text) continue
+    const key = text.toLowerCase().replace(/\s+/g, ' ')
+    if (unique.some((item) => item.toLowerCase().replace(/\s+/g, ' ') === key)) continue
+    unique.push(text)
+  }
+  return unique.join('\n\n')
+}
+
+function isRegistrationTitle(value: string): boolean {
+  return /^(приказ|распоряжение|служебн\S*|входящ\S*|исходящ\S*|протокол)\b.{0,80}\d{2}\.\d{2}\.\d{4}/i.test(
+    value.replace(/\s+/g, ' ').trim()
+  )
+}
+
+/** Тема и содержание приказа, распоряжения или письма — то, что в 1С стоит в «Содержании документа». */
+export async function loadJournalDocumentText(
+  user: UserProfile | null,
+  kind: JournalBodyKind,
+  refKey: string,
+  targetType = ''
+): Promise<string> {
+  const entity = JOURNAL_BODY_ENTITY[kind]
+  if (!entity || !GUID_RE.test(refKey)) return ''
+  const res = await api.invokeServerTool(
+    'onec.odata_get',
+    onecGatewayInvokeArgs(user, {
+      entity,
+      ref_key: refKey,
+      resolve_navigation: false
+    }),
+    60_000
+  )
+  if (!res.ok) throw new Error(res.error || 'Не удалось прочитать содержание документа')
+  const raw = rowsFromResult(res.result)[0]
+  const fromErp = raw
+    ? joinUnique([field(raw, 'ТемаСлужебнойЗаписки'), plainDocumentText(field(raw, 'Содержание'))])
+    : ''
+  if (fromErp) return fromErp
+  const card = await api.invokeServerTool(
+    'onec.docflow_target_card',
+    onecGatewayInvokeArgs(user, {
+      action: 'card',
+      target_id: refKey,
+      target_type: targetType
+    }),
+    90_000
+  )
+  if (!card.ok) return ''
+  const payload = (card.result || {}) as Record<string, unknown>
+  const title = String(payload.title || '').trim()
+  const text = plainDocumentText(String(payload.text || ''))
+  return joinUnique([isRegistrationTitle(title) ? '' : title, text])
+}
+
 /** Содержание карточки — отдельным чтением одного документа, не в списке журнала. */
 export async function loadOrderBody(user: UserProfile | null, row: OrderRow): Promise<OrderRow | null> {
   if (!GUID_RE.test(row.id)) return row

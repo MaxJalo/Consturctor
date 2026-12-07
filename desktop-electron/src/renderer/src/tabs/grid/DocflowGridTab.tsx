@@ -21,7 +21,9 @@ import {
 import { clearDocflowPages } from '../../workplace/docflowPageCache'
 import { ATTACHED_FILES } from '../../workplace/docflowAttachments'
 import { forgetDocflowMemos } from '../../workplace/fetchDocflowMemos'
+import { DocflowCardTabs } from '../../pages/TaskStagePanel'
 import { DocflowAttachments } from './DocflowAttachments'
+import { DocflowCardFrame } from './DocflowCardFrame'
 import { DocflowAssignmentsPanel } from './DocflowAssignmentsPanel'
 import { DocflowIncentiveOrdersPanel } from './DocflowIncentiveOrdersPanel'
 import { DocflowForwardingPanel } from './DocflowForwardingPanel'
@@ -102,7 +104,7 @@ const SUBTITLES: Record<JournalId, string> = {
   forwarding:
     'Поручения экспедитору из 1С: тип заявки, способ доставки, груз, склад и ответственные. Прокрутите вниз — подгрузятся следующие.',
   requests:
-    'Списки 1С: сопровождение, IT, эксплуатация, служба развития, создание номенклатуры, потребность рынка и сектор рекламы и PR. Прокрутите таблицу вправо — колонок больше, чем помещается на экран.'
+    'Списки 1С: сопровождение, IT, эксплуатация, служба развития, создание номенклатуры, потребность рынка и сектор рекламы и PR.'
 }
 
 function cell(value: string): string {
@@ -195,6 +197,13 @@ function CorrespondenceCard({
       <DocflowOpenFormBar refKey={row.id} onOpen={() => onOpenDocument(kind, row.id)} />
       {letterError ? <p className="docflow-edit-notice is-error">{letterError}</p> : null}
       {row.comment ? <p className="docflow-side-subject">{row.comment}</p> : null}
+      <DocflowCardTabs
+        user={user}
+        targetId={row.id}
+        targetType={kind === 'incoming' ? 'DMIncomingDocument' : 'DMOutgoingDocument'}
+        title={[kind === 'incoming' ? 'Входящее' : 'Исходящее', row.number].filter(Boolean).join(' ')}
+        cardLabel={kind === 'incoming' ? 'Входящее' : 'Исходящее'}
+      >
       <div className="docflow-side-scroll">
         <DocflowAttachments
           user={user}
@@ -213,6 +222,7 @@ function CorrespondenceCard({
           </dl>
         </section>
       </div>
+      </DocflowCardTabs>
     </>
   )
 }
@@ -593,12 +603,12 @@ export function DocflowGridTab({ user }: { user: UserProfile }): React.JSX.Eleme
                                 data-search-id={`correspondence:${key}`}
                                 className={`docflow-row${selectedId === key ? ' is-selected' : ''}`}
                                 tabIndex={0}
-                                onClick={() => setSelectedId(key)}
+                                onClick={() => setSelectedId((current) => (current === key ? '' : key))}
                                 onDoubleClick={() => openDocument(kind, row.id)}
                                 onKeyDown={(event) => {
                                   if (event.key === 'Enter' || event.key === ' ') {
                                     event.preventDefault()
-                                    setSelectedId(key)
+                                    setSelectedId((current) => (current === key ? '' : key))
                                   }
                                 }}
                               >
@@ -629,13 +639,11 @@ export function DocflowGridTab({ user }: { user: UserProfile }): React.JSX.Eleme
                     </div>
                   ) : null}
                 </div>
-                <aside className="docflow-side wp-card" aria-label="Карточка письма">
-                  {selected ? (
+                {selected ? (
+                  <DocflowCardFrame label="Карточка письма" onClose={() => setSelectedId('')}>
                     <CorrespondenceCard row={selected} user={user} kind={kind} onOpenDocument={openDocument} />
-                  ) : (
-                    <p className="docflow-status">Выберите письмо, чтобы увидеть карточку</p>
-                  )}
-                </aside>
+                  </DocflowCardFrame>
+                ) : null}
               </div>
             </>
           ) : journal === 'memos' ? (

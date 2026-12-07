@@ -7,7 +7,7 @@ import {
   documentKindLabel,
   type TaskDocumentKind
 } from '../../workplace/documentOpen'
-import { attachmentFileName, openDocflowAttachment } from '../../workplace/docflowAttachments'
+import { attachmentFileName, filesCatalog, openDocflowAttachment } from '../../workplace/docflowAttachments'
 import {
   readDocflowDocument,
   type DocflowCard,
@@ -17,6 +17,15 @@ import { onecGatewayInvokeArgs } from '../../workplace/userContext'
 import { DocflowFileOpenButton } from './DocflowAttachments'
 
 type PreviewField = { label: string; value: string }
+
+type PreviewColumn = { key: string; label: string }
+
+type PreviewTable = {
+  title: string
+  columns: PreviewColumn[]
+  rows: string[][]
+  more: number
+}
 
 type PreviewFile = {
   id: string
@@ -34,6 +43,7 @@ type Preview = {
   kind: string
   text: string
   fields: PreviewField[]
+  tables: PreviewTable[]
   files: PreviewFile[]
 }
 
@@ -107,6 +117,7 @@ function previewFromErp(card: DocflowCard, fallbackTitle: string, kind: DocflowK
     kind: documentKindLabel(kind),
     text,
     fields,
+    tables: [],
     files: card.files
       .filter((file) => GUID_RE.test(file.id))
       .map((file) => ({
@@ -121,6 +132,27 @@ function previewFromErp(card: DocflowCard, fallbackTitle: string, kind: DocflowK
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+}
+
+function previewTables(payload: Record<string, unknown>): PreviewTable[] {
+  const rawTables = Array.isArray(payload.tables) ? payload.tables : []
+  return rawTables.flatMap((item) => {
+    const table = asRecord(item)
+    const columns = (Array.isArray(table.columns) ? table.columns : []).flatMap((column) => {
+      const cell = asRecord(column)
+      const label = shown(String(cell.label || cell.key || ''))
+      return label ? [{ key: String(cell.key || label), label }] : []
+    })
+    const rows = (Array.isArray(table.rows) ? table.rows : []).flatMap((row) => {
+      if (!Array.isArray(row)) return []
+      const values = row.map((value) => shown(String(value ?? '')))
+      return values.some(Boolean) ? [values] : []
+    })
+    const title = shown(String(table.title || '')) || 'Таблица'
+    if (!columns.length || !rows.length) return []
+    const more = Number(table.more)
+    return [{ title, columns, rows, more: Number.isFinite(more) && more > 0 ? more : 0 }]
+  })
 }
 
 function previewFromDocflow(payload: Record<string, unknown>, fallbackTitle: string): Preview {
@@ -139,6 +171,7 @@ function previewFromDocflow(payload: Record<string, unknown>, fallbackTitle: str
         return { label: shown(String(field.label || '')), value: shown(String(field.value || '')) }
       })
       .filter((field) => field.label && field.value),
+    tables: previewTables(payload),
     files: rawFiles
       .map((item) => {
         const file = asRecord(item)
@@ -182,7 +215,15 @@ async function loadPreview(
   return previewFromDocflow(asRecord(response.result), title)
 }
 
-function FileButton({ user, file }: { user: UserProfile; file: PreviewFile }): React.JSX.Element {
+function FileButton({
+  user,
+  file,
+  entity
+}: {
+  user: UserProfile
+  file: PreviewFile
+  entity: string
+}): React.JSX.Element {
   const [opening, setOpening] = useState(false)
   const [error, setError] = useState('')
   const label = attachmentFileName(file)
@@ -191,7 +232,7 @@ function FileButton({ user, file }: { user: UserProfile; file: PreviewFile }): R
   if (file.source === 'erp') {
     return (
       <li>
-        <DocflowFileOpenButton file={file}>
+        <DocflowFileOpenButton file={file} entity={entity}>
           <Paperclip size={12} aria-hidden />
           {label}
           {size ? <span className="docflow-muted"> · {size}</span> : null}
@@ -224,7 +265,7 @@ function FileButton({ user, file }: { user: UserProfile; file: PreviewFile }): R
               )
               .then((ready) => {
                 if (!ready.ok) throw new Error(ready.error || 'Не удалось получить файл из 1С')
-                return openDocflowAttachment(file)
+                return openDocflowAttachment({ ...file, entity })
               })
               .catch((err: unknown) => {
                 setError(err instanceof Error ? err.message : 'Не удалось открыть файл')
@@ -261,6 +302,7 @@ export function TaskDocumentPreviewModal({
   const [preview, setPreview] = useState<Preview | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [tab, setTab] = useState('main')
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
@@ -275,6 +317,7 @@ export function TaskDocumentPreviewModal({
     setLoading(true)
     setError('')
     setPreview(null)
+    setTab('main')
     void loadPreview(user, kind, refKey, title, targetType)
       .then((next) => {
         if (alive) setPreview(next)
@@ -322,25 +365,94 @@ export function TaskDocumentPreviewModal({
           {error ? <p className="docflow-edit-notice is-error">{error}</p> : null}
           {preview ? (
             <>
-              {preview.text ? (
-                <section className="docflow-card-block">
-                  <h4>Содержание</h4>
-                  <p className="docflow-card-text">{preview.text}</p>
-                </section>
+              {preview.tables.length ? (
+                <div className="task-document-tabs" role="tablist" aria-label="Разделы документа">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === 'main'}
+                    className={`task-document-tab${tab === 'main' ? ' is-active' : ''}`}
+                    onClick={() => setTab('main')}
+                  >
+                    Основное
+                  </button>
+                  {preview.tables.map((table, index) => {
+                    const id = `table-${index}`
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        role="tab"
+                        aria-selected={tab === id}
+                        className={`task-document-tab${tab === id ? ' is-active' : ''}`}
+                        onClick={() => setTab(id)}
+                      >
+                        {table.title}
+                        <span>{table.rows.length + table.more}</span>
+                      </button>
+                    )
+                  })}
+                </div>
               ) : null}
-              {preview.fields.length ? (
-                <section className="docflow-card-block">
-                  <h4>Реквизиты</h4>
-                  <dl className="docflow-detail-list">
-                    {preview.fields.map((field) => (
-                      <div key={`${field.label}-${field.value}`}>
-                        <dt>{field.label}</dt>
-                        <dd>{field.value}</dd>
+              {tab === 'main' || !preview.tables.length ? (
+                <>
+                  {preview.text ? (
+                    <section className="docflow-card-block">
+                      <h4>Содержание</h4>
+                      <p className="docflow-card-text">{preview.text}</p>
+                    </section>
+                  ) : null}
+                  {preview.fields.length ? (
+                    <section className="docflow-card-block">
+                      <h4>Реквизиты</h4>
+                      <dl className="docflow-detail-list">
+                        {preview.fields.map((field) => (
+                          <div key={`${field.label}-${field.value}`}>
+                            <dt>{field.label}</dt>
+                            <dd>{field.value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </section>
+                  ) : null}
+                </>
+              ) : (
+                preview.tables.map((table, index) =>
+                  tab === `table-${index}` ? (
+                    <section key={table.title} className="docflow-card-block">
+                      <h4>
+                        {table.title}
+                        <span>
+                          {table.rows.length}
+                          {table.more ? ` + ${table.more}` : ''}
+                        </span>
+                      </h4>
+                      <div className="task-document-table-wrap">
+                        <table className="task-document-table">
+                          <thead>
+                            <tr>
+                              {table.columns.map((column) => (
+                                <th key={column.key} scope="col">
+                                  {column.label}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {table.rows.map((row, rowIndex) => (
+                              <tr key={rowIndex}>
+                                {table.columns.map((column, cellIndex) => (
+                                  <td key={column.key}>{row[cellIndex] || '—'}</td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       </div>
-                    ))}
-                  </dl>
-                </section>
-              ) : null}
+                    </section>
+                  ) : null
+                )
+              )}
               <section className="docflow-card-block">
                 <h4>
                   <Paperclip size={14} aria-hidden /> Присоединённые файлы
@@ -349,7 +461,12 @@ export function TaskDocumentPreviewModal({
                 {preview.files.length ? (
                   <ul className="docflow-files">
                     {preview.files.map((file) => (
-                      <FileButton key={file.id} user={user} file={file} />
+                      <FileButton
+                        key={file.id}
+                        user={user}
+                        file={file}
+                        entity={filesCatalog(kind)}
+                      />
                     ))}
                   </ul>
                 ) : (

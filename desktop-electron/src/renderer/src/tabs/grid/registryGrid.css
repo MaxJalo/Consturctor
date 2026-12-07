@@ -285,6 +285,27 @@
   overflow: hidden;
 }
 
+.orch-grid-registry .registry-board {
+  flex-direction: row;
+  gap: 8px;
+  height: 100%;
+  min-width: 0;
+}
+
+.orch-grid-registry .registry-board > .registry-table-card {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.orch-grid-registry .registry-board > .registry-side-card {
+  flex: 0 0 min(420px, 38%);
+  width: min(420px, 38%);
+  min-width: 280px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+  border-radius: 14px;
+}
+
 .orch-grid-registry .registry-side-card {
   padding: 0;
   overflow: hidden;

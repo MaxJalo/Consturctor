@@ -76,6 +76,8 @@ export type AssignmentTaskStep = {
 
 export type AssignmentTask = {
   id: string
+  /** Номер процесса ДО: номер задачи без пяти цифр шага. */
+  chain: string
   performer: string
   title: string
   result: string
@@ -214,6 +216,7 @@ function mapTaskFromPayload(item: unknown): AssignmentTask {
   const comments = list(task.comments).length ? list(task.comments) : list(task.history)
   return {
     id: str(task.id || task.task_id || task.open_execute_task_id || task.open_check_task_id),
+    chain: str(task.chain),
     performer: str(task.performer),
     title: str(task.title || task.text || task.task),
     result: str(task.result),

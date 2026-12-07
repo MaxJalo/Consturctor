@@ -12,6 +12,7 @@ import {
   Crown,
   DoorOpen,
   Gavel,
+  GitBranch,
   Layers,
   ListChecks,
   Lock,
@@ -29,6 +30,7 @@ import {
 } from 'lucide-react'
 import type { UserProfile } from '../../api/types'
 import type { MeetingEvent } from '../../utils/outlookMeetings'
+import { DocflowDocumentRoute } from '../../pages/TaskStagePanel'
 import { erpActorFio } from '../../workplace/userContext'
 import {
   formatProtocolDay,
@@ -38,7 +40,9 @@ import {
 import { createProtocolOnBasis } from '../../workplace/meetingProtocolCreate'
 import { clearProtocolFocus, peekProtocolFocus } from '../../workplace/protocolFocus'
 import { protocolPrintPreviewHtml } from '../../workplace/protocolPrintXlsx'
+import { PROTOCOL_FILES } from '../../workplace/docflowAttachments'
 import { DocflowFileOpenButton } from './DocflowAttachments'
+import { DocflowCardFrame } from './DocflowCardFrame'
 import { DocflowOpenFormBar } from './DocflowOpenFormBar'
 import { MeetingProtocolForm } from './MeetingProtocolForm'
 import { formatCorrespondenceDate } from '../../workplace/fetchDocflowCorrespondence'
@@ -196,7 +200,7 @@ function FileChips({ files }: { files: ProtocolFile[] }): React.JSX.Element | nu
   return (
     <div className="docflow-chips docflow-files">
       {files.map((file) => (
-        <DocflowFileOpenButton key={file.id} file={file}>
+        <DocflowFileOpenButton key={file.id} file={file} entity={PROTOCOL_FILES}>
           <Paperclip size={11} aria-hidden />
           {file.name || '—'}
         </DocflowFileOpenButton>
@@ -310,7 +314,7 @@ function PlanBlock({ title, rows }: { title: string; rows: ProtocolPlanRow[] }):
   )
 }
 
-type CardTab = 'main' | 'agenda' | 'control' | 'assigned' | 'decisions' | 'attendees' | 'plan' | 'files'
+type CardTab = 'main' | 'agenda' | 'control' | 'assigned' | 'route' | 'decisions' | 'attendees' | 'plan' | 'files'
 
 function ProtocolPrintSheet({
   card,
@@ -341,7 +345,15 @@ function ProtocolPrintSheet({
 
 type Notice = { tone: 'ok' | 'error'; text: string }
 
-function ProtocolCardView({ card, onSaved }: { card: ProtocolCard; onSaved: () => Promise<void> }): React.JSX.Element {
+function ProtocolCardView({
+  card,
+  user,
+  onSaved
+}: {
+  card: ProtocolCard
+  user: UserProfile
+  onSaved: () => Promise<void>
+}): React.JSX.Element {
   const {
     protocol: row,
     agenda,
@@ -534,6 +546,7 @@ function ProtocolCardView({ card, onSaved }: { card: ProtocolCard; onSaved: () =
       count: stats.assignedTasks,
       overdue: stats.assignedOverdue
     },
+    { id: 'route', label: 'Маршрут ДО', icon: <GitBranch size={12} aria-hidden /> },
     ...(decisions.length ? [{ id: 'decisions' as CardTab, label: 'Решения', icon: <Gavel size={12} aria-hidden />, count: decisions.length }] : []),
     ...(row.participants.length
       ? [{ id: 'attendees' as CardTab, label: 'Присутствующие', icon: <Users size={12} aria-hidden />, count: row.participants.length }]
@@ -858,6 +871,14 @@ function ProtocolCardView({ card, onSaved }: { card: ProtocolCard; onSaved: () =
             <PlanBlock title="План задач на период" rows={periodPlan} />
           </>
         ) : null}
+        {tab === 'route' ? (
+          <DocflowDocumentRoute
+            user={user}
+            targetId={row.id}
+            targetType="DMInternalDocument"
+            title={row.number ? `Протокол ${row.number}` : row.topic}
+          />
+        ) : null}
         {tab === 'files' ? (
           <section className="docflow-card-block">
             <h4>
@@ -867,7 +888,7 @@ function ProtocolCardView({ card, onSaved }: { card: ProtocolCard; onSaved: () =
             <ul className="docflow-lines">
               {files.map((file) => (
                 <li key={file.id}>
-                  <DocflowFileOpenButton file={file}>{file.name || '—'}</DocflowFileOpenButton>
+                  <DocflowFileOpenButton file={file} entity={PROTOCOL_FILES}>{file.name || '—'}</DocflowFileOpenButton>
                   <div>
                     {fileSize(file.size) ? <span>{fileSize(file.size)}</span> : null}
                     {file.created ? <span>{onlyDay(file.created)}</span> : null}
@@ -1115,6 +1136,14 @@ export function DocflowProtocolsPanel({
       })
   }
 
+  const closeCard = (): void => {
+    cardForRef.current = ''
+    setSelectedId('')
+    setCard(null)
+    setCardError('')
+    setCardLoading(false)
+  }
+
   const focusedProtocolId = useRef(formRef)
   useEffect(() => {
     if (!formRef) return
@@ -1268,12 +1297,13 @@ export function DocflowProtocolsPanel({
                     data-search-id={`protocol:${row.id}`}
                     className={`docflow-row${selectedId === row.id ? ' is-selected' : ''}`}
                     tabIndex={0}
-                    onClick={() => openCard(row)}
+                    onClick={() => (selectedId === row.id ? closeCard() : openCard(row))}
                     onDoubleClick={() => openProtocolForm(row)}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault()
-                        openCard(row)
+                        if (selectedId === row.id) closeCard()
+                        else openCard(row)
                       }
                     }}
                   >
@@ -1305,29 +1335,32 @@ export function DocflowProtocolsPanel({
           {!loading && !hasMore && rows.length ? <p className="docflow-status docflow-end">Показаны все протоколы за период</p> : null}
         </div>
       </div>
-      <aside className="docflow-side wp-card" aria-label="Карточка протокола">
-        {selected ? (
+      {selected ? (
+        <DocflowCardFrame label="Карточка протокола" onClose={closeCard}>
           <DocflowOpenFormBar
             refKey={selected.id}
             hint="Показать и изменить протокол в 1С · или двойной щелчок по строке"
             onOpen={() => openProtocolForm(selected)}
           />
-        ) : null}
-        {!selected ? (
-          <p className="docflow-status">Выберите протокол, чтобы увидеть карточку</p>
-        ) : cardLoading ? (
-          <p className="docflow-status">Загружаем протокол № {selected.number} из 1С…</p>
-        ) : cardError ? (
-          <p className="docflow-status docflow-status-error">
-            {cardError}
-            <button type="button" className="docflow-retry" onClick={() => openCard(selected)}>
-              Повторить
-            </button>
-          </p>
-        ) : card ? (
-          <ProtocolCardView key={card.protocol.id} card={card} onSaved={() => refreshCard(card.protocol.id)} />
-        ) : null}
-      </aside>
+          {cardLoading ? (
+            <p className="docflow-status">Загружаем протокол № {selected.number} из 1С…</p>
+          ) : cardError ? (
+            <p className="docflow-status docflow-status-error">
+              {cardError}
+              <button type="button" className="docflow-retry" onClick={() => openCard(selected)}>
+                Повторить
+              </button>
+            </p>
+          ) : card ? (
+            <ProtocolCardView
+              key={card.protocol.id}
+              card={card}
+              user={user}
+              onSaved={() => refreshCard(card.protocol.id)}
+            />
+          ) : null}
+        </DocflowCardFrame>
+      ) : null}
       <MeetingProtocolForm
         open={Boolean(formRef)}
         meeting={formMeeting}

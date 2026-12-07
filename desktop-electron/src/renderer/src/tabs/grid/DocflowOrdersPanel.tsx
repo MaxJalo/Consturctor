@@ -23,7 +23,9 @@ import {
 } from '../../workplace/fetchDocflowCorrespondence'
 import { ATTACHED_FILES } from '../../workplace/docflowAttachments'
 import type { DocflowKindId } from '../../workplace/docflowDocumentCreate'
+import { DocflowCardTabs } from '../../pages/TaskStagePanel'
 import { DocflowAttachments } from './DocflowAttachments'
+import { DocflowCardFrame } from './DocflowCardFrame'
 import { DocflowOpenFormBar } from './DocflowOpenFormBar'
 import { SortTh, useDocflowTable } from './docflowTableTools'
 import {
@@ -455,12 +457,12 @@ export function DocflowOrdersPanel({
                     data-search-id={`order:${row.id}`}
                     className={`docflow-row${selected?.id === row.id ? ' is-selected' : ''}`}
                     tabIndex={0}
-                    onClick={() => setSelectedId(row.id)}
+                    onClick={() => setSelectedId((current) => (current === row.id ? '' : row.id))}
                     onDoubleClick={() => onOpenDocument?.(row.kind === 'order' ? 'order' : 'directive', row.id)}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault()
-                        setSelectedId(row.id)
+                        setSelectedId((current) => (current === row.id ? '' : row.id))
                       }
                     }}
                   >
@@ -486,9 +488,8 @@ export function DocflowOrdersPanel({
           </div>
         ) : null}
       </div>
-      <aside className="docflow-side wp-card" aria-label="Карточка приказа или распоряжения">
-        {selected ? (
-          <>
+      {selected ? (
+        <DocflowCardFrame label="Карточка приказа или распоряжения" onClose={() => setSelectedId('')}>
             <header className="docflow-detail-head">
               <div>
                 <h3>№ {cell(selected.number)}</h3>
@@ -506,6 +507,13 @@ export function DocflowOrdersPanel({
               }
             />
             {selected.subject ? <p className="docflow-side-subject">{selected.subject}</p> : null}
+            <DocflowCardTabs
+              user={user}
+              targetId={selected.id}
+              targetType="DMInternalDocument"
+              title={[selected.kindLabel, selected.number].filter(Boolean).join(' ')}
+              cardLabel={selected.kind === 'order' ? 'Приказ' : 'Распоряжение'}
+            >
             <div className="docflow-side-scroll">
               <DocflowAttachments
                 user={user}
@@ -556,11 +564,9 @@ export function DocflowOrdersPanel({
                 </dl>
               </section>
             </div>
-          </>
-        ) : (
-          <p className="docflow-status">Выберите приказ или распоряжение, чтобы увидеть карточку</p>
-        )}
-      </aside>
+            </DocflowCardTabs>
+        </DocflowCardFrame>
+      ) : null}
     </div>
   )
 }

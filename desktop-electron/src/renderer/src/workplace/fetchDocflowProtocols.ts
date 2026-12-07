@@ -248,6 +248,34 @@ function mapPlan(item: Record<string, unknown>): ProtocolPlanRow {
   }
 }
 
+/** Номер протокола из текста приказа: «согласно протокола №ПСД_001_О_292». */
+export function protocolNumberFromTitle(title: string): string {
+  const match = /протокол[аеу]?\s*№\s*([^\s,;«»"]+)/i.exec(title.replace(/ё/g, 'е'))
+  return (match?.[1] || '').replace(/[.)]+$/, '')
+}
+
+export type ProtocolRef = { id: string; number: string; date: string; topic: string }
+
+/** Протокол-основание депремирования: ищем по номеру, без ограничения периодом журнала. */
+export async function findProtocolByNumber(
+  user: UserProfile | null,
+  number: string
+): Promise<ProtocolRef | null> {
+  const wanted = number.trim()
+  if (!wanted) return null
+  const res = await api.invokeServerTool(
+    'onec.docflow_protocols',
+    onecGatewayInvokeArgs(user, { number: wanted, top: 5 }),
+    90_000
+  )
+  if (!res.ok) throw new Error(res.error || 'Не удалось найти протокол')
+  const rows = list(rec(res.result).rows).map(mapRow)
+  const exact = rows.find((row) => row.number.trim().toLowerCase() === wanted.toLowerCase())
+  const row = exact || rows[0]
+  if (!row?.id) return null
+  return { id: row.id, number: row.number || wanted, date: row.date, topic: row.topic }
+}
+
 export async function loadProtocolPage(
   user: UserProfile | null,
   opts: { from: string; to: string; skip: number; status: string; kind: string }

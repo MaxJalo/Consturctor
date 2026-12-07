@@ -1,5 +1,6 @@
 import { api } from '../api/client'
 import type { UserProfile } from '../api/types'
+import { taskDocumentKind } from './documentOpen'
 import { onecGatewayInvokeArgs } from './userContext'
 
 export type DocflowAttachment = {
@@ -18,6 +19,7 @@ export const ATTACHED_FILES = {
   directive: 'Catalog_ТД_РаспоряжениеПрисоединенныеФайлы',
   payment: 'Catalog_ЗаявкаНаРасходованиеДенежныхСредствПрисоединенныеФайлы',
   forwarding: 'Catalog_ПоручениеЭкспедиторуПрисоединенныеФайлы',
+  assignment: 'Catalog_ТД_ПорученияПрисоединенныеФайлы',
   service_1c: 'Catalog_ТД_ЗаявкаВСлужбуСопровожденияПрисоединенныеФайлы',
   service_it: 'Catalog_ТД_ЗаявкаВСлужбуСопровожденияПрисоединенныеФайлы',
   service_exploitation: 'Catalog_ТД_ЗаявкаВ_АХОПрисоединенныеФайлы',
@@ -27,6 +29,22 @@ export const ATTACHED_FILES = {
   service_pr: 'Catalog_ТД_ЗаявкаВСекторРекламыИPRПрисоединенныеФайлы',
   service_aho: 'Catalog_ТД_ЗаявкаВ_АХОПрисоединенныеФайлы'
 } as const
+
+export const PROTOCOL_FILES = 'Catalog_ТД_ПротоколПрисоединенныеФайлы'
+
+/** Каталог присоединённых файлов. Вид без каталога (приказ о депремировании) даёт пустую строку. */
+export function filesCatalog(kind: string | null | undefined): string {
+  if (kind === 'protocol') return PROTOCOL_FILES
+  if (kind && Object.prototype.hasOwnProperty.call(ATTACHED_FILES, kind)) {
+    return ATTACHED_FILES[kind as keyof typeof ATTACHED_FILES]
+  }
+  return ''
+}
+
+/** Каталог присоединённых файлов по названию документа задачи. */
+export function attachedFilesEntity(title: string): string {
+  return filesCatalog(taskDocumentKind(title))
+}
 
 function rowsFromResult(result: unknown): Record<string, unknown>[] {
   if (!result || typeof result !== 'object') return []
@@ -81,10 +99,17 @@ export async function loadDocflowAttachments(
     .filter((file) => GUID_RE.test(file.id))
 }
 
-export async function openDocflowAttachment(file: { id: string; name: string; extension?: string }): Promise<void> {
+export async function openDocflowAttachment(file: {
+  id: string
+  name: string
+  extension?: string
+  entity?: string
+}): Promise<void> {
   if (!GUID_RE.test(file.id)) throw new Error('У вложения нет ссылки 1С')
+  const entity = (file.entity || '').trim()
+  const query = entity ? `?entity=${encodeURIComponent(entity)}` : ''
   const result = await window.api.download({
-    url: `/api/v1/tools/onec-artifacts/${encodeURIComponent(file.id)}`,
+    url: `/api/v1/tools/onec-artifacts/${encodeURIComponent(file.id)}${query}`,
     defaultName: attachmentFileName(file),
     token: api.getToken(),
     temporary: true,

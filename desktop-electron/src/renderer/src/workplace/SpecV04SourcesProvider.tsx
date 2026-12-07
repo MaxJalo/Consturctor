@@ -106,6 +106,7 @@ const EMPTY: SpecV04SourcesState = {
   meetingsLoading: false,
   erpError: '',
   erpLoading: false,
+  erpRefreshing: false,
   erpSecondaryHint: '',
   sources: { erp: '—', turbo: '—', mail: '—' },
   turboNoSession: false,
@@ -151,6 +152,7 @@ export function SpecV04SourcesProvider({
   })
 
   const [sourcesLoading, setSourcesLoading] = useState(true)
+  const [erpRefreshing, setErpRefreshing] = useState(false)
   const [turboNoSession, setTurboNoSession] = useState(false)
   const [error, setError] = useState('')
   const [erpTasks, setErpTasks] = useState<SpecTaskRow[]>([])
@@ -176,6 +178,7 @@ export function SpecV04SourcesProvider({
   const [newOneCTaskKeys, setNewOneCTaskKeys] = useState<ReadonlySet<string>>(() => new Set())
   const snapshotUserRef = useRef('')
   const hasLoadedSourcesRef = useRef(false)
+  const erpRefreshToken = useRef(0)
   const liveOneCSessionRef = useRef('')
   /** Выгрузка с диска: показываем её только если живая не дошла. */
   const cachedErpRef = useRef<OrchestratorErpLoad | null>(null)
@@ -202,16 +205,19 @@ export function SpecV04SourcesProvider({
       setSourcesLoading(false)
       setTurboNoSession(false)
       setErpLivePending(false)
+      setErpRefreshing(false)
       return
     }
     let alive = true
+    const refreshToken = ++erpRefreshToken.current
     ;(async () => {
       if (!hasLoadedSourcesRef.current) setSourcesLoading(true)
       setError('')
       setTurboTasksError('')
       setOneCAuthFailure(false)
+      const forced = takeHardRefresh()
+      if (forced) setErpRefreshing(true)
       try {
-        const forced = takeHardRefresh()
         const bundle = await fetchOrchestratorCoreSources(user, erpFio, {
           forceRefresh: forced
         })
@@ -263,6 +269,7 @@ export function SpecV04SourcesProvider({
           hasLoadedSourcesRef.current = true
           setSourcesLoading(false)
         }
+        if (erpRefreshToken.current === refreshToken) setErpRefreshing(false)
       }
     })()
     return () => {
@@ -271,39 +278,67 @@ export function SpecV04SourcesProvider({
   }, [user.id, erpFio, outlookMailbox, generation, comCredsRevision])
 
   // Живая выгрузка ДО идёт следом. Пока её нет, в таблице уже лежит список с диска.
+  // Один обрыв (перезапуск backend) не оставляем насовсем: пробуем ещё раз.
   useEffect(() => {
     if (!user.id || !erpFio || sourcesLoading || !erpLivePending) return
     const sessionKey = `${user.id}:${erpFio}`
-    if (liveOneCSessionRef.current === sessionKey) return
-    liveOneCSessionRef.current = sessionKey
+    if (
+      liveOneCSessionRef.current === `${sessionKey}:done` ||
+      liveOneCSessionRef.current === `${sessionKey}:run`
+    ) {
+      return
+    }
+    liveOneCSessionRef.current = `${sessionKey}:run`
+    const diskNote = 'Живая выгрузка 1С не дошла — список из последней выгрузки на диске'
     let alive = true
-    void loadOrchestratorErpTasks(user, erpFio, { forceRefresh: true })
-      .then((fresh) => {
+    const dropDiskNote = (prev: string): string =>
+      prev
+        .split(' · ')
+        .map((part) => part.trim())
+        .filter((part) => part && part !== diskNote)
+        .join(' · ')
+    void (async () => {
+      let fresh: Awaited<ReturnType<typeof loadOrchestratorErpTasks>> | null = null
+      for (let attempt = 0; attempt < 3 && alive; attempt += 1) {
+        if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 2000 * attempt))
         if (!alive) return
-        const failed = fresh.oneCAuthFailure || Boolean(fresh.error.trim())
-        if (!failed) {
+        try {
+          fresh = await loadOrchestratorErpTasks(user, erpFio, { forceRefresh: true })
+        } catch {
+          fresh = null
+          continue
+        }
+        if (fresh.oneCAuthFailure) break
+        if (fresh.tasks.length) {
           publishErpLoad(fresh, user.id)
+          setErpError('')
+          setOneCAuthFailure(false)
+          setErpSecondaryHint((prev) => {
+            const rest = dropDiskNote(prev)
+            const warning = fresh?.error.trim() || ''
+            if (!warning) return rest
+            return rest ? `${rest} · ${warning}` : warning
+          })
           return
         }
-        // Живая не дошла — отдаём то, что есть на диске, но помечаем список неактуальным.
-        const fallback = cachedErpRef.current
-        if (fallback) {
-          publishErpLoad(fallback, user.id)
-          setErpSecondaryHint((prev) => {
-            const note = 'Живая выгрузка 1С не дошла — список из последней выгрузки на диске'
-            return prev ? `${prev} · ${note}` : note
-          })
-        } else {
-          setErpError((prev) => prev || fresh.error)
-        }
-        if (fresh.oneCAuthFailure) setOneCAuthFailure(true)
-      })
-      .catch(() => {
-        if (alive && cachedErpRef.current) publishErpLoad(cachedErpRef.current, user.id)
-      })
-      .finally(() => {
-        if (alive) setErpLivePending(false)
-      })
+      }
+      if (!alive) return
+      const fallback = cachedErpRef.current
+      if (fallback) {
+        publishErpLoad(fallback, user.id)
+        setErpSecondaryHint((prev) => (prev.includes(diskNote) ? prev : prev ? `${prev} · ${diskNote}` : diskNote))
+      } else if (fresh?.error) {
+        setErpError((prev) => prev || fresh.error)
+      }
+      if (fresh?.oneCAuthFailure) setOneCAuthFailure(true)
+    })().finally(() => {
+      if (alive) {
+        liveOneCSessionRef.current = `${sessionKey}:done`
+        setErpLivePending(false)
+      } else if (liveOneCSessionRef.current === `${sessionKey}:run`) {
+        liveOneCSessionRef.current = ''
+      }
+    })
     return () => {
       alive = false
     }
@@ -442,6 +477,7 @@ export function SpecV04SourcesProvider({
       erpFio,
       erpError,
       erpLoading,
+      erpRefreshing,
       erpSecondaryHint,
       erpTasks,
       erpTaskCount: erpTasks.length,
@@ -495,6 +531,7 @@ export function SpecV04SourcesProvider({
       outlookMailbox,
       erpFio,
       erpError,
+      erpRefreshing,
       erpSecondaryHint,
       erpTasks,
       turboTasks,

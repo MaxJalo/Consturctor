@@ -50,7 +50,11 @@ import {
 import { isPlatformTaskMine, needsPlatformReview } from '../../workplace/platformTasks'
 import { acceptPlatformTask, completePlatformTask, PlatformTaskDetail } from './PlatformTaskDetail'
 import { ClosedOneCTasksModal } from './ClosedOneCTasksModal'
+import { TaskStatementText, taskTableStatementLine } from './taskStatementView'
 import { TaskDocumentPane } from './TaskDocumentPane'
+import { DocflowAttachments } from './DocflowAttachments'
+import { attachedFilesEntity } from '../../workplace/docflowAttachments'
+import { TaskDocflowRoute, TaskStagePanel, taskRouteTarget, taskRowStageTarget } from '../../pages/TaskStagePanel'
 import { onecRowImportance } from '../../workplace/onecTaskImportance'
 import { usePageSearch } from '../../layout/pageSearchContext'
 import { useRegisterGlobalSearch, type GlobalSearchEntry } from '../../layout/globalSearch'
@@ -62,6 +66,8 @@ type FocusableTask = {
   refKey?: string
   taskUid?: string
   taskName?: string
+  documentTitle?: string
+  statement?: string
   targetId?: string
   step?: string
   taskNumber?: string
@@ -86,7 +92,9 @@ function folded(value: string): string {
 function textHits(row: FocusableTask, text: string): boolean {
   const needle = folded(text.trim())
   if (needle.length < 4) return false
-  const hay = folded(`${row.title} ${row.process} ${row.taskName || ''} ${row.taskNumber || ''}`)
+  const hay = folded(
+    `${taskTableStatementLine(row)} ${row.title} ${row.process} ${row.taskName || ''} ${row.taskNumber || ''}`
+  )
   return hay.includes(needle)
 }
 
@@ -187,7 +195,7 @@ export function TasksGridTab({
         if (barProject && row.project !== barProject) return false
         if (
           q &&
-          !`${row.title} ${row.source} ${row.process} ${row.project} ${row.author || ''} ${row.performer || ''}`
+          !`${taskTableStatementLine(row)} ${row.title} ${row.documentTitle || ''} ${row.source} ${row.process} ${row.project} ${row.author || ''} ${row.performer || ''} ${row.executorName || ''}`
             .toLowerCase()
             .includes(q)
         ) {
@@ -202,7 +210,9 @@ export function TasksGridTab({
       if (focused) filtered.unshift(focused)
     }
     if (barSort === 'name') {
-      return [...filtered].sort((left, right) => left.title.localeCompare(right.title, 'ru'))
+      return [...filtered].sort((left, right) =>
+        taskTableStatementLine(left).localeCompare(taskTableStatementLine(right), 'ru')
+      )
     }
     if (barSort === 'due') {
       return [...filtered].sort((left, right) => {
@@ -297,10 +307,10 @@ export function TasksGridTab({
     return row.process
   }
   const kindOf = (row: (typeof taskRows)[number]): DocflowTaskKind | null =>
-    row.sourceKind === 'docflow' ? row.docflowKind ?? docflowTaskKind(row.step, row.taskName) : null
+    row.sourceKind === 'docflow' ? docflowTaskKind(row.step, row.taskName, row.docflowKind, row.title) : null
   const rowAction = (row: (typeof taskRows)[number]) => {
     const kind = kindOf(row)
-    if (!kind || !isDocflowToMe(row) || /выполн|закры|заверш/i.test(row.status)) return null
+    if (!kind || kind === 'postpone' || !isDocflowToMe(row) || /выполн|закры|заверш/i.test(row.status)) return null
     return docflowPrimaryAction(kind)
   }
   const hideExecuted = (id: string): void => {
@@ -335,7 +345,7 @@ export function TasksGridTab({
     const row = catalog.rows.find((item) => item.id === liveFocusId)
     if (!row) return
     const key = docflowGroupKey(
-      row.sourceKind === 'docflow' ? row.docflowKind ?? docflowTaskKind(row.step, row.taskName) : null
+      row.sourceKind === 'docflow' ? docflowTaskKind(row.step, row.taskName, row.docflowKind, row.title) : null
     )
     setCollapsedGroups((current) => {
       if (!current.has(key)) return current
@@ -406,6 +416,7 @@ export function TasksGridTab({
     if (done) setSelectedId('')
   }
   const [createChannel, setCreateChannel] = useState<CreateTaskChannel | null>(null)
+  const [cardTab, setCardTab] = useState<'task' | 'route' | 'files'>('task')
   const visibleRows = groups.flatMap((group) => (collapsedGroups.has(group.key) ? [] : group.rows))
   // groups пересобирается на каждом рендере; по ключу из id поиск не перерегистрируется зря.
   const visibleKey = visibleRows.map((row) => row.id).join('\n')
@@ -427,6 +438,15 @@ export function TasksGridTab({
   useRegisterGlobalSearch('grid:tasks', globalSearchEntries)
   const effectiveId = selectedId || (panelClosed ? '' : liveFocusId)
   const selected = effectiveId ? taskRows.find((item) => item.id === effectiveId) : undefined
+  const stageTarget = selected ? taskRowStageTarget(selected) : null
+  const routeTarget = selected && !stageTarget ? taskRouteTarget(selected) : null
+  const hasRoute = Boolean(stageTarget || routeTarget)
+  const filesEntity = attachedFilesEntity(selected?.documentTitle || selected?.taskName || selected?.title || '')
+  const filesOwner = selected?.targetId || ''
+  const hasFiles = Boolean(filesEntity && filesOwner)
+  useEffect(() => {
+    setCardTab('task')
+  }, [selected?.id])
   const closePanel = (): void => {
     setSelectedId('')
     setPanelClosed(true)
@@ -463,7 +483,17 @@ export function TasksGridTab({
         onClick={() => toggleTask(row.id)}
       >
         <td>
-          <strong>{row.title}</strong>
+          <strong>
+            <TaskStatementText
+              title={row.title}
+              documentTitle={row.documentTitle}
+              statement={row.statement}
+              taskName={row.taskName}
+            />
+          </strong>
+          {kind === 'check' && row.executorName ? (
+            <span className="spec-row-executor">{row.executorName}</span>
+          ) : null}
           {isNew ? <NewOneCTaskMark /> : null}
           {row.role === 'delegate' ? (
             <span className="spec-row-delegate">за {formatSurnameInitials(row.performer || row.executor)}</span>
@@ -578,39 +608,109 @@ export function TasksGridTab({
                 />
               ) : selected ? (
                 <div className="spec-detail-card wp-card">
-                  <h2>{selected.title}</h2>
-                  <SpecPill tone={selected.statusTone}>{selected.status}</SpecPill>
-                  <p className="spec-v04-muted">{selected.process}</p>
-                  <TaskDocumentPane user={user} row={selected} />
-                  <dl className="spec-detail-meta">
-                    <div>
-                      <dt>Автор</dt>
-                      <dd>{selected.author || '—'}</dd>
+                  {hasRoute || hasFiles ? (
+                    <div className="tasks-detail-tabs" role="tablist">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={cardTab === 'task'}
+                        className={`tasks-detail-tab${cardTab === 'task' ? ' is-active' : ''}`}
+                        onClick={() => setCardTab('task')}
+                      >
+                        Задача
+                      </button>
+                      {hasFiles ? (
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={cardTab === 'files'}
+                          className={`tasks-detail-tab${cardTab === 'files' ? ' is-active' : ''}`}
+                          onClick={() => setCardTab('files')}
+                        >
+                          Файлы
+                        </button>
+                      ) : null}
+                      {hasRoute ? (
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={cardTab === 'route'}
+                          className={`tasks-detail-tab${cardTab === 'route' ? ' is-active' : ''}`}
+                          onClick={() => setCardTab('route')}
+                        >
+                          Маршрут ДО
+                        </button>
+                      ) : null}
                     </div>
-                    <div>
-                      <dt>Исполнитель</dt>
-                      <dd>{selected.performer || selected.executor || '—'}</dd>
-                    </div>
-                    <div>
-                      <dt>Источник</dt>
-                      <dd>{selected.source}</dd>
-                    </div>
-                    {selected.sourceKind === 'docflow' ? (
-                      <div>
-                        <dt>Шаг процесса</dt>
-                        <dd>{selected.step || DOCFLOW_KIND_LABEL[kindOf(selected) ?? 'other']}</dd>
-                      </div>
-                    ) : null}
-                    <div>
-                      <dt>Кто</dt>
-                      <dd>{selected.who}</dd>
-                    </div>
-                  </dl>
-                  <TaskSourceActionsPanel
-                    user={user}
-                    ctx={taskActionContextFromTaskRow(selected)}
-                    onCompleted={() => hideExecuted(selected.id)}
-                  />
+                  ) : null}
+                  {hasFiles && cardTab === 'files' ? (
+                    <DocflowAttachments
+                      user={user}
+                      entity={filesEntity}
+                      ownerId={filesOwner}
+                      title="Присоединённые файлы"
+                    />
+                  ) : hasRoute && cardTab === 'route' ? (
+                    stageTarget ? (
+                      <TaskStagePanel user={user} task={stageTarget} embedded />
+                    ) : routeTarget ? (
+                      <TaskDocflowRoute user={user} target={routeTarget} />
+                    ) : null
+                  ) : (
+                    <>
+                      <h2>
+                        <TaskStatementText
+                          title={selected.title}
+                          documentTitle={selected.documentTitle}
+                          statement={selected.statement}
+                          taskName={selected.taskName}
+                        />
+                      </h2>
+                      <SpecPill tone={selected.statusTone}>{selected.status}</SpecPill>
+                      {kindOf(selected) === 'check' ? (
+                        <div className="tasks-check-report">
+                          <span className="tasks-check-report-label">Комментарий исполнителя</span>
+                          <p>{selected.executorComment?.trim() || 'Исполнитель не оставил комментарий'}</p>
+                        </div>
+                      ) : (
+                        <p className="spec-v04-muted">{selected.process}</p>
+                      )}
+                      <TaskDocumentPane user={user} row={selected} />
+                      <dl className="spec-detail-meta">
+                        <div>
+                          <dt>Автор</dt>
+                          <dd>{selected.author || '—'}</dd>
+                        </div>
+                        <div>
+                          <dt>Исполнитель</dt>
+                          <dd>
+                            {kindOf(selected) === 'check' && selected.executorName
+                              ? selected.executorName
+                              : selected.performer || selected.executor || '—'}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Источник</dt>
+                          <dd>{selected.source}</dd>
+                        </div>
+                        {selected.sourceKind === 'docflow' ? (
+                          <div>
+                            <dt>Шаг процесса</dt>
+                            <dd>{selected.step || DOCFLOW_KIND_LABEL[kindOf(selected) ?? 'other']}</dd>
+                          </div>
+                        ) : null}
+                        <div>
+                          <dt>Кто</dt>
+                          <dd>{selected.who}</dd>
+                        </div>
+                      </dl>
+                      <TaskSourceActionsPanel
+                        user={user}
+                        ctx={taskActionContextFromTaskRow(selected)}
+                        onCompleted={() => hideExecuted(selected.id)}
+                      />
+                    </>
+                  )}
                 </div>
               ) : null}
             </aside>

@@ -7882,6 +7882,23 @@ button.feed-tool-head:hover {
   box-shadow: 0 10px 28px rgba(13, 59, 115, 0.06);
   overflow: hidden;
 }
+.task-stage-embed {
+  margin: 0 -4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(13, 59, 115, 0.08);
+}
+.task-stage-embed .task-stage-head {
+  padding: 8px 4px 0;
+}
+.task-stage-embed .task-stage-scroll {
+  overflow: visible;
+  padding: 4px 0 0;
+}
+.task-stage-embed .task-stage-note,
+.task-stage-embed .task-stage-state {
+  margin-left: 4px;
+  margin-right: 4px;
+}
 .task-stage-head {
   display: flex;
   align-items: flex-start;
@@ -14334,6 +14351,39 @@ button.spec-v04-tile {
   font-size: 11px;
   color: #6b5bb5;
 }
+.spec-row-executor {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1a3a5c;
+}
+.task-statement-doc {
+  color: #0d3b73;
+}
+.task-statement-no {
+  font-weight: 700;
+  color: #0d3b73;
+  white-space: nowrap;
+}
+.tasks-check-report {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(16, 20, 26, 0.04);
+}
+.tasks-check-report-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #5c6b7a;
+}
+.tasks-check-report p {
+  margin: 0;
+  white-space: pre-wrap;
+}
 .spec-v04-table tbody tr.spec-group-row td {
   padding: 8px 10px;
   background: #f4f7fb;
@@ -14630,6 +14680,13 @@ button.spec-v04-tile {
   border-radius: 8px;
   font: inherit;
   font-size: 13px;
+}
+.task-postpone-when {
+  display: flex;
+  gap: 8px;
+}
+.task-postpone-when label {
+  flex: 1;
 }
 .task-source-actions-grid {
   display: flex;

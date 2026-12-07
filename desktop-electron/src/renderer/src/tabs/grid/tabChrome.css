@@ -314,13 +314,71 @@
 .tasks-detail-drawer > .wp-card {
   height: 100%;
   max-height: 100%;
-  overflow: auto;
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
   margin: 0;
   box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
 }
 
+.tasks-detail-drawer .docflow-card-block,
+.tasks-detail-drawer .docflow-files,
+.tasks-detail-drawer .docflow-files li,
+.tasks-detail-drawer .docflow-file-open-wrap,
+.tasks-detail-drawer .docflow-file-open,
+.tasks-detail-drawer .tasks-check-report {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tasks-detail-drawer .docflow-files li {
+  display: block;
+}
+
+.tasks-detail-drawer .docflow-file-open-wrap,
+.tasks-detail-drawer .docflow-file-open {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.tasks-detail-drawer .docflow-file-open > svg {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 4px;
+}
+
 .tasks-detail-drawer .spec-detail-card h2 {
   padding-right: 32px;
+}
+
+.tasks-detail-tabs {
+  display: flex;
+  gap: 2px;
+  margin: 0 28px 4px 0;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(16, 20, 26, 0.06);
+}
+
+.tasks-detail-tab {
+  flex: 1;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--content-muted);
+  cursor: pointer;
+}
+
+.tasks-detail-tab.is-active {
+  background: #fff;
+  color: #102033;
+  box-shadow: 0 1px 3px rgba(16, 20, 26, 0.12);
 }
 
 .task-document-pane {
@@ -360,19 +418,99 @@
   margin-right: 4px;
 }
 
-.task-document-modal {
-  width: min(760px, 92vw);
-  max-height: min(820px, 88vh);
+.modal-card.task-document-modal {
+  box-sizing: border-box;
+  width: min(1120px, calc(100vw - 48px));
+  max-width: calc(100vw - 32px);
+  height: min(780px, calc(100vh - 48px));
+  max-height: calc(100vh - 32px);
+  min-width: min(520px, calc(100vw - 32px));
+  min-height: 280px;
   padding: 0;
   overflow: hidden;
+  resize: both;
+}
+
+.task-document-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 0 0 10px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(16, 20, 26, 0.06);
+}
+
+.task-document-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--content-muted);
+  cursor: pointer;
+}
+
+.task-document-tab span {
+  color: #64748b;
+  font-weight: 500;
+}
+
+.task-document-tab.is-active {
+  background: #fff;
+  color: #102033;
+  box-shadow: 0 1px 3px rgba(16, 20, 26, 0.12);
+}
+
+.task-document-table-wrap {
+  overflow: auto;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.task-document-table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.task-document-table th,
+.task-document-table td {
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.task-document-table th {
+  position: sticky;
+  top: 0;
+  background: #f8fafc;
+  font-weight: 600;
+}
+
+.task-document-table td {
+  border-top: 1px solid #e6ebf2;
+  white-space: normal;
 }
 
 .task-document-modal-head {
   display: flex;
+  flex-shrink: 0;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
   padding: 18px 20px 8px;
+}
+
+.task-document-modal-head > div {
+  min-width: 0;
 }
 
 .task-document-modal-head .modal-title {
@@ -380,9 +518,12 @@
   align-items: flex-start;
   gap: 8px;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .task-document-modal-body {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
   padding: 4px 20px 20px;
 }

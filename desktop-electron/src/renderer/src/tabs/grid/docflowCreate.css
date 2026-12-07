@@ -754,6 +754,52 @@
   min-width: 12rem;
 }
 
+/* Поручение: мероприятие, исполнитель и проверяющий делят ширину формы, а не наезжают друг на друга. */
+.df1c-table.is-assignment th {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.df1c-table.is-assignment .df1c-num {
+  width: 3%;
+}
+
+.df1c-table.is-assignment .df1c-col-measure {
+  width: 24%;
+}
+
+.df1c-table.is-assignment .df1c-col-executor {
+  width: 18%;
+  min-width: 0;
+}
+
+.df1c-table.is-assignment .df1c-col-date {
+  width: 12%;
+}
+
+.df1c-table.is-assignment .df1c-col-enum {
+  width: 12%;
+}
+
+.df1c-table.is-assignment .df1c-col-file {
+  width: 9%;
+}
+
+.df1c-table.is-assignment .df1c-col-delete {
+  width: 4%;
+}
+
+.df1c-table.is-assignment select.df1c-input,
+.df1c-table.is-assignment .df1c-grow,
+.df1c-table.is-assignment .df1c-ref,
+.df1c-table.is-assignment .df1c-input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
 .df1c-table .df1c-col-date .df1c-input {
   padding-left: 4px;
   padding-right: 2px;
