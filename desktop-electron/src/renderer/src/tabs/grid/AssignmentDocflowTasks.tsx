@@ -155,10 +155,11 @@ function sameText(left: string, right: string): boolean {
 function assignmentLineNo(card: AssignmentCard, task: AssignmentTask): string {
   const lines = card.assignment.lines
   const title = task.title.trim()
-  const same = lines.filter((line) => line.n && sameText(line.text, title))
-  if (same.length === 1) return String(same[0].n)
-  const numbered = /^(?:задача|п\.?)\s*(\d+)/i.exec(title)
+  const numbered = /(?:задача|п\.?)\s*(\d+)/i.exec(title)
   if (numbered && lines.some((line) => line.n === Number(numbered[1]))) return numbered[1]
+  const rows = title.split(/\n+/).map((row) => row.trim()).filter(Boolean)
+  const same = lines.filter((line) => line.n && rows.some((row) => sameText(line.text, row)))
+  if (same.length === 1) return String(same[0].n)
   const own = lines.filter((line) => line.n && personKey(line.executor) === personKey(task.performer))
   return own.length === 1 ? String(own[0].n) : ''
 }
