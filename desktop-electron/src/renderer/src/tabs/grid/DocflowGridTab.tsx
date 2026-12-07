@@ -21,6 +21,7 @@ import {
 import { clearDocflowPages } from '../../workplace/docflowPageCache'
 import { ATTACHED_FILES } from '../../workplace/docflowAttachments'
 import { forgetDocflowMemos } from '../../workplace/fetchDocflowMemos'
+import { DocflowCardTabs } from '../../pages/TaskStagePanel'
 import { DocflowAttachments } from './DocflowAttachments'
 import { DocflowCardFrame } from './DocflowCardFrame'
 import { DocflowAssignmentsPanel } from './DocflowAssignmentsPanel'
@@ -196,6 +197,13 @@ function CorrespondenceCard({
       <DocflowOpenFormBar refKey={row.id} onOpen={() => onOpenDocument(kind, row.id)} />
       {letterError ? <p className="docflow-edit-notice is-error">{letterError}</p> : null}
       {row.comment ? <p className="docflow-side-subject">{row.comment}</p> : null}
+      <DocflowCardTabs
+        user={user}
+        targetId={row.id}
+        targetType={kind === 'incoming' ? 'DMIncomingDocument' : 'DMOutgoingDocument'}
+        title={[kind === 'incoming' ? 'Входящее' : 'Исходящее', row.number].filter(Boolean).join(' ')}
+        cardLabel={kind === 'incoming' ? 'Входящее' : 'Исходящее'}
+      >
       <div className="docflow-side-scroll">
         <DocflowAttachments
           user={user}
@@ -214,6 +222,7 @@ function CorrespondenceCard({
           </dl>
         </section>
       </div>
+      </DocflowCardTabs>
     </>
   )
 }

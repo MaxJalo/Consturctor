@@ -12,6 +12,7 @@ import {
   Crown,
   DoorOpen,
   Gavel,
+  GitBranch,
   Layers,
   ListChecks,
   Lock,
@@ -29,6 +30,7 @@ import {
 } from 'lucide-react'
 import type { UserProfile } from '../../api/types'
 import type { MeetingEvent } from '../../utils/outlookMeetings'
+import { DocflowDocumentRoute } from '../../pages/TaskStagePanel'
 import { erpActorFio } from '../../workplace/userContext'
 import {
   formatProtocolDay,
@@ -312,7 +314,7 @@ function PlanBlock({ title, rows }: { title: string; rows: ProtocolPlanRow[] }):
   )
 }
 
-type CardTab = 'main' | 'agenda' | 'control' | 'assigned' | 'decisions' | 'attendees' | 'plan' | 'files'
+type CardTab = 'main' | 'agenda' | 'control' | 'assigned' | 'route' | 'decisions' | 'attendees' | 'plan' | 'files'
 
 function ProtocolPrintSheet({
   card,
@@ -343,7 +345,15 @@ function ProtocolPrintSheet({
 
 type Notice = { tone: 'ok' | 'error'; text: string }
 
-function ProtocolCardView({ card, onSaved }: { card: ProtocolCard; onSaved: () => Promise<void> }): React.JSX.Element {
+function ProtocolCardView({
+  card,
+  user,
+  onSaved
+}: {
+  card: ProtocolCard
+  user: UserProfile
+  onSaved: () => Promise<void>
+}): React.JSX.Element {
   const {
     protocol: row,
     agenda,
@@ -536,6 +546,7 @@ function ProtocolCardView({ card, onSaved }: { card: ProtocolCard; onSaved: () =
       count: stats.assignedTasks,
       overdue: stats.assignedOverdue
     },
+    { id: 'route', label: 'Маршрут ДО', icon: <GitBranch size={12} aria-hidden /> },
     ...(decisions.length ? [{ id: 'decisions' as CardTab, label: 'Решения', icon: <Gavel size={12} aria-hidden />, count: decisions.length }] : []),
     ...(row.participants.length
       ? [{ id: 'attendees' as CardTab, label: 'Присутствующие', icon: <Users size={12} aria-hidden />, count: row.participants.length }]
@@ -859,6 +870,14 @@ function ProtocolCardView({ card, onSaved }: { card: ProtocolCard; onSaved: () =
             <PlanBlock title="Выполнение задач за период" rows={periodDone} />
             <PlanBlock title="План задач на период" rows={periodPlan} />
           </>
+        ) : null}
+        {tab === 'route' ? (
+          <DocflowDocumentRoute
+            user={user}
+            targetId={row.id}
+            targetType="DMInternalDocument"
+            title={row.number ? `Протокол ${row.number}` : row.topic}
+          />
         ) : null}
         {tab === 'files' ? (
           <section className="docflow-card-block">
@@ -1333,7 +1352,12 @@ export function DocflowProtocolsPanel({
               </button>
             </p>
           ) : card ? (
-            <ProtocolCardView key={card.protocol.id} card={card} onSaved={() => refreshCard(card.protocol.id)} />
+            <ProtocolCardView
+              key={card.protocol.id}
+              card={card}
+              user={user}
+              onSaved={() => refreshCard(card.protocol.id)}
+            />
           ) : null}
         </DocflowCardFrame>
       ) : null}

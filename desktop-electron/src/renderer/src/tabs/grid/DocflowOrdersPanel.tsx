@@ -23,6 +23,7 @@ import {
 } from '../../workplace/fetchDocflowCorrespondence'
 import { ATTACHED_FILES } from '../../workplace/docflowAttachments'
 import type { DocflowKindId } from '../../workplace/docflowDocumentCreate'
+import { DocflowCardTabs } from '../../pages/TaskStagePanel'
 import { DocflowAttachments } from './DocflowAttachments'
 import { DocflowCardFrame } from './DocflowCardFrame'
 import { DocflowOpenFormBar } from './DocflowOpenFormBar'
@@ -506,6 +507,13 @@ export function DocflowOrdersPanel({
               }
             />
             {selected.subject ? <p className="docflow-side-subject">{selected.subject}</p> : null}
+            <DocflowCardTabs
+              user={user}
+              targetId={selected.id}
+              targetType="DMInternalDocument"
+              title={[selected.kindLabel, selected.number].filter(Boolean).join(' ')}
+              cardLabel={selected.kind === 'order' ? 'Приказ' : 'Распоряжение'}
+            >
             <div className="docflow-side-scroll">
               <DocflowAttachments
                 user={user}
@@ -556,6 +564,7 @@ export function DocflowOrdersPanel({
                 </dl>
               </section>
             </div>
+            </DocflowCardTabs>
         </DocflowCardFrame>
       ) : null}
     </div>

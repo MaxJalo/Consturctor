@@ -70,6 +70,8 @@ export type MemoCard = {
     fields: MemoField[]
   }
   tasks: MemoTask[]
+  targetId: string
+  targetType: string
   route: { assignees: string[]; due: string; openTasks: number; total: number; executed: number; historyComplete: boolean }
 }
 
@@ -235,6 +237,8 @@ export async function loadMemoCard(user: UserProfile | null, id: string): Promis
       fields: Array.isArray(memo.fields) ? memo.fields.map(mapField) : []
     },
     tasks: Array.isArray(payload.tasks) ? payload.tasks.map((task) => mapTask(asRecord(task))) : [],
+    targetId: str(payload.target_id) || str(memo.id),
+    targetType: str(payload.target_type) || 'DMInternalDocument',
     route: {
       assignees: Array.isArray(route.assignees) ? route.assignees.map(str) : [],
       due: str(route.due),

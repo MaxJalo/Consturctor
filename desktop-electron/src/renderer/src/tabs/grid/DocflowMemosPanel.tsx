@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CheckCircle2, Circle, Clock3, Lock, User, Users, X } from 'lucide-react'
+import { CheckCircle2, Clock3, Lock, User, Users, X } from 'lucide-react'
 import type { UserProfile } from '../../api/types'
 import { formatCorrespondenceDate } from '../../workplace/fetchDocflowCorrespondence'
 import {
@@ -13,6 +13,7 @@ import {
 } from '../../workplace/fetchDocflowMemos'
 import { ATTACHED_FILES } from '../../workplace/docflowAttachments'
 import type { DocflowKindId } from '../../workplace/docflowDocumentCreate'
+import { DocflowCardTabs } from '../../pages/TaskStagePanel'
 import { DocflowAttachments } from './DocflowAttachments'
 import { DocflowOpenFormBar } from './DocflowOpenFormBar'
 import { DocflowSearch, SortTh, useDocflowTable } from './docflowTableTools'
@@ -124,7 +125,7 @@ function SectionBlock({ section }: { section: MemoSection }): React.JSX.Element 
 }
 
 function MemoCardView({ card, user }: { card: MemoCard; user: UserProfile }): React.JSX.Element {
-  const { memo, tasks, route } = card
+  const { memo } = card
   return (
     <>
       <header className="docflow-detail-head">
@@ -135,40 +136,15 @@ function MemoCardView({ card, user }: { card: MemoCard; user: UserProfile }): Re
         <StatusPill approved={memo.approved} status={memo.status} />
       </header>
       {memo.subject ? <p className="docflow-side-subject">{memo.subject}</p> : null}
+      <DocflowCardTabs
+        user={user}
+        targetId={card.targetId || memo.id}
+        targetType={card.targetType || 'DMInternalDocument'}
+        title={memo.number ? `Служебная записка ${memo.number}` : memo.subject}
+        cardLabel="Записка"
+      >
       <div className="docflow-side-scroll">
         <DocflowAttachments user={user} entity={ATTACHED_FILES.memo} ownerId={memo.id} />
-        <section className="docflow-card-block">
-          <h4>
-            <Users size={14} aria-hidden /> Маршрут
-            <span>
-              {route.total ? `исполнено ${route.executed} из ${route.total}` : 'задач нет'}
-              {route.due ? ` · срок ${dateOrDash(route.due)}` : ''}
-            </span>
-          </h4>
-          {tasks.length ? (
-            <ul className="docflow-route">
-              {tasks.map((task, index) => (
-                <li key={`${task.id}-${index}`} className={task.executed ? 'is-done' : ''}>
-                  {task.executed ? <CheckCircle2 size={14} aria-hidden /> : <Circle size={14} aria-hidden />}
-                  <div>
-                    <strong>{cell(task.performer || 'Роль / группа исполнителей')}</strong>
-                    <span>
-                      {[task.step, task.due ? `срок ${dateOrDash(task.due)}` : '', task.doneAt ? `выполнено ${dateOrDash(task.doneAt)}` : '']
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </span>
-                    {task.description ? <em>{task.description}</em> : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="docflow-muted">По этой записке в 1С нет открытых задач согласования.</p>
-          )}
-          {!route.historyComplete && tasks.length ? (
-            <p className="docflow-muted">Показаны открытые задачи. Историю исполненных 1С отдаёт по паролю сессии.</p>
-          ) : null}
-        </section>
         {memo.sections
           .filter((section) => section.title !== 'Реквизиты')
           .map((section) => (
@@ -192,6 +168,7 @@ function MemoCardView({ card, user }: { card: MemoCard; user: UserProfile }): Re
           <SectionBlock key={section.title || 'fields'} section={section} />
         ))}
       </div>
+      </DocflowCardTabs>
     </>
   )
 }

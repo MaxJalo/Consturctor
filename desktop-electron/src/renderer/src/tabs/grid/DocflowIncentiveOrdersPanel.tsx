@@ -19,6 +19,7 @@ import {
 } from '../../workplace/fetchDocflowIncentiveOrders'
 import { formatAmount } from '../../workplace/fetchDocflowPaymentRequests'
 import type { DocflowKindId } from '../../workplace/docflowDocumentCreate'
+import { DocflowCardTabs } from '../../pages/TaskStagePanel'
 import { DocflowCardFrame } from './DocflowCardFrame'
 import { DocflowOpenFormBar } from './DocflowOpenFormBar'
 import { DocflowSearch, SortTh, useDocflowTable } from './docflowTableTools'
@@ -133,7 +134,7 @@ function Fact({ label, value }: { label: string; value: string }): React.JSX.Ele
   )
 }
 
-function IncentiveOrderCardView({ row }: { row: IncentiveOrderRow }): React.JSX.Element {
+function IncentiveOrderCardView({ row, user }: { row: IncentiveOrderRow; user: UserProfile }): React.JSX.Element {
   return (
     <>
       <header className="docflow-detail-head">
@@ -144,6 +145,13 @@ function IncentiveOrderCardView({ row }: { row: IncentiveOrderRow }): React.JSX.
         <StatusPill row={row} />
       </header>
       {row.title ? <p className="docflow-side-subject">{row.title}</p> : null}
+      <DocflowCardTabs
+        user={user}
+        targetId={row.id}
+        targetType="DMInternalDocument"
+        title={row.number ? `Приказ ${row.number}` : row.title}
+        cardLabel="Приказ"
+      >
       <div className="docflow-side-scroll">
         <section className="docflow-card-block">
           <h4>Мера</h4>
@@ -207,6 +215,7 @@ function IncentiveOrderCardView({ row }: { row: IncentiveOrderRow }): React.JSX.
           </section>
         ) : null}
       </div>
+      </DocflowCardTabs>
     </>
   )
 }
@@ -539,7 +548,7 @@ export function DocflowIncentiveOrdersPanel({
               </button>
             </p>
           ) : card ? (
-            <IncentiveOrderCardView row={card} />
+            <IncentiveOrderCardView row={card} user={user} />
           ) : null}
         </DocflowCardFrame>
       ) : null}

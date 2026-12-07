@@ -86,6 +86,86 @@ export function taskRouteTarget(row: {
   }
 }
 
+/** Весь маршрут документа в журнале: без текущей задачи, поэтому цепочка не обрезается. */
+export function documentRouteTarget(targetId: string, targetType: string, title = ''): TaskRouteTarget | null {
+  const id = String(targetId || '').trim()
+  if (!GUID_RE.test(id)) return null
+  return {
+    targetId: id,
+    targetType: String(targetType || '').trim(),
+    currentId: '',
+    taskNumber: '',
+    title: String(title || '').trim()
+  }
+}
+
+export function DocflowDocumentRoute({
+  user,
+  targetId,
+  targetType,
+  title
+}: {
+  user: UserProfile
+  targetId: string
+  targetType: string
+  title?: string
+}): React.JSX.Element | null {
+  const target = documentRouteTarget(targetId, targetType, title)
+  if (!target) return null
+  return <TaskDocflowRoute user={user} target={target} />
+}
+
+/** Вкладки карточки журнала, как у задачи: документ и отдельный «Маршрут ДО». */
+export function DocflowCardTabs({
+  user,
+  targetId,
+  targetType,
+  title,
+  cardLabel,
+  children
+}: {
+  user: UserProfile
+  targetId: string
+  targetType: string
+  title?: string
+  cardLabel: string
+  children: React.ReactNode
+}): React.JSX.Element {
+  const [tab, setTab] = useState<'card' | 'route'>('card')
+  useEffect(() => {
+    setTab('card')
+  }, [targetId])
+  return (
+    <>
+      <div className="tasks-detail-tabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'card'}
+          className={`tasks-detail-tab${tab === 'card' ? ' is-active' : ''}`}
+          onClick={() => setTab('card')}
+        >
+          {cardLabel}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'route'}
+          className={`tasks-detail-tab${tab === 'route' ? ' is-active' : ''}`}
+          onClick={() => setTab('route')}
+        >
+          Маршрут ДО
+        </button>
+      </div>
+      {tab === 'route' ? (
+        <DocflowDocumentRoute user={user} targetId={targetId} targetType={targetType} title={title} />
+      ) : (
+        children
+      )}
+    </>
+  )
+}
+
 type StageTone = 'run' | 'wait' | 'done' | 'back' | 'other'
 
 type StageNode = {
@@ -471,10 +551,13 @@ function routeTone(step: RouteStep): StageTone {
 }
 
 function routeState(step: RouteStep): string {
+  // В этой базе state «Активен» стоит и у уже исполненной задачи. Для закрытого шага он врёт.
+  if (step.executed) {
+    if (step.mark === 'ExecutedNegative') return 'Возврат'
+    return 'Исполнено'
+  }
   if (step.state.trim()) return step.state.trim()
-  if (!step.executed) return routeTone(step) === 'wait' ? 'Ждёт' : 'На исполнении'
-  if (step.mark === 'ExecutedNegative') return 'Возврат'
-  return 'Исполнено'
+  return routeTone(step) === 'wait' ? 'Ждёт' : 'На исполнении'
 }
 
 function sameId(left: string, right: string): boolean {
