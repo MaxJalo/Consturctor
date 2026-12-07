@@ -330,6 +330,7 @@ def test_line_due_keeps_the_other_measure() -> None:
     )
     assert args["action"] == "update_due"
     assert args["due"] == "2026-12-01"
+    assert args["final_report_date"] == "2026-12-01"
     assert args["lines"][0]["due"] == "2026-11-01"
     assert args["lines"][1]["due"] == "2026-12-01"
     assert args["lines"][1]["text"] == "Вторая"
@@ -360,6 +361,7 @@ def test_transfer_before_latest_keeps_assignment_due() -> None:
     args = build_line_due_args(_two_measures("2026-12-10T00:00:00"), line_no="1", due="2026-12-05")
 
     assert "due" not in args
+    assert "final_report_date" not in args
     assert args["lines"][0]["due"] == "2026-12-05"
     assert args["lines"][1]["due"] == "2026-12-10"
 
@@ -368,6 +370,7 @@ def test_transfer_past_latest_raises_assignment_due() -> None:
     args = build_line_due_args(_two_measures("2026-12-10T00:00:00"), line_no="1", due="2026-12-12")
 
     assert args["due"] == "2026-12-12"
+    assert args["final_report_date"] == "2026-12-12"
     assert args["lines"][0]["due"] == "2026-12-12"
     assert args["lines"][1]["due"] == "2026-12-10"
 
@@ -376,4 +379,5 @@ def test_transfer_does_not_shorten_a_later_assignment_due() -> None:
     args = build_line_due_args(_two_measures("2026-12-20T00:00:00"), line_no="1", due="2026-12-15")
 
     assert "due" not in args
+    assert "final_report_date" not in args
     assert args["lines"][0]["due"] == "2026-12-15"

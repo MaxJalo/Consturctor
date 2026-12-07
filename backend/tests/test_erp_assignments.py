@@ -240,6 +240,8 @@ def test_due_shift_keeps_the_line_checker() -> None:
     body = build_update_body(build_line_due_args(document, line_no="1", due="2026-12-01"))
     assert body["Поручения"][0]["Проверяющий_Key"] == checker
     assert body["Поручения"][0]["СрокИсполнения"].startswith("2026-12-01")
+    assert body["СрокПолногоУстраненияНарушений"].startswith("2026-12-01")
+    assert body["ДатаИтоговогоДоклада"].startswith("2026-12-01")
 
 
 def test_stub_assignments_list() -> None:

@@ -1286,6 +1286,11 @@ def build_update_body(args: dict[str, Any]) -> dict[str, Any]:
         parsed = _parse_day(due)
         if parsed is not None:
             body["СрокПолногоУстраненияНарушений"] = _odata_datetime(parsed)
+    report = str(args.get("final_report_date") or args.get("ДатаИтоговогоДоклада") or "").strip()
+    if report:
+        parsed_report = _parse_day(report)
+        if parsed_report is not None:
+            body["ДатаИтоговогоДоклада"] = _odata_datetime(parsed_report)
     topic = str(args.get("topic") or args.get("ОЧем") or "").strip()
     if topic:
         body["ОЧем"] = topic
@@ -1337,7 +1342,11 @@ def raised_full_due(current: str, line_dues: list[str]) -> str:
 
 
 def build_line_due_args(document: dict[str, Any], *, line_no: str, due: str) -> dict[str, Any]:
-    """Тело update_due: срок одной строки и, если он стал самым поздним, срок всего поручения."""
+    """Тело update_due: срок строки и, если он стал самым поздним, оба срока шапки.
+
+    Вместе со «сроком полного устранения нарушений» сдвигается «дата итогового
+    доклада»: доклад не может остаться раньше нового срока поручения.
+    """
     ref_key = str(document.get("Ref_Key") or "").strip()
     day = assignment_due_day(due)
     marker = str(line_no or "").strip()
@@ -1381,6 +1390,8 @@ def build_line_due_args(document: dict[str, Any], *, line_no: str, due: str) -> 
         )
         if raised:
             args["due"] = raised
+    if args.get("due"):
+        args["final_report_date"] = args["due"]
     if not args.get("lines") and "due" not in args:
         raise AssignmentError("В поручении нечего обновлять")
     return args
