@@ -547,7 +547,11 @@ def _postpone_card(task_id: str, *, user: str, password: str) -> dict[str, Any]:
 
 def _shift_assignment_due(args: dict[str, Any], *, user: str, password: str) -> dict[str, Any]:
     """Автор переносит срок открытой задачи исполнителя и строки поручения."""
-    from app.services.erp_assignments import AssignmentError, shift_assignment_line_due
+    from app.services.erp_assignments import (
+        AssignmentError,
+        line_no_for_process,
+        shift_assignment_line_due,
+    )
     from app.tools.onec.dok_create import parse_due
     from app.tools.onec.dok_rework import ReworkError, shift_open_task_due
 
@@ -561,12 +565,16 @@ def _shift_assignment_due(args: dict[str, Any], *, user: str, password: str) -> 
         raise DocflowError("SOAP документооборота не настроен (DOK_HTTP_*)")
     config = load_config(username=user, password=password, require_user=True)
     try:
-        shift_open_task_due(config, task_id, due, timeout=float(config.timeout or 60))
+        process_id = shift_open_task_due(config, task_id, due, timeout=float(config.timeout or 60)) or ""
     except ReworkError as exc:
         raise DocflowError(str(exc)) from exc
     warning = ""
     ref = str(args.get("assignment_id") or "").strip()
     line = str(args.get("line") or "").strip()
+    if ref and process_id:
+        bound = line_no_for_process(ref, process_id)
+        if bound:
+            line = bound
     if ref and line:
         try:
             shift_assignment_line_due(ref_key=ref, line_no=line, due=due.strftime("%Y-%m-%d"))

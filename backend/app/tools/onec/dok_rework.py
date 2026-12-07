@@ -208,8 +208,11 @@ def _shift_process_due(
     )
 
 
-def shift_open_task_due(config: DokConfig, task_id: str, due: datetime, *, timeout: float) -> None:
-    """Новый срок открытой задачи: карточка, процесс и тот же исполнитель. Задача не закрывается."""
+def shift_open_task_due(config: DokConfig, task_id: str, due: datetime, *, timeout: float) -> str:
+    """Новый срок открытой задачи: карточка, процесс и тот же исполнитель. Задача не закрывается.
+
+    Возвращает идентификатор процесса, чтобы ту же дату записать в строку поручения.
+    """
     task_id = str(task_id or "").strip()
     if not task_id:
         raise ReworkError("Не указана задача")
@@ -220,6 +223,8 @@ def shift_open_task_due(config: DokConfig, task_id: str, due: datetime, *, timeo
     apply_task_due(source, due)
     _update_task_with_retry(config, source, timeout=timeout)
     _shift_process_due(config, source, due=due, timeout=timeout)
+    process_id, _process_type = business_process_ref(source)
+    return process_id
 
 
 def _save_checkup_return(

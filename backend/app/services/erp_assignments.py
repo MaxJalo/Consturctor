@@ -1547,6 +1547,18 @@ def apply_measure_flags(ref_key: str, changes: list[dict[str, Any]]) -> int:
     return changed
 
 
+def line_no_for_process(ref_key: str, process_id: str) -> str:
+    """Номер мероприятия, в которое записан этот процесс «Исполнение»."""
+    process_id = str(process_id or "").strip()
+    if not _looks_like_guid(ref_key) or not _looks_like_guid(process_id):
+        return ""
+    _, lines = _fetch_lines_for_document(ref_key)
+    for raw in lines:
+        if str(raw.get("ПроцессID") or "").strip().casefold() == process_id.casefold():
+            return str(raw.get("LineNumber") or "").strip()
+    return ""
+
+
 def shift_assignment_line_due(*, ref_key: str, line_no: str, due: str) -> dict[str, Any]:
     """Перенос срока мероприятия через уже существующую запись поручения."""
     ref_key = str(ref_key or "").strip()

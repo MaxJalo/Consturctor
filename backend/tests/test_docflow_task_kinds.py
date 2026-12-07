@@ -243,6 +243,38 @@ def test_assignment_shift_due_writes_task_and_line(monkeypatch) -> None:
     }
 
 
+def test_assignment_shift_due_follows_the_process_line(monkeypatch) -> None:
+    from app.services.docflow_task_action import _shift_assignment_due
+
+    seen: dict[str, str] = {}
+    process_id = "c76198d9-eee2-11f1-98d9-6cb31113810e"
+
+    def fake_shift(_config: object, task_id: str, due: object, *, timeout: float) -> str:
+        seen["task"] = task_id
+        return process_id
+
+    def fake_line(*, ref_key: str, line_no: str, due: str) -> dict[str, str]:
+        seen["line"] = line_no
+        seen["line_due"] = due
+        return {"ok": "1"}
+
+    monkeypatch.setattr("app.services.docflow_task_action.docflow_soap_ready", lambda: True)
+    monkeypatch.setattr(
+        "app.services.docflow_task_action.load_config",
+        lambda **_kwargs: type("Cfg", (), {"timeout": 40})(),
+    )
+    monkeypatch.setattr("app.tools.onec.dok_rework.shift_open_task_due", fake_shift)
+    monkeypatch.setattr("app.services.erp_assignments.line_no_for_process", lambda ref, process: "1")
+    monkeypatch.setattr("app.services.erp_assignments.shift_assignment_line_due", fake_line)
+    _shift_assignment_due(
+        {"task_id": "exec-1", "due": "2026-12-08", "assignment_id": "assign-1", "line": "2"},
+        user="Автор",
+        password="secret",
+    )
+    assert seen["line"] == "1"
+    assert seen["line_due"] == "2026-12-08"
+
+
 def test_approved_postpone_updates_protocol_register(monkeypatch) -> None:
     from datetime import datetime
 
