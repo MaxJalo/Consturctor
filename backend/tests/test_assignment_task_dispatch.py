@@ -407,7 +407,7 @@ def test_share_creates_the_document_before_the_assignment(monkeypatch: pytest.Mo
 
     def create(_config, **kwargs):
         created.update(kwargs)
-        return {"id": SHARED}
+        return {"id": kwargs["document_id"]}
 
     monkeypatch.setattr(dispatch, "_open_config", lambda args, actor: object())
     monkeypatch.setattr("app.tools.onec.dok_create.create_internal_document", create)
@@ -416,8 +416,10 @@ def test_share_creates_the_document_before_the_assignment(monkeypatch: pytest.Mo
         actor_fio=CUSTOMER_FIO,
         args={"password": "secret"},
     )
-    assert document_id == SHARED
+    assert document_id
     assert created["title"] == "Подготовить справку"
+    assert created["document_id"] == document_id
+    assert created["assignment_id"] == document_id
     assert "reg_number" not in created
 
 

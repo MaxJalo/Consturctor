@@ -218,7 +218,7 @@ def test_missing_target_creates_internal_document(monkeypatch) -> None:
     assert "Поручение" in request
 
 
-def test_rename_points_the_internal_document_at_the_assignment(monkeypatch) -> None:
+def test_rename_signs_number_and_registration_date(monkeypatch) -> None:
     sent: list[str] = []
     retrieved = ET.fromstring(
         f'<r xmlns:m="{DM}"><m:objects>'
@@ -245,12 +245,86 @@ def test_rename_points_the_internal_document_at_the_assignment(monkeypatch) -> N
     )
     update = sent[-1]
     assert "DMUpdateRequest" in update
-    assert update.index("</dm:objectID>") < update.index("<dm:externalObject")
-    assert update.index("<dm:externalObject") < update.index("<dm:title>")
-    assert "<dm:type>Документ.ТД_Поручения</dm:type>" in update
-    assert 'xsi:type="dm:ExternalObject"' in update
     assert "<dm:regDate>2026-12-03T09:28:20</dm:regDate>" in update
-    assert update.count("<dm:id>doc-1</dm:id>") == 2
+    assert update.index("<dm:regDate>") < update.index("<dm:regNumber>")
+    assert "<dm:externalObject" not in update
+
+
+def test_rename_puts_registration_date_before_responsible(monkeypatch) -> None:
+    """Живая карточка уже содержит responsible и status. regDate перед status ломает XDTO."""
+    sent: list[str] = []
+    retrieved = ET.fromstring(
+        f'<r xmlns:m="{DM}"><m:objects>'
+        "<m:name>тестирование переноса и карточки поручения</m:name>"
+        "<m:objectID><m:id>doc-1</m:id><m:type>DMInternalDocument</m:type></m:objectID>"
+        "<m:organization><m:name>ТУРБУЛЕНТНОСТЬ-ДОН</m:name></m:organization>"
+        "<m:responsible><m:name>Ильченко Екатерина Александровна</m:name></m:responsible>"
+        "<m:status><m:name>Проект</m:name></m:status>"
+        "<m:subdivision><m:name>Управление делами</m:name></m:subdivision>"
+        "<m:title>тестирование переноса и карточки поручения</m:title>"
+        "</m:objects></r>"
+    )
+
+    def fake_execute(_config, request_xml: str, *, timeout: float) -> ET.Element:
+        sent.append(request_xml)
+        return retrieved
+
+    monkeypatch.setattr(dok_create, "execute_dm", fake_execute)
+    config = DokConfig(server="h", port=81, user="u", password="p", timeout=30.0, base_path="/doc")
+    dok_create.rename_internal_document(
+        config,
+        "doc-1",
+        title="Поручения (ТД) АСТ00-00142 от 07.12.2026 11:13:46",
+        reg_number="АСТ00-00142",
+        timeout=10.0,
+        assignment_id="doc-1",
+        registered_at="2026-12-07T11:13:46",
+    )
+    update = sent[-1]
+    assert update.index("<dm:regDate>") < update.index("<dm:responsible>")
+    assert update.index("<dm:responsible>") < update.index("<dm:regNumber>")
+    assert update.index("<dm:regNumber>") < update.index("<dm:status>")
+    assert "<dm:externalObject" not in update
+
+
+def test_create_writes_external_assignment_on_create(monkeypatch) -> None:
+    sent: list[str] = []
+    blank = ET.fromstring(
+        f'<r xmlns:m="{DM}" xmlns:xsi="{XSI}"><m:return xsi:type="m:DMInternalDocument">'
+        "<m:name></m:name><m:objectID><m:id></m:id><m:type>DMInternalDocument</m:type></m:objectID>"
+        "<m:summary></m:summary><m:title></m:title>"
+        "</m:return></r>"
+    )
+    created = ET.fromstring(
+        f'<r xmlns:m="{DM}"><m:object><m:name>Поручение</m:name>'
+        "<m:objectID><m:id>preset-1</m:id><m:type>DMInternalDocument</m:type></m:objectID>"
+        "<m:externalObject><m:name>Поручение</m:name><m:id>preset-1</m:id>"
+        "<m:type>Документ.ТД_Поручения</m:type></m:externalObject></m:object></r>"
+    )
+
+    def fake_execute(_config, request_xml: str, *, timeout: float) -> ET.Element:
+        sent.append(request_xml)
+        return created if "DMCreateRequest" in request_xml else blank
+
+    monkeypatch.setattr(dok_create, "execute_dm", fake_execute)
+    monkeypatch.setattr(dok_create, "list_internal_document_types", lambda config, *, timeout: [])
+    monkeypatch.setattr(dok_create, "list_internal_document_folders", lambda config, *, query, timeout: [])
+    config = DokConfig(server="h", port=81, user="u", password="p", timeout=30.0, base_path="/doc")
+    result = dok_create.create_internal_document(
+        config,
+        title="Поручение",
+        summary="Тема",
+        timeout=10.0,
+        document_id="preset-1",
+        assignment_id="preset-1",
+        assignment_title="Поручения (ТД)",
+    )
+    assert result["id"] == "preset-1"
+    create = sent[-1]
+    assert create.index("</dm:objectID>") < create.index("<dm:externalObject")
+    assert "<dm:id>preset-1</dm:id>" in create
+    assert "<dm:type>Документ.ТД_Поручения</dm:type>" in create
+    assert "Поручения (ТД)" in create
 
 
 def test_link_request_binds_assignment_to_its_card(monkeypatch) -> None:

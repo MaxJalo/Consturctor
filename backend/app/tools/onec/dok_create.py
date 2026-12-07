@@ -37,6 +37,77 @@ from app.tools.onec.dok_soap import (
 logger = logging.getLogger(__name__)
 
 _OBJECT_ORDER = ["name", "objectID", "externalObject", "externalObjects"]
+# DMObject, затем DMDocument, затем DMInternalDocument. XDTO отклоняет обновление,
+# если regDate оказывается после responsible или regNumber.
+_INTERNAL_DOCUMENT_ORDER = _OBJECT_ORDER + [
+    "accessLevel",
+    "currency",
+    "comment",
+    "organization",
+    "performanceDate",
+    "regDate",
+    "activityMatter",
+    "responsible",
+    "regNumber",
+    "status",
+    "subdivision",
+    "sum",
+    "summary",
+    "title",
+    "additionalProperties",
+    "files",
+    "relations",
+    "organizationEnabled",
+    "activityMatterEnabled",
+    "accessLevelEnabled",
+    "filesEnabled",
+    "documentTypeEnabled",
+    "statusEnabled",
+    "statusChangeEnabled",
+    "signatures",
+    "enabledProperties",
+    "limitPropertiesAvailability",
+    "keyPropertiesValue",
+    "chronometrationSettings",
+    "projectsEnabled",
+    "project",
+    "statusRegistration",
+    "statusConsideration",
+    "statusApproval",
+    "statusConfirmation",
+    "statusSigning",
+    "statusPerformance",
+    "containsScannedOriginals",
+    "deletionMark",
+    "titleBlockedByTemplate",
+    "checkRelations",
+    "registrationAvailable",
+    "numberOfSheets",
+    "numberOfAnnexes",
+    "sheetsInAnnexes",
+    "numberOfCopies",
+    "contentAvailable",
+    "caseFilesCatalog",
+    "caseFileDossier",
+    "useCaseFiles",
+    "documentType",
+    "folder",
+    "author",
+    "signer",
+    "beginDate",
+    "endDate",
+    "openEnded",
+    "correspondent",
+    "contactPerson",
+    "prolongationProcedure",
+    "cashFlowRows",
+    "visas",
+    "resolutions",
+    "template",
+    "VAT",
+    "productRows",
+    "addressee",
+]
 _PROCESS_ORDER = _OBJECT_ORDER + [
     "author",
     "importance",
@@ -753,11 +824,21 @@ def _insert_before(node: ET.Element, element: ET.Element, successor_name: str) -
     node.insert(list(node).index(successor), element)
 
 
-def _ensure_text(node: ET.Element, name: str, text: str, *, before: str) -> None:
+def _ensure_text(
+    node: ET.Element,
+    name: str,
+    text: str,
+    *,
+    before: str = "",
+    order: list[str] | None = None,
+) -> None:
     child = node.find(f"m:{name}", NS)
     if child is None:
         child = ET.Element(_tag(name))
-        _insert_before(node, child, before)
+        if order is not None:
+            _insert_ordered(node, child, order)
+        else:
+            _insert_before(node, child, before)
     child.attrib.pop(_XSI_NIL, None)
     child.text = text
 
@@ -864,6 +945,26 @@ def link_assignment_document(
     )
 
 
+def _set_object_id(node: ET.Element, document_id: str) -> None:
+    """Задать идентификатор до DMCreateRequest: общий GUID с поручением ERP."""
+    wanted = document_id.strip()
+    if not wanted:
+        return
+    object_id = node.find("m:objectID", NS)
+    if object_id is None:
+        object_id = ET.Element(_tag("objectID"))
+        _insert_ordered(node, object_id, _INTERNAL_DOCUMENT_ORDER)
+    id_node = object_id.find("m:id", NS)
+    if id_node is None:
+        id_node = ET.Element(_tag("id"))
+        object_id.insert(0, id_node)
+    id_node.text = wanted
+    type_node = object_id.find("m:type", NS)
+    if type_node is None:
+        type_node = ET.SubElement(object_id, _tag("type"))
+    type_node.text = "DMInternalDocument"
+
+
 def create_internal_document(
     config: DokConfig,
     *,
@@ -871,8 +972,15 @@ def create_internal_document(
     summary: str,
     timeout: float,
     reg_number: str = "",
+    document_id: str = "",
+    assignment_id: str = "",
+    assignment_title: str = "",
 ) -> dict[str, str]:
-    """Карточка внутреннего документа, на которую можно стартовать «Исполнение»."""
+    """Карточка внутреннего документа, на которую можно стартовать «Исполнение».
+
+    «Связан с» (externalObject) эта база принимает только при создании. Позже
+    DMUpdateRequest поле не меняет — поэтому assignment_id пишем сразу сюда.
+    """
     root = execute_dm(
         config,
         '<dm:request xsi:type="dm:DMGetNewObjectRequest"><dm:type>DMInternalDocument</dm:type></dm:request>',
@@ -882,15 +990,25 @@ def create_internal_document(
     if node is None:
         raise RuntimeError("Документооборот не вернул заготовку внутреннего документа")
     heading = title.strip()[:150] or "Поручение"
-    _ensure_text(node, "name", heading, before="objectID")
-    _ensure_text(node, "summary", (summary or heading).strip()[:1000], before="organizationEnabled")
-    _ensure_text(node, "title", heading, before="organizationEnabled")
+    _ensure_text(node, "name", heading, order=_INTERNAL_DOCUMENT_ORDER)
+    _ensure_text(node, "summary", (summary or heading).strip()[:1000], order=_INTERNAL_DOCUMENT_ORDER)
+    _ensure_text(node, "title", heading, order=_INTERNAL_DOCUMENT_ORDER)
     number = reg_number.strip()
     if number:
-        _ensure_text(node, "regNumber", number, before="status")
+        _ensure_text(node, "regNumber", number, order=_INTERNAL_DOCUMENT_ORDER)
+    preset = document_id.strip()
+    if preset:
+        _set_object_id(node, preset)
+    owner = (assignment_id or preset).strip()
+    if owner:
+        _bind_external_assignment(node, owner, title=assignment_title or heading)
     kind = _preferred_internal_type(list_internal_document_types(config, timeout=timeout))
     if kind and node.find("m:documentType", NS) is None:
-        _insert_before(node, _ref_block("documentType", kind["name"], kind["id"], "DMInternalDocumentType"), "author")
+        _insert_ordered(
+            node,
+            _ref_block("documentType", kind["name"], kind["id"], "DMInternalDocumentType"),
+            _INTERNAL_DOCUMENT_ORDER,
+        )
     elif kind:
         _set_document_type_inplace(node, kind)
     if node.find("m:folder", NS) is None:
@@ -900,7 +1018,11 @@ def create_internal_document(
             None,
         )
         if folder:
-            _insert_before(node, _ref_block("folder", folder["name"], folder["id"], "DMInternalDocumentFolder"), "author")
+            _insert_ordered(
+                node,
+                _ref_block("folder", folder["name"], folder["id"], "DMInternalDocumentFolder"),
+                _INTERNAL_DOCUMENT_ORDER,
+            )
     created = execute_dm(
         config,
         '<dm:request xsi:type="dm:DMCreateRequest">'
@@ -942,21 +1064,29 @@ def _update_document(config: DokConfig, node: ET.Element, timeout: float) -> Non
     )
 
 
-def _bind_external_assignment(node: ET.Element, assignment_id: str) -> None:
-    """«Связан с» — карточка поручения. Без неё 1С открывает внутренний документ."""
+def _bind_external_assignment(node: ET.Element, assignment_id: str, *, title: str = "") -> None:
+    """«Связан с» — карточка поручения. Без неё 1С открывает внутренний документ.
+
+    На этой базе поле сохраняется только в DMCreateRequest. DMUpdateRequest его
+    не меняет: retrieve после обновления показывает прежнее значение или связь
+    из DMAddObjectLink, а форма «Связан с» остаётся пустой.
+    """
+    owner = assignment_id.strip()
+    if not owner:
+        return
     for existing in list(node.findall("m:externalObject", NS)):
         node.remove(existing)
     element = ET.Element(_tag("externalObject"))
     element.set(XSI_TYPE, "ExternalObject")
     name = ET.SubElement(element, _tag("name"))
-    name.set(_XSI_NIL, "true")
-    ET.SubElement(element, _tag("id")).text = assignment_id.strip()
+    heading = title.strip()
+    if heading:
+        name.text = heading[:150]
+    else:
+        name.set(_XSI_NIL, "true")
+    ET.SubElement(element, _tag("id")).text = owner
     ET.SubElement(element, _tag("type")).text = _ASSIGNMENT_EXTERNAL_TYPE
-    object_id = node.find("m:objectID", NS)
-    if object_id is None:
-        node.insert(0, element)
-        return
-    node.insert(list(node).index(object_id) + 1, element)
+    _insert_ordered(node, element, _INTERNAL_DOCUMENT_ORDER)
 
 
 def _registration_stamp(when: str) -> str:
@@ -964,6 +1094,11 @@ def _registration_stamp(when: str) -> str:
     if len(text) >= 19 and text[4] == "-" and "T" in text[:19]:
         return text[:19]
     return ""
+
+
+def _registration_blank(value: str) -> bool:
+    text = value.strip()
+    return not text or text.startswith("0001")
 
 
 def rename_internal_document(
@@ -976,24 +1111,23 @@ def rename_internal_document(
     assignment_id: str = "",
     registered_at: str = "",
 ) -> None:
-    """Подписывает карточку номером и привязывает её к поручению ERP.
+    """Подписывает карточку номером и датой регистрации.
 
-    Внешний объект «Документ.ТД_Поручения» нужен, чтобы из задачи открывалась
-    карточка поручения, а не обзор внутреннего документа. Дата регистрации
-    пустой не остаётся: без неё вкладка «Документооборот» не находит карточку.
+    «Связан с» здесь не пишем: DMUpdate его не сохраняет. Связь с поручением
+    задаётся при create_internal_document. Дата регистрации пустой не остаётся:
+    без неё вкладка «Документооборот» не находит карточку.
     """
     node = _internal_document(config, document_id, timeout)
     heading = title.strip()[:150]
     if heading:
-        _ensure_text(node, "name", heading, before="objectID")
-        _ensure_text(node, "title", heading, before="organizationEnabled")
+        _ensure_text(node, "name", heading, order=_INTERNAL_DOCUMENT_ORDER)
+        _ensure_text(node, "title", heading, order=_INTERNAL_DOCUMENT_ORDER)
     number = reg_number.strip()
     if number and xml_text(node, "m:regNumber").strip() != number:
-        _ensure_text(node, "regNumber", number, before="status")
+        _ensure_text(node, "regNumber", number, order=_INTERNAL_DOCUMENT_ORDER)
     stamp = _registration_stamp(registered_at)
-    if stamp and not xml_text(node, "m:regDate").strip():
-        _ensure_text(node, "regDate", stamp, before="status")
-    _bind_external_assignment(node, (assignment_id or document_id).strip())
+    if stamp and _registration_blank(xml_text(node, "m:regDate")):
+        _ensure_text(node, "regDate", stamp, order=_INTERNAL_DOCUMENT_ORDER)
     _update_document(config, node, timeout)
 
 

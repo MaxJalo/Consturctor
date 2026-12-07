@@ -2,11 +2,11 @@
 
 Карточка АСТ00 пишется в ERP. Исполнитель строки сам задачу в Документообороте
 не получает: её выпускает процесс «Исполнение» по внутреннему документу.
-Чтобы из задачи открывалось поручение, а не внутренний документ, документ ДО
-создаётся до записи ERP и поручение получает тот же идентификатор.
-После записи карточка сама получает номер, дату регистрации, внешний объект
-поручения и связь: из задачи открывается карточка, а вкладка «Документооборот»
-показывает задачи. То же повторяется при отправке задач, в том числе из правки.
+Документ ДО создаётся до записи ERP с заранее выбранным GUID: поручение
+получает тот же идентификатор, а «Связан с» (externalObject) пишется сразу при
+создании — позже DMUpdate это поле не сохраняет. После записи карточка получает
+номер, дату регистрации и DMAddObjectLink: вкладка «Документооборот» показывает
+задачи. То же повторяется при отправке задач, в том числе из правки.
 Если ДО отвечает «объект не найден», ищем карточку по номеру или создаём её и
 связываем с поручением, иначе вкладка останется пустой при уже отправленных задачах.
 Здесь — одна задача на мероприятие. Проверяющий берётся из строки:
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import re
+import uuid
 from datetime import datetime
 from typing import Any
 
@@ -180,8 +181,9 @@ def _card_title(number: str, topic: str, when: str = "") -> str:
 def share_assignment_document(body: dict[str, Any], *, actor_fio: str, args: dict[str, Any] | None) -> str:
     """Карточка ДО до записи поручения. Её id становится Ref_Key, и 1С открывает форму поручения.
 
-    Пустая строка — проба, нет пароля сеанса или ДО недоступен. Тогда поручение
-    записывается как раньше, своим идентификатором.
+    GUID выбираем сами и сразу пишем «Связан с» на этот же id: после создания
+    поле через SOAP уже не обновляется. Пустая строка — проба, нет пароля сеанса
+    или ДО недоступен. Тогда поручение записывается как раньше, своим id.
     """
     from app.services.erp_assignments import is_probe_topic
 
@@ -191,6 +193,7 @@ def share_assignment_document(body: dict[str, Any], *, actor_fio: str, args: dic
         return ""
     if not _password(args or {}):
         return ""
+    document_id = str(uuid.uuid1())
     try:
         config = _open_config(args or {}, actor_fio)
         from app.tools.onec.dok_create import create_internal_document
@@ -200,15 +203,24 @@ def share_assignment_document(body: dict[str, Any], *, actor_fio: str, args: dic
             title=_card_title("", topic),
             summary=topic.strip() or "Поручение",
             timeout=_LOOKUP_TIMEOUT,
+            document_id=document_id,
+            assignment_id=document_id,
+            assignment_title=_card_title("", topic),
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("Общая карточка поручения в ДО не создана: %s", exc)
         return ""
-    document_id = str(created.get("id") or "").strip()
-    if not _GUID_RE.match(document_id):
-        logger.warning("ДО вернул не идентификатор карточки поручения: %s", document_id)
+    actual_id = str(created.get("id") or "").strip()
+    if not _GUID_RE.match(actual_id):
+        logger.warning("ДО вернул не идентификатор карточки поручения: %s", actual_id)
         return ""
-    return document_id
+    if actual_id.casefold() != document_id.casefold():
+        logger.warning(
+            "ДО записал карточку %s вместо запрошенного %s — Ref_Key поручения может не совпасть",
+            actual_id,
+            document_id,
+        )
+    return actual_id
 
 
 def settle_shared_assignment_document(
@@ -277,11 +289,11 @@ def _publish_assignment_card(
     topic: str,
     when: str,
 ) -> None:
-    """Карточка ДО после записи поручения: номер, дата, внешний объект и связь.
+    """Карточка ДО после записи поручения: номер, дата и связь для вкладки.
 
-    Внешний объект открывает карточку поручения из задачи. Связь заполняет
-    вкладку «Документооборот». Оба шага нужны при каждом создании и при
-    повторной отправке задач, а не только для уже сохранённого документа.
+    «Связан с» уже записан при создании карточки. Здесь — номер/дата и
+    DMAddObjectLink для вкладки «Документооборот». Нужно при создании и при
+    повторной отправке задач.
     """
     from app.tools.onec.dok_create import link_assignment_document, rename_internal_document
 
@@ -301,7 +313,7 @@ def _publish_assignment_card(
             registered_at=when,
         )
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Карточка %s не привязана к поручению %s: %s", shared, number or owner, exc)
+        logger.warning("Карточка %s не подписана номером поручения %s: %s", shared, number or owner, exc)
     try:
         link_assignment_document(
             config,
@@ -358,6 +370,8 @@ def _subject_id(config: Any, ref_key: str, number: str, topic: str) -> str:
         summary=topic.strip() or title,
         timeout=_LOOKUP_TIMEOUT,
         reg_number=number.strip(),
+        assignment_id=ref_key.strip(),
+        assignment_title=title,
     )
     created_id = str(created["id"])
     if not _subject_opens(config, created_id):
