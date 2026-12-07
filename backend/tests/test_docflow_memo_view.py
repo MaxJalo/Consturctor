@@ -1,4 +1,5 @@
 from app.services.docflow_memo_view import layout_id, memo_ref_buckets, present_memo
+from app.services.docflow_memos import _history_target_id
 
 PERSON = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 ORDER = "cccccccc-cccc-cccc-cccc-cccccccccccc"
@@ -121,3 +122,9 @@ def test_archive_and_gph_and_refs() -> None:
         predefined="ОрганизацияСовещаний",
     )
     assert buckets == {"Catalog_ФизическиеЛица": {PERSON}}
+
+
+def test_memo_route_uses_docflow_target_when_history_has_one() -> None:
+    target = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    assert _history_target_id([{"target_id": ""}, {"target_id": target}]) == target
+    assert _history_target_id([{"id": "task"}]) == ""
