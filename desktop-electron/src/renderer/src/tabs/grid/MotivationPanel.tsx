@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import { MotivationCard } from './MotivationCard'
+import { SalaryNotice } from './SalaryNotice'
+import { SalarySourcesBar } from './SalarySourcesBar'
 import { markLabel } from './salaryKpi'
 import {
   MOTIVATION_DOCUMENT_TYPES,
@@ -40,6 +42,18 @@ function versionLabel(upload: MotivationUpload): string {
 
 function message(reason: unknown, fallback: string): string {
   return reason instanceof Error && reason.message ? reason.message : fallback
+}
+
+function hiddenFailureKey(company: string): string {
+  return `salary-motivation-hidden-failure:${company}`
+}
+
+function readHiddenFailure(company: string): number {
+  try {
+    return Number(localStorage.getItem(hiddenFailureKey(company))) || 0
+  } catch {
+    return 0
+  }
 }
 
 function AgentProgress({
@@ -82,6 +96,9 @@ export function MotivationPanel({ company }: { company: string }): React.JSX.Ele
   const [uploading, setUploading] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [notice, setNotice] = useState('')
+  // Неудачный разбор, плашку которого человек закрыл: вернётся только у следующей неудачной загрузки.
+  const [hidden, setHidden] = useState({ company, id: readHiddenFailure(company) })
+  const hiddenFailure = hidden.company === company ? hidden.id : readHiddenFailure(company)
   const [query, setQuery] = useState('')
   const [service, setService] = useState('')
   const [group, setGroup] = useState('')
@@ -169,6 +186,15 @@ export function MotivationPanel({ company }: { company: string }): React.JSX.Ele
     }
   }
 
+  function hideFailure(id: number): void {
+    setHidden({ company, id })
+    try {
+      localStorage.setItem(hiddenFailureKey(company), String(id))
+    } catch {
+      // Без хранилища плашка просто вернётся после перезапуска.
+    }
+  }
+
   async function stop(): Promise<void> {
     if (!processing || stopping) return
     setStopping(true)
@@ -231,15 +257,16 @@ export function MotivationPanel({ company }: { company: string }): React.JSX.Ele
           }}
         />
       </div>
-      {notice ? <p className="salary-motivation-notice">{notice}</p> : null}
-      {loadError ? <p className="salary-motivation-notice">{loadError}</p> : null}
+      <SalarySourcesBar company={company} />
+      {notice ? <SalaryNotice onClose={() => setNotice('')}>{notice}</SalaryNotice> : null}
+      {loadError ? <SalaryNotice onClose={() => setLoadError('')}>{loadError}</SalaryNotice> : null}
       {processing ? (
         <AgentProgress processing={processing} stopping={stopping} onStop={() => void stop()} />
-      ) : failed ? (
-        <p className="salary-motivation-notice">
+      ) : failed && failed.id !== hiddenFailure ? (
+        <SalaryNotice onClose={() => hideFailure(failed.id)}>
           Разбор «{failed.file_name}» {failed.status === 'cancelled' ? 'остановлен' : 'не удался'}
           {failed.error ? `: ${failed.error}` : ''}. Список не изменился.
-        </p>
+        </SalaryNotice>
       ) : null}
       <div className="salary-motivation-body">
         <div className="salary-motivation-list">

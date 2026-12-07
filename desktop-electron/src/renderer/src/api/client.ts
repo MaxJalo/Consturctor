@@ -77,6 +77,7 @@ import type {
 } from '../extensions/externalOrder/externalOrderTypes'
 import type { MotivationResponse, MotivationUpload } from '../tabs/grid/salaryMotivation'
 import type { AnalysisStart, PositionState } from '../tabs/grid/salaryKpi'
+import type { SalarySource } from '../tabs/grid/salarySources'
 import { decodeAgentMessage, previewText } from './chatCodec'
 import { loadSession } from '../store/session'
 import { formatGatewayToolError } from '../workplace/onecSessionHints'
@@ -3078,6 +3079,42 @@ export class ApiClient {
 
   async cancelSalaryMotivation(uploadId: number): Promise<MotivationUpload> {
     return this.request<MotivationUpload>('POST', `/api/v1/salary/motivation/uploads/${uploadId}/cancel`, {
+      timeoutMs: 30_000
+    })
+  }
+
+  async getSalarySources(company: string): Promise<SalarySource[]> {
+    const data = await this.request<SalarySource[]>('GET', '/api/v1/salary/motivation/sources', {
+      params: { company },
+      timeoutMs: 30_000
+    })
+    return Array.isArray(data) ? data : []
+  }
+
+  async attachSalarySource(company: string, filePath: string, description = ''): Promise<SalarySource> {
+    const res = await window.api.upload<SalarySource>({
+      endpoint: '/api/v1/salary/motivation/sources',
+      filePath,
+      fieldName: 'file',
+      token: this.resolveToken(),
+      extraFields: { company, description },
+      timeoutMs: 120_000
+    })
+    if (!res.ok || !res.data) throw new ApiError(res.error || 'Не удалось прикрепить документ', res.status)
+    return res.data
+  }
+
+  async describeSalarySource(company: string, sourceId: number, description: string): Promise<SalarySource> {
+    return this.request<SalarySource>('PUT', `/api/v1/salary/motivation/sources/${sourceId}/description`, {
+      params: { company },
+      body: { description },
+      timeoutMs: 30_000
+    })
+  }
+
+  async detachSalarySource(company: string, sourceId: number): Promise<void> {
+    await this.request<unknown>('DELETE', `/api/v1/salary/motivation/sources/${sourceId}`, {
+      params: { company },
       timeoutMs: 30_000
     })
   }
