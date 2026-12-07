@@ -8,6 +8,7 @@ import {
   imapMailboxLogin,
   isImapStubMode
 } from '../utils/imapMail'
+import { decodeAmuralMail } from '../utils/amuralMailbox'
 import {
   dayKeyLocal,
   ensureOutlookMailRange,
@@ -229,7 +230,7 @@ export async function probeMailToday(
   options?: { comToday?: Record<string, unknown>[]; comOk?: boolean; comError?: string }
 ): Promise<MailProbeResult> {
   const day = dayKeyLocal(now)
-  const mailbox = imapMailboxLogin()
+  const mailbox = imapMailboxLogin(decodeAmuralMail)
   if (
     !options?.comToday &&
     probeCache &&
@@ -266,8 +267,8 @@ export async function probeMailToday(
       error: err instanceof Error ? err.message : 'Outlook недоступен'
     })),
     fetchImapStatus(),
-    fetchImapSearch({ date: day, limit: 50 }),
-    fetchImapListUnread(50)
+    fetchImapSearch({ date: day, limit: 50 }, decodeAmuralMail),
+    fetchImapListUnread(50, decodeAmuralMail)
   ])
 
   const imapMode = imapSearch.mode || imapUnread.mode || imapStatus?.mode || ''

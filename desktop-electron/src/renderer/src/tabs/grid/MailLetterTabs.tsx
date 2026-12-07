@@ -9,6 +9,7 @@ import {
   type OutlookMailAttachment,
   type OutlookMailDetail
 } from '../../utils/outlookMailActions'
+import { decodeAmuralMail } from '../../utils/amuralMailbox'
 import { fetchImapMessage, parseImapUid } from '../../utils/imapMail'
 import { decodeMimeHeader } from '../../utils/mimeHeader'
 import {
@@ -51,7 +52,7 @@ export function useMailDetail(mail: SpecMailRow | null): {
       }
       const uid = parseImapUid(mail)
       if (!uid) return
-      const res = await fetchImapMessage(uid)
+      const res = await fetchImapMessage(uid, decodeAmuralMail)
       if (!alive) return
       if (!res.ok) {
         setError(res.error || 'IMAP: не удалось загрузить письмо')

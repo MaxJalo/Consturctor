@@ -314,6 +314,7 @@ export function AssignmentsRegistryTable({
   rows,
   loading,
   emptyText,
+  loadingText,
   selectedId,
   onSelectRow,
   onOpenForm,
@@ -325,6 +326,7 @@ export function AssignmentsRegistryTable({
   rows: AssignmentRegistryRow[]
   loading?: boolean
   emptyText?: string
+  loadingText?: string
   selectedId?: string | null
   onSelectRow?: (row: AssignmentRegistryRow) => void
   onOpenForm?: (row: AssignmentRegistryRow) => void
@@ -527,7 +529,7 @@ export function AssignmentsRegistryTable({
                 <span className="registry-table-status-spin" aria-hidden>
                   <span className="spinner" />
                 </span>
-                <span>Загружаем реестр из 1С… (до 1 мин)</span>
+                <span>{loadingText || 'Загружаем реестр из 1С… (до 1 мин)'}</span>
               </td>
             </tr>
           ) : !sortedRows.length ? (

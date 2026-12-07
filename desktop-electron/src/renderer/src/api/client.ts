@@ -75,6 +75,8 @@ import type {
   ExternalOrderBrief,
   ExternalOrderMeta
 } from '../extensions/externalOrder/externalOrderTypes'
+import type { MotivationResponse, MotivationUpload } from '../tabs/grid/salaryMotivation'
+import type { AnalysisStart, PositionState } from '../tabs/grid/salaryKpi'
 import { decodeAgentMessage, previewText } from './chatCodec'
 import { loadSession } from '../store/session'
 import { formatGatewayToolError } from '../workplace/onecSessionHints'
@@ -435,6 +437,34 @@ function parseStyleRun(value: unknown): RegulationStyleRun {
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+}
+
+function parseSupportTicket(value: unknown): SupportTicketItem {
+  const data = asRecord(value)
+  const categoryRaw = String(data.category ?? '')
+  const category = categoryRaw === 'wish' || categoryRaw === 'bug' ? categoryRaw : ''
+  const originRaw = String(data.origin ?? '')
+  const origin = originRaw === 'constructor' || originRaw === 'orchestrator' ? originRaw : ''
+  const assigned = data.assignedTo ?? data.assigned_to
+  return {
+    id: String(data.id ?? ''),
+    threadId: String(data.threadId ?? data.thread_id ?? ''),
+    status: String(data.status ?? ''),
+    category,
+    origin,
+    subject: String(data.subject ?? ''),
+    priority: String(data.priority ?? ''),
+    assignedTo: assigned == null ? '' : String(assigned),
+    assigneeFio: data.assigneeFio == null && data.assignee_fio == null ? '' : String(data.assigneeFio ?? data.assignee_fio),
+    assignedAt: data.assignedAt == null && data.assigned_at == null ? '' : String(data.assignedAt ?? data.assigned_at),
+    authorId: String(data.authorId ?? data.author_id ?? ''),
+    authorFio: String(data.authorFio ?? data.author_fio ?? ''),
+    authorPosition: String(data.authorPosition ?? data.author_position ?? ''),
+    preview: String(data.preview ?? ''),
+    unread: Number(data.unread ?? 0) || 0,
+    queuedAt: data.queuedAt == null && data.queued_at == null ? '' : String(data.queuedAt ?? data.queued_at),
+    dueOn: data.dueOn == null && data.due_on == null ? '' : String(data.dueOn ?? data.due_on)
+  }
 }
 
 function asNullableNumber(value: unknown): number | null {
@@ -2943,22 +2973,44 @@ export class ApiClient {
   }
 
   async listSupportTickets(shelf: 'queue' | 'mine' | 'all' = 'all'): Promise<SupportTicketItem[]> {
-    const data = await this.request<{ items?: Record<string, unknown>[] }>(
-      'GET',
-      `/api/v1/chat/support/${shelf}`,
-      { timeoutMs: 20_000 }
-    )
-    return ((data.items ?? []) as Record<string, unknown>[]).map((item) => ({
-      id: String(item.id ?? ''),
-      threadId: String(item.thread_id ?? item.threadId ?? ''),
-      status: String(item.status ?? ''),
-      assignedTo: String(item.assigned_to ?? item.assignedTo ?? ''),
-      authorId: String(item.author_id ?? item.authorId ?? ''),
-      authorFio: String(item.author_fio ?? item.authorFio ?? ''),
-      authorPosition: String(item.author_position ?? item.authorPosition ?? ''),
-      preview: String(item.preview ?? ''),
-      queuedAt: String(item.queued_at ?? item.queuedAt ?? '')
-    }))
+    const data = await this.request<{ items?: unknown[] }>('GET', `/api/v1/chat/support/${shelf}`, {
+      timeoutMs: 20_000
+    })
+    return (data.items ?? []).map(parseSupportTicket)
+  }
+
+  async listMySupportTickets(): Promise<SupportTicketItem[]> {
+    const data = await this.request<{ items?: unknown[] }>('GET', '/api/v1/chat/support/my', {
+      timeoutMs: 20_000
+    })
+    return (data.items ?? []).map(parseSupportTicket)
+  }
+
+  async claimSupportTicket(ticketId: string): Promise<void> {
+    await this.chatCommand({ type: 'ticket_assign', ticket_id: ticketId })
+  }
+
+  async assignSupportTicket(
+    ticketId: string,
+    assignee: 'self' | 'kartashova' | 'zhalybin' | 'mangasaryan'
+  ): Promise<void> {
+    await this.chatCommand({
+      type: 'ticket_assign',
+      ticket_id: ticketId,
+      assigned_to: assignee === 'self' ? '' : assignee
+    })
+  }
+
+  async closeSupportTicket(ticketId: string): Promise<void> {
+    await this.chatCommand({ type: 'ticket_close', ticket_id: ticketId })
+  }
+
+  async completeSupportTicket(ticketId: string): Promise<void> {
+    await this.chatCommand({ type: 'ticket_done', ticket_id: ticketId })
+  }
+
+  async rejectSupportTicket(ticketId: string): Promise<void> {
+    await this.chatCommand({ type: 'ticket_reject', ticket_id: ticketId })
   }
 
   async fetchDataUrl(url: string): Promise<string | null> {
@@ -3001,6 +3053,67 @@ export class ApiClient {
       { timeoutMs: 30_000 }
     )
     return parsePositionKpiMethodology(data ?? {})
+  }
+
+  // ---------- Salary motivation ----------
+  async getSalaryMotivation(company: string, uploadId = 0): Promise<MotivationResponse> {
+    return this.request<MotivationResponse>('GET', '/api/v1/salary/motivation', {
+      params: { company, upload_id: uploadId || undefined },
+      timeoutMs: 30_000
+    })
+  }
+
+  async uploadSalaryMotivation(company: string, filePath: string): Promise<MotivationUpload> {
+    const res = await window.api.upload<MotivationUpload>({
+      endpoint: '/api/v1/salary/motivation/uploads',
+      filePath,
+      fieldName: 'file',
+      token: this.resolveToken(),
+      extraFields: { company },
+      timeoutMs: 120_000
+    })
+    if (!res.ok || !res.data) throw new ApiError(res.error || 'Не удалось загрузить положение', res.status)
+    return res.data
+  }
+
+  async cancelSalaryMotivation(uploadId: number): Promise<MotivationUpload> {
+    return this.request<MotivationUpload>('POST', `/api/v1/salary/motivation/uploads/${uploadId}/cancel`, {
+      timeoutMs: 30_000
+    })
+  }
+
+  async getSalaryPosition(uploadId: number, cardNo: number): Promise<PositionState> {
+    return this.request<PositionState>('GET', `/api/v1/salary/motivation/uploads/${uploadId}/positions/${cardNo}`, {
+      timeoutMs: 30_000
+    })
+  }
+
+  async analyseSalaryPosition(uploadId: number, cardNo: number, force = false): Promise<AnalysisStart> {
+    return this.request<AnalysisStart>(
+      'POST',
+      `/api/v1/salary/motivation/uploads/${uploadId}/positions/${cardNo}/analysis`,
+      { body: { force }, timeoutMs: 60_000 }
+    )
+  }
+
+  async cancelSalaryAnalysis(analysisId: number): Promise<PositionState> {
+    return this.request<PositionState>('POST', `/api/v1/salary/motivation/analyses/${analysisId}/cancel`, {
+      timeoutMs: 30_000
+    })
+  }
+
+  async calculateSalaryKpi(analysisId: number, kpiNo: number, period: string): Promise<PositionState> {
+    return this.request<PositionState>(
+      'POST',
+      `/api/v1/salary/motivation/analyses/${analysisId}/kpis/${kpiNo}/calcs`,
+      { body: { period }, timeoutMs: 60_000 }
+    )
+  }
+
+  async cancelSalaryCalc(calcId: number): Promise<PositionState> {
+    return this.request<PositionState>('POST', `/api/v1/salary/motivation/calcs/${calcId}/cancel`, {
+      timeoutMs: 30_000
+    })
   }
 
   async getPositionKpiCompensation(to = ''): Promise<PositionKpiCompensation> {
@@ -3185,6 +3298,14 @@ export class ApiClient {
       { body: { message }, timeoutMs: 120_000 }
     )
     return parsePositionKpiBuild(data ?? {})
+  }
+
+  async getPsdAssignments(): Promise<{ fileName: string; assignments: Record<string, unknown>[] }> {
+    const data = await this.request<Record<string, unknown>>('GET', '/api/v1/workplace/psd-assignments')
+    const assignments = Array.isArray(data.assignments)
+      ? data.assignments.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+      : []
+    return { fileName: String(data.file_name || '').trim(), assignments }
   }
 
   async getWorkplaceKpi(params: { from?: string; to?: string } = {}): Promise<import('../workplace/workplaceKpiTypes').WorkplaceKpiDashboard> {

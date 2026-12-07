@@ -21,6 +21,7 @@ export type WorkplaceTabKey =
   | 'meetings'
   | 'decisions'
   | 'kpi'
+  | 'salary'
   | 'history'
   | 'knowledge'
   | 'onec_chatbot'
@@ -102,6 +103,10 @@ export const TAB_REGISTRY: Record<WorkplaceTabKey, TabRegistryEntry> = {
     subtitle: 'Ключевые показатели сотрудника и ИИ-агентов',
     headerActions: <KpiExportReportButton />
   },
+  salary: {
+    title: PAGE_LABELS.salary,
+    subtitle: 'Оклад и базовая премия подчинённых за выбранный месяц'
+  },
   history: {
     title: PAGE_LABELS.history,
     subtitle: 'Журнал действий пользователя, процессов и ИИ-агентов',
@@ -121,7 +126,7 @@ export const TAB_REGISTRY: Record<WorkplaceTabKey, TabRegistryEntry> = {
   },
   assignments_registry: {
     title: 'Реестр поручений',
-    subtitle: 'Журнал поручений АСТ00: контроль сроков, статусов и проверка закрытия через ИИ'
+    subtitle: 'НПО, ИТЦ, Авион и другие организации: сроки, статусы и проверка закрытия'
   },
   subordinate_tasks: {
     title: PAGE_LABELS.subordinate_tasks,

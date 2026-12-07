@@ -69,9 +69,9 @@ export const EXTENSION_MODULES: ExtensionModule[] = [
     pageKey: 'assignments_registry',
     navLabel: 'Реестр поручений',
     title: 'Реестр поручений',
-    subtitle: 'Журнал поручений АСТ00: контроль сроков, статусов и проверка закрытия через ИИ',
+    subtitle: 'НПО, ИТЦ, Авион и другие организации: сроки, статусы и проверка закрытия',
     description:
-      'Журнал поручений АСТ00: плитки, фильтр по датам, таблица с сортировкой и проверка незакрытых поручений через ИИ-агента.',
+      'Реестр поручений по организациям: НПО из 1С, ИТЦ, Авион и остальные из файла секретаря РК.',
     positionGroups: ['director_assistants'],
     canAccess: canUseAssignmentsRegistry,
     renderTab: ({ user, onRunAgent, onOpenRun, registryTile }) => (
