@@ -28,6 +28,10 @@ MODEL_PARAMS = [{"id": "reasoning_effort", "value": "high"}, {"id": "fast", "val
 BEAT_S = 3
 CANCEL_GRACE_S = 20
 WORK_ROOT = access_advisor.BACKEND_DIR / "var" / "server-agents"
+# Ход одноразовый, его не продолжают: своё хранилище SDK, которое удаляется сразу после хода.
+# В общем хранилище SDK читает и переписывает весь файл контрольных точек на каждом шаге:
+# когда он дорастает до сотен МБ, runner падает с out of memory.
+SDK_ROOT = WORK_ROOT / "sdk-runs"
 
 TOOL_ACTIVITY = {
     "read": "Читает файл",
@@ -52,7 +56,16 @@ class Turn:
         return final_text(self.events)
 
 
-def request(*, run_id: str, prompt: str, title: str, workspace: Path, attachments: list[dict] | None = None) -> dict:
+def request(
+    *,
+    run_id: str,
+    prompt: str,
+    title: str,
+    workspace: Path,
+    attachments: list[dict] | None = None,
+    model_params: list[dict[str, str]] | None = None,
+) -> dict:
+    """Ход агента без планирования: mode agent сразу работает, ход plan конфигурации 2 не запускается."""
     return {
         "type": "run",
         "sessionId": run_id,
@@ -61,11 +74,11 @@ def request(*, run_id: str, prompt: str, title: str, workspace: Path, attachment
         "attachments": attachments or [],
         "title": title,
         "model": MODEL,
-        "modelParams": MODEL_PARAMS,
+        "modelParams": model_params or MODEL_PARAMS,
         "cwd": str(workspace),
         "resumeAgentId": "",
         "python": sys.executable,
-        "storeDir": str(access_advisor.SDK_STORE),
+        "storeDir": str(SDK_ROOT / run_id),
     }
 
 
@@ -154,10 +167,67 @@ def run_turn(
     cancelled_text: str,
 ) -> Turn:
     """Один ход runner. outcome: finished | cancelled | error."""
+    events: list[dict[str, Any]] = []
+    _sweep_stores()
+    store = Path(turn_request["storeDir"])
+    store.mkdir(parents=True, exist_ok=True)
+    try:
+        watch = _run_process(workspace, turn_request, events, beat, activity, timeout_s)
+    finally:
+        shutil.rmtree(store, ignore_errors=True)
+    if watch.cancelled:
+        return Turn("cancelled", cancelled_text, events)
+    if watch.timed_out:
+        return Turn("error", f"Агент не уложился в {timeout_s // 60} минут", events)
+    done = next((item for item in reversed(events) if item.get("type") == "done"), {})
+    status = str(done.get("status") or "")
+    if status == "finished":
+        return Turn("finished", "", events)
+    failure = next(
+        (str(item.get("text") or "") for item in reversed(events) if item.get("type") == "error" and item.get("text")),
+        "",
+    )
+    stderr_tail = (workspace / "runner.err").read_bytes()[-1500:].decode("utf-8", errors="replace").strip()
+    detail = failure or str(done.get("result") or "") or _sdk_error(events) or stderr_tail
+    return Turn("error", (detail or f"Агент завершился со статусом {status or watch.proc.returncode}")[:2000], events)
+
+
+def _sdk_error(events: list[dict[str, Any]]) -> str:
+    """Ошибка хода из ответа SDK: runner передаёт её только в трассировке «результат хода»."""
+    for item in reversed(events):
+        if item.get("type") != "trace" or item.get("kind") != "результат хода":
+            continue
+        error = (item.get("data") or {}).get("error")
+        if isinstance(error, dict):
+            error = error.get("message") or json.dumps(error, ensure_ascii=False)
+        if error:
+            return str(error)
+    return ""
+
+
+def _sweep_stores() -> None:
+    """Хранилище хода удаляется сразу после хода; остаётся только от хода, оборванного перезапуском сервера."""
+    if not SDK_ROOT.is_dir():
+        return
+    stale = time.time() - 86400
+    for child in SDK_ROOT.iterdir():
+        try:
+            if child.stat().st_mtime < stale:
+                shutil.rmtree(child, ignore_errors=True)
+        except OSError:
+            continue
+
+
+def _run_process(
+    workspace: Path,
+    turn_request: dict[str, Any],
+    events: list[dict[str, Any]],
+    beat: Callable[[str], bool],
+    activity: Callable[[dict[str, Any]], str],
+    timeout_s: int,
+) -> _Watch:
     node = shutil.which("node") or "node"
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    events: list[dict[str, Any]] = []
-    access_advisor.SDK_STORE.mkdir(parents=True, exist_ok=True)
     with (workspace / "runner.err").open("wb") as stderr:
         proc = subprocess.Popen(
             [node, str(access_advisor.CONFIG_DIR / "runner.mjs")],
@@ -192,21 +262,7 @@ def run_turn(
                     proc.stdin.close()
                 except OSError:
                     pass
-    if watch.cancelled:
-        return Turn("cancelled", cancelled_text, events)
-    if watch.timed_out:
-        return Turn("error", f"Агент не уложился в {timeout_s // 60} минут", events)
-    done = next((item for item in reversed(events) if item.get("type") == "done"), {})
-    status = str(done.get("status") or "")
-    if status == "finished":
-        return Turn("finished", "", events)
-    failure = next(
-        (str(item.get("text") or "") for item in reversed(events) if item.get("type") == "error" and item.get("text")),
-        "",
-    )
-    stderr_tail = (workspace / "runner.err").read_bytes()[-1500:].decode("utf-8", errors="replace").strip()
-    detail = failure or str(done.get("result") or "") or stderr_tail
-    return Turn("error", (detail or f"Агент завершился со статусом {status or proc.returncode}")[:2000], events)
+    return watch
 
 
 def remember(*, run_id: str, prompt: str, turn: Turn, agent_id: str, title: str) -> None:

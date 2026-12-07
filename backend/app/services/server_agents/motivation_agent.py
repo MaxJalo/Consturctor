@@ -131,7 +131,7 @@ def document_text(name: str, data: bytes) -> str:
             return _xlsx_text(data)
         if ext == ".pdf":
             return _pdf_text(data)
-        if ext in {".txt", ".md"}:
+        if ext in {".txt", ".md", ".csv"}:
             return data.decode("utf-8-sig", errors="replace")
     except Exception:
         logger.info("salary motivation: no text from %s", name, exc_info=True)

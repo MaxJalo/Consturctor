@@ -1,5 +1,5 @@
 """Мотивация компаний для вкладки «Зарплата» Оркестратора: загрузки положения о премировании, KPI должностей,
-разбор должностей по таблицам 1С и расчёт KPI по сотрудникам."""
+разбор должностей по таблицам 1С, документы-источники помимо 1С и расчёт KPI по сотрудникам."""
 
 from __future__ import annotations
 
@@ -190,6 +190,28 @@ class SalaryKpiCalc(_AgentRun, Base):
     kpi_no: Mapped[int] = mapped_column(Integer, nullable=False)
     # Первое число расчётного месяца.
     period: Mapped[date] = mapped_column(Date, nullable=False)
+
+
+class SalarySource(_AgentRun, Base):
+    """Документ-источник компании помимо 1С: агенты KPI учитывают его, пока его не открепят.
+    processing — агент составляет описание, ready — описание есть, needs_input — описание должен дать человек."""
+
+    __tablename__ = "itc_salary_source"
+    __table_args__ = (
+        Index("itc_salary_source_company", "company"),
+        Index("itc_salary_source_run", "run_id"),
+    )
+
+    id: Mapped[int] = mapped_column(_ID, primary_key=True, autoincrement=True)
+    company: Mapped[str] = mapped_column(Text, nullable=False)
+    file_name: Mapped[str] = mapped_column(Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # Что за документ и какие данные в нём хранятся.
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    # agent или user — кто написал описание.
+    described_by: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    # Что агент не понял в документе — вопрос человеку при needs_input.
+    question: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
 
 
 class SalaryKpiEmployee(Base):
