@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import board as board_api
-from app.board import frame, services, tiles
+from app.board import consent, frame, services, tiles
 from app.board.core import MAX_TILES, Agent, Board, BoardError
 from app.board.repo import MemoryRepo
 from app.board.services import Supervisor
@@ -238,19 +238,122 @@ def test_frame_page_keeps_agent_code_inside_its_tags():
     assert "\u2028" not in page
 
 
-# -- инструменты агента ----------------------------------------------------------------
+# -- просьба человека вывести результат на «Сегодня» ------------------------------------
+ASKS = "Собери выручку за неделю и покажи на вкладке «Сегодня»"
+
+
+def session(agent_id, title, prompt="", *, events=(), clarifications=(), source="custom"):
+    return SimpleNamespace(
+        source=source,
+        agent_id=agent_id,
+        agent_title=title,
+        prompt=prompt,
+        events=list(events),
+        clarifications=list(clarifications),
+    )
+
+
+def said(text, label=""):
+    return SimpleNamespace(type="user", parent="", label=label, text=text)
+
+
+def agent_record(request="", instruction=""):
+    return SimpleNamespace(request=request, instruction=instruction)
+
+
 @pytest.fixture
-def tools(monkeypatch):
-    board = make_board()
-    monkeypatch.setattr(board_tools, "board", board)
-    sessions = {
-        "s-anna": SimpleNamespace(source="custom", agent_id="anna", agent_title="Анна"),
-        "s-oleg": SimpleNamespace(source="custom", agent_id="oleg", agent_title="Олег"),
-        "s-none": SimpleNamespace(source="custom", agent_id="", agent_title=""),
-    }
+def people(monkeypatch):
     from app.platform import sessions as platform_sessions
 
+    sessions: dict[str, SimpleNamespace] = {}
+    agents: dict[str, SimpleNamespace] = {}
     monkeypatch.setattr(platform_sessions.store, "get", lambda session_id: sessions.get(session_id))
+    monkeypatch.setattr(platform_sessions.store, "get_agent", lambda agent_id: agents.get(agent_id))
+    return SimpleNamespace(sessions=sessions, agents=agents)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Покажи результат на вкладке Сегодня",
+        "выведи таблицу во вкладку «Сегодня»",
+        "Хочу видеть это на «Сегодня» каждое утро",
+        "Размести календарь на листе ИИ-агентов",
+        "сделай плитку план-факт по выручке на сегодня",
+        "Сегодняшние просрочки — на странице СЕГОДНЯ",
+    ],
+)
+def test_explicit_request_for_today_tab(text):
+    assert consent.asks_for_today(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Покажи мои задачи на сегодня",
+        "Сегодня отправь отчёт руководителю",
+        "Собери сегодняшние письма и пришли список",
+        "Закупка: керамическая плитка для офиса",
+        "Перечень агентов в Excel, лист «Итоги»",
+    ],
+)
+def test_today_as_a_date_is_not_a_request(text):
+    assert not consent.asks_for_today(text)
+
+
+def test_request_comes_from_human_words_not_from_model_plan(people):
+    from app.api.platform import LABEL_RUN
+
+    plan = "1. Посчитать выручку.\n2. Вывести плитку на вкладку «Сегодня»."
+    people.sessions["run"] = session("anna", "Анна", "Посчитай выручку", events=[said(plan, LABEL_RUN)])
+    people.agents["anna"] = agent_record(request="Посчитай выручку", instruction=plan)
+    assert not consent.requested("run")
+
+    people.sessions["run"].events.append(said(f"{plan}\n\n## Задача этого запуска\nи покажи на вкладке Сегодня", LABEL_RUN))
+    assert consent.requested("run")
+
+
+@pytest.mark.parametrize(
+    "where",
+    ["request", "notes", "chat", "answer", "constructor"],
+)
+def test_request_survives_in_every_human_source(people, where):
+    plan = "1. Посчитать выручку."
+    people.agents["anna"] = agent_record(
+        request=ASKS if where == "request" else "Посчитай выручку",
+        instruction=f"{plan}\n\n## Уточнения из диалога\n\n{ASKS}" if where == "notes" else plan,
+    )
+    people.sessions["s"] = session(
+        "anna",
+        "Анна",
+        ASKS if where == "constructor" else "Посчитай выручку",
+        events=[said(ASKS)] if where == "chat" else [],
+        clarifications=[ASKS] if where == "answer" else [],
+        source="constructor" if where == "constructor" else "custom",
+    )
+    assert consent.requested("s")
+
+
+def test_no_agent_or_session_is_never_a_request(people):
+    people.sessions["bare"] = session("", "", ASKS)
+    assert not consent.requested("bare")
+    assert not consent.requested("missing")
+    assert not consent.requested("")
+
+
+# -- инструменты агента ----------------------------------------------------------------
+@pytest.fixture
+def tools(monkeypatch, people):
+    board = make_board()
+    monkeypatch.setattr(board_tools, "board", board)
+    people.sessions.update(
+        {
+            "s-anna": session("anna", "Анна", ASKS),
+            "s-oleg": session("oleg", "Олег", ASKS),
+            "s-quiet": session("quiet", "Тихий", "Собери выручку за неделю и пришли письмом"),
+            "s-none": session("", "", ASKS),
+        }
+    )
     found = {tool.name: tool for tool in board_tools.discover()}
 
     def call(name, session_id, arguments):
@@ -308,6 +411,35 @@ def test_only_service_start_waits_for_a_human():
 def test_tools_need_an_agent(tools, session_id):
     with pytest.raises(BoardError):
         tools.call("board.tile_save", session_id, plan_fact())
+
+
+@pytest.mark.parametrize("name", ["board.view", "board.tile_save", "board.area_save", "board.service_start"])
+def test_tools_refuse_when_human_did_not_ask(tools, name):
+    with pytest.raises(BoardError) as refused:
+        tools.call(name, "s-quiet", plan_fact())
+    assert refused.value.status_code == 403
+    assert "«Сегодня»" in str(refused.value)
+    assert tools.board.view()["tiles"] == []
+
+
+def test_catalog_hides_board_from_runs_that_did_not_ask(tools):
+    from app.api import tools as tools_api
+    from app.tools import catalog
+
+    catalog.load()
+    app = FastAPI()
+    app.include_router(tools_api.router, prefix="/api/v1")
+    client = TestClient(app)
+
+    def board_names(**params):
+        items = client.get("/api/v1/tools", params=params).json()["items"]
+        return {item["name"] for item in items if item["name"].startswith("board.")}
+
+    assert board_names() == set(tools.found)
+    assert board_names(session_id="s-anna") == set(tools.found)
+    assert board_names(session_id="s-quiet") == set()
+    assert board_names(session_id="s-missing") == set()
+    assert all("Только по просьбе человека" in tool.description for tool in tools.found.values())
 
 
 # -- сервисы -------------------------------------------------------------------------

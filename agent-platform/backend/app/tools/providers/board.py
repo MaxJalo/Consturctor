@@ -2,7 +2,8 @@
 
 Кто вызывает — понятно по сессии, которую передаёт MCP-сервер конфигурации (app.tools.invoke.caller),
 а не по аргументам агента. Агент — это агент платформы или Конструктора этой сессии; без агента лист
-не меняется.
+не меняется. Лист открыт запуску, только если человек сам попросил вывести результат на вкладку
+«Сегодня» (app.board.consent).
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from typing import Any
 
 from starlette.concurrency import run_in_threadpool
 
+from app.board import consent
 from app.board.core import Agent, BoardError
 from app.board.live import board, supervisor
 from app.tools.invoke import caller
@@ -20,6 +22,10 @@ from app.tools.registry import Invoker, SideEffect
 
 _SOURCE = "app/tools/providers/board.py"
 _SHEET = "лист «ИИ-агенты» на вкладке «Сегодня» у человека, который запустил агента"
+_ON_REQUEST = (
+    "Только по просьбе человека: инструмент доступен, когда человек сам написал, что хочет видеть результат "
+    "на вкладке «Сегодня». Лист дополняет обычный ответ, а не заменяет его."
+)
 
 
 def agent_of(session_id: Any) -> Agent:
@@ -28,6 +34,8 @@ def agent_of(session_id: Any) -> Agent:
     session = store.get(str(session_id)) if session_id else None
     if session is None or not session.agent_id:
         raise BoardError("Лист «ИИ-агенты» меняют только ИИ-агенты: у этого запуска нет агента")
+    if not consent.requested(session_id):
+        raise BoardError(consent.REFUSAL, 403)
     return Agent(key=f"{session.source}:{session.agent_id}", title=session.agent_title.strip() or "ИИ-агент")
 
 
@@ -209,7 +217,7 @@ def discover() -> list[ImplementedTool]:
         ImplementedTool(
             name=name,
             project="TurboTester",
-            description=description,
+            description=f"{description} {_ON_REQUEST}",
             input_schema=schema,
             execution="local",
             source_path=_SOURCE,

@@ -188,8 +188,9 @@ def _description(spec: dict[str, Any]) -> str:
 def _load_tools() -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
     import httpx
 
+    params = {"session_id": _session_id()} if _session_id() else None
     with httpx.Client(timeout=CATALOG_TIMEOUT_S, trust_env=False) as client:
-        response = client.get(f"{_api_base()}/api/v1/tools")
+        response = client.get(f"{_api_base()}/api/v1/tools", params=params)
     response.raise_for_status()
     tools: list[dict[str, Any]] = []
     specs: dict[str, dict[str, Any]] = {}
