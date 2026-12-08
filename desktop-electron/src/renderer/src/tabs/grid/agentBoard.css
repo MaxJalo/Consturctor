@@ -1,0 +1,153 @@
+/* Два листа вкладки «Сегодня»: свой и лист ИИ-агентов. */
+.today-sheets {
+  position: relative;
+  min-width: 0;
+}
+.today-sheets.is-moving {
+  overflow-x: clip;
+  /* Лист уезжает до края вкладки, а не до её внутреннего отступа (.orch-grid-today: 28px). */
+  overflow-clip-margin: 28px;
+}
+.today-sheets-track {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+}
+.today-sheet {
+  flex: 0 0 100%;
+  min-width: 0;
+}
+.today-sheet.is-parked {
+  display: none;
+}
+.today-sheets.is-moving .today-sheet {
+  pointer-events: none;
+}
+.today-sheets-arrow {
+  position: fixed;
+  z-index: 20;
+  transform: translateY(-50%);
+}
+.today-sheets-arrow.is-next {
+  transform: translate(-100%, -50%);
+}
+
+/* Лист ИИ-агентов */
+.agent-board-status {
+  margin: 14px 0 0;
+}
+
+/* Плитка — как плитки первого листа: белая, подпись обычным начертанием. Светофор — точка, как у
+   непрочитанного письма; цифра окрашена, только когда требует внимания (как просрочка на «Сегодня»). */
+.agent-board-tile {
+  cursor: default;
+  font-size: 13.3333px;
+}
+.agent-board-tile:hover {
+  border-color: #ececec;
+}
+.agent-board-tile .ht-metric-value {
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+.agent-board-main {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-board-rest {
+  flex: none;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: #8d8d8d;
+  white-space: nowrap;
+}
+.agent-board-light {
+  flex: none;
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: currentColor;
+}
+.agent-board-label,
+.agent-board-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-board-label {
+  display: block;
+}
+.agent-board-tile.is-green .agent-board-light {
+  color: #2e9d57;
+}
+.agent-board-tile.is-yellow .agent-board-light,
+.agent-board-tile.is-yellow .agent-board-main {
+  color: #f57c00;
+}
+.agent-board-tile.is-red .agent-board-light,
+.agent-board-tile.is-red .agent-board-main {
+  color: #e53935;
+}
+
+.agent-board-areas {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.agent-board-area {
+  min-width: 0;
+  max-height: none;
+  overflow: hidden;
+}
+.agent-board-area.is-full {
+  grid-column: 1 / -1;
+}
+.agent-board-area .ht-card-h {
+  position: static;
+  gap: 12px;
+}
+.agent-board-area .ht-card-h h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-board-owner {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-board-live {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #2e9d57;
+}
+.agent-board-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: #fff;
+}
+.agent-board-empty {
+  max-height: none;
+}
+
+@media (max-width: 980px) {
+  .agent-board-areas {
+    grid-template-columns: 1fr;
+  }
+}

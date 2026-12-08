@@ -126,7 +126,7 @@ export interface ToolSpec {
   requires_approval: boolean
   timeout_seconds: number
   requires: string[]
-  source: { project: 'NewConstructor' | 'AIAgentBack'; path: string } | null
+  source: { project: 'NewConstructor' | 'AIAgentBack' | 'TurboTester'; path: string } | null
   replaces: string[]
   available: boolean
   unavailable_reason: string

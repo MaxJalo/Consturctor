@@ -13,7 +13,7 @@ from typing import Any, Awaitable, Callable, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 SideEffect = Literal["read", "create_draft", "write", "dangerous"]
-SourceProject = Literal["NewConstructor", "AIAgentBack"]
+SourceProject = Literal["NewConstructor", "AIAgentBack", "TurboTester"]
 # local — выполняется в процессе стенда; server — проксируется на backend Constructor.
 Execution = Literal["local", "server"]
 Invoker = Callable[[dict[str, Any]], Awaitable[Any]]

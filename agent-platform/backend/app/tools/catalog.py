@@ -27,10 +27,14 @@ _loaded = False
 
 
 def _providers() -> list[tuple[str, Callable[[], list[ImplementedTool]]]]:
-    from app.tools.providers import aiagentback, constructor
+    from app.tools.providers import aiagentback, board, constructor
 
     # Порядок важен: при совпадении имён побеждает реализация Constructor.
-    return [("NewConstructor", constructor.discover), ("AIAgentBack", aiagentback.discover)]
+    return [
+        ("NewConstructor", constructor.discover),
+        ("AIAgentBack", aiagentback.discover),
+        ("TurboTester", board.discover),
+    ]
 
 
 def discover_implementations() -> tuple[dict[str, ImplementedTool], dict[str, str]]:
