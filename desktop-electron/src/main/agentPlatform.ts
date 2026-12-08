@@ -192,6 +192,8 @@ export class AgentPlatform {
       ERP_PASSWORD: erpPassword,
       // Каталог агентов всех сотрудников созданию агента не нужен: не опрашиваем базу каждую минуту.
       CONSTRUCTOR_SYNC_ENABLED: 'false',
+      // Сервисы областей листа «ИИ-агенты» держит Оркестратор этого компьютера: здесь они только пишутся в базу.
+      BOARD_RUN_SERVICES: 'false',
       PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH || (existsSync(browsers) ? browsers : ''),
       PATH: pathParts.join(delimiter),
       Path: pathParts.join(delimiter)

@@ -3,6 +3,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from app.board import consent
 from app.tools.invoke import ToolCallResult, invoke_tool
 from app.tools.registry import get_tool, list_groups, list_tools
 
@@ -19,8 +20,12 @@ class NamedToolInvokeBody(ToolInvokeBody):
 
 
 @router.get("/tools")
-def get_tools() -> dict[str, object]:
-    return {"items": [item.model_dump() for item in list_tools()]}
+def get_tools(session_id: str = "") -> dict[str, object]:
+    """С session_id — набор для этого запуска: лист «ИИ-агенты» только тем, кого человек о нём просил."""
+    items = list_tools()
+    if session_id and not consent.requested(session_id):
+        items = [item for item in items if not item.name.startswith(consent.TOOL_PREFIX)]
+    return {"items": [item.model_dump() for item in items]}
 
 
 @router.get("/tools/groups")
