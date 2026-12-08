@@ -1,0 +1,300 @@
+"""Сервисы областей листа: процесс, который агент написал для своей области, живёт, пока работает платформа.
+
+Код сервиса лежит в папке агента (PLATFORM_DATA_DIR/board/<агент>/service). Платформа запускает его на
+127.0.0.1 и передаёт PORT; скрипт области ходит только на этот адрес. Сервис может записать данные
+области (POST BOARD_DATA_URL с заголовком X-Board-Token) — они сохранятся в базе и будут видны, даже когда
+сервис не запущен. Ключей и паролей платформы в окружении сервиса нет. Упал — перезапуск, после
+RESTARTS падений подряд — ошибка в board.view. При старте платформы сервисы этого компьютера поднимаются снова.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from app.board.core import Agent, Board, BoardError
+
+logger = logging.getLogger(__name__)
+
+RUNTIMES = ("python", "node")
+MAX_FILES = 40
+MAX_FILE_BYTES = 1_000_000
+MAX_ARGS = 10
+LOG_BYTES = 1_000_000
+LOG_TAIL_CHARS = 4_000
+RESTARTS = 3
+RESTART_WINDOW_S = 120.0
+RESTART_DELAY_S = 3.0
+START_GRACE_S = 1.5
+_SAFE_KEY = re.compile(r"[^a-zA-Z0-9_-]+")
+# Системные переменные, без которых процесс на Windows не откроет сокет и не найдёт временную папку.
+_PASSED_ENV = ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE",
+               "LOCALAPPDATA", "APPDATA", "HOMEDRIVE", "HOMEPATH", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
+               "PYTHONNOUSERSITE")
+
+
+@dataclass
+class _Run:
+    area_id: str
+    agent_key: str
+    folder: Path
+    command: list[str]
+    port: int
+    token: str = ""
+    process: subprocess.Popen[bytes] | None = None
+    crashes: list[float] = field(default_factory=list)
+    error: str = ""
+    stopping: bool = False
+
+
+def _free_port(preferred: int = 0) -> int:
+    for port in ([preferred] if preferred else []) + [0]:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            try:
+                probe.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return probe.getsockname()[1]
+    raise BoardError("Нет свободного порта для сервиса", 503)
+
+
+def _relative(name: str) -> PurePosixPath:
+    path = PurePosixPath(name.replace("\\", "/"))
+    if not name.strip() or path.is_absolute() or ":" in name or ".." in path.parts:
+        raise BoardError(f"Файл сервиса {name!r}: нужен путь внутри папки сервиса, без «..» и диска")
+    return path
+
+
+def _kill(process: subprocess.Popen[bytes]) -> None:
+    if process.poll() is not None:
+        return
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True, check=False)
+    else:
+        process.kill()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+class Supervisor:
+    def __init__(self, board: Board, root: Callable[[], Path], api_url: Callable[[], str]) -> None:
+        self._board = board
+        self._root = root
+        self._api_url = api_url
+        self._runs: dict[str, _Run] = {}
+        self._lock = threading.RLock()
+        board.set_service_state(self.state)
+
+    def folder(self, agent_key: str) -> Path:
+        path = self._root() / "board" / _SAFE_KEY.sub("_", agent_key) / "service"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    # -- состояние -----------------------------------------------------------
+    def state(self, area: dict[str, Any]) -> dict[str, Any]:
+        spec = area.get("service")
+        if not spec:
+            return {"state": "none", "url": "", "port": 0, "error": ""}
+        with self._lock:
+            run = self._runs.get(area["id"])
+        if run is None:
+            other_host = spec.get("host") and spec.get("host") != socket.gethostname()
+            return {
+                "state": "stopped",
+                "url": "",
+                "port": 0,
+                "error": f"Сервис запускали на компьютере {spec['host']}" if other_host else "",
+            }
+        alive = run.process is not None and run.process.poll() is None
+        return {
+            "state": "running" if alive else "error" if run.error else "starting",
+            "url": f"http://127.0.0.1:{run.port}" if alive else "",
+            "port": run.port,
+            "error": run.error,
+        }
+
+    def log_tail(self, agent_key: str) -> str:
+        log = self.folder(agent_key) / "service.log"
+        if not log.is_file():
+            return ""
+        with log.open("rb") as handle:
+            handle.seek(max(0, log.stat().st_size - LOG_TAIL_CHARS))
+            return handle.read().decode("utf-8", errors="replace")
+
+    def check_token(self, area_id: str, token: str) -> bool:
+        with self._lock:
+            run = self._runs.get(area_id)
+        return bool(run and run.token and token and secrets.compare_digest(run.token, token))
+
+    # -- агент -------------------------------------------------------------------
+    def start(self, agent: Agent, args: dict[str, Any]) -> dict[str, Any]:
+        area = self._board.own_area(agent)
+        if area is None:
+            raise BoardError("Сначала создайте свою область: board.area_save, потом подключайте к ней сервис", 409)
+        runtime = str(args.get("runtime") or "").strip()
+        if runtime not in RUNTIMES:
+            raise BoardError("runtime: python или node")
+        folder = self.folder(agent.key)
+        self._write_files(folder, args.get("files") or {})
+        script = _relative(str(args.get("script") or ""))
+        if not (folder / script).is_file():
+            raise BoardError(f"В папке сервиса нет {script}: передайте его в files")
+        extra = [str(item) for item in args.get("args") or []][:MAX_ARGS]
+        spec = {
+            "runtime": runtime,
+            "script": script.as_posix(),
+            "args": extra,
+            "host": socket.gethostname(),
+            "port": (area.get("service") or {}).get("port") or 0,
+        }
+        self.stop_area(area["id"])
+        run = self._launch(area["id"], agent.key, spec)
+        spec["port"] = run.port
+        self._board.set_service(agent, spec)
+        time.sleep(START_GRACE_S)
+        return {**self.state({"id": area["id"], "service": spec}), "folder": str(folder), "log": self.log_tail(agent.key)}
+
+    def stop(self, agent: Agent) -> dict[str, Any]:
+        area = self._board.own_area(agent)
+        if area is None or not area.get("service"):
+            raise BoardError("У области агента нет сервиса", 404)
+        self.stop_area(area["id"])
+        self._board.set_service(agent, None)
+        return {"state": "none"}
+
+    def _write_files(self, folder: Path, files: Any) -> None:
+        if not isinstance(files, dict):
+            raise BoardError("files — объект {\"путь\": \"содержимое\"}")
+        if len(files) > MAX_FILES:
+            raise BoardError(f"Не больше {MAX_FILES} файлов за раз")
+        for name, content in files.items():
+            target = folder / _relative(str(name))
+            body = str(content).encode("utf-8")
+            if len(body) > MAX_FILE_BYTES:
+                raise BoardError(f"Файл {name} больше {MAX_FILE_BYTES // 1_000_000} МБ")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(body)
+
+    # -- процессы ----------------------------------------------------------------
+    def _command(self, spec: dict[str, Any]) -> list[str]:
+        if spec["runtime"] == "python":
+            return [sys.executable, "-u", spec["script"], *spec["args"]]
+        node = shutil.which("node")
+        if not node:
+            raise BoardError("На этом компьютере нет Node.js — напишите сервис на Python", 409)
+        return [node, spec["script"], *spec["args"]]
+
+    def _launch(self, area_id: str, agent_key: str, spec: dict[str, Any]) -> _Run:
+        run = _Run(
+            area_id=area_id,
+            agent_key=agent_key,
+            folder=self.folder(agent_key),
+            command=self._command(spec),
+            port=_free_port(int(spec.get("port") or 0)),
+        )
+        with self._lock:
+            self._runs[area_id] = run
+        self._spawn(run)
+        return run
+
+    def _environment(self, run: _Run) -> dict[str, str]:
+        env = {key: os.environ[key] for key in _PASSED_ENV if key in os.environ}
+        env.update(
+            PATH=os.environ.get("PATH", ""),
+            PYTHONIOENCODING="utf-8",
+            PYTHONUTF8="1",
+            PORT=str(run.port),
+            BOARD_AREA_ID=run.area_id,
+            BOARD_DATA_URL=f"{self._api_url()}/api/v1/board/areas/{run.area_id}/data",
+            BOARD_TOKEN=run.token,
+        )
+        return env
+
+    def _spawn(self, run: _Run) -> None:
+        run.token = secrets.token_urlsafe(24)
+        log = run.folder / "service.log"
+        if log.is_file() and log.stat().st_size > LOG_BYTES:
+            log.unlink()
+        handle = log.open("ab")
+        try:
+            run.process = subprocess.Popen(
+                run.command,
+                cwd=run.folder,
+                stdin=subprocess.DEVNULL,
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+                env=self._environment(run),
+                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+            )
+        except OSError as exc:
+            run.error = f"Сервис не запустился: {exc}"
+            return
+        finally:
+            handle.close()
+        run.error = ""
+        threading.Thread(target=self._watch, args=(run,), daemon=True, name=f"board-service-{run.area_id}").start()
+
+    def _watch(self, run: _Run) -> None:
+        process = run.process
+        assert process is not None
+        code = process.wait()
+        if run.stopping:
+            return
+        now = time.monotonic()
+        run.crashes = [stamp for stamp in run.crashes if now - stamp < RESTART_WINDOW_S] + [now]
+        if len(run.crashes) >= RESTARTS:
+            run.error = f"Сервис падал {RESTARTS} раза подряд (последний код {code}) — смотрите журнал в board.view"
+            self._board.bump()
+            return
+        time.sleep(RESTART_DELAY_S)
+        if not run.stopping:
+            self._spawn(run)
+            self._board.bump()
+
+    def stop_area(self, area_id: str) -> None:
+        with self._lock:
+            run = self._runs.pop(area_id, None)
+        if run is None:
+            return
+        run.stopping = True
+        if run.process is not None:
+            _kill(run.process)
+
+    def restore(self) -> None:
+        """Старт платформы: поднять сервисы областей вошедшего человека, запущенные на этом компьютере."""
+        host = socket.gethostname()
+        try:
+            areas = self._board.service_areas()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("board: сервисы не подняты: %s", exc)
+            return
+        for area in areas:
+            spec = area["service"]
+            if spec.get("host") != host:
+                continue
+            try:
+                self._launch(area["id"], area["agent_key"], spec)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("board: сервис области %s не запущен: %s", area["id"], exc)
+        if areas:
+            self._board.bump()
+
+    def shutdown(self) -> None:
+        with self._lock:
+            area_ids = list(self._runs)
+        for area_id in area_ids:
+            self.stop_area(area_id)

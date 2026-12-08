@@ -51,7 +51,7 @@ function latestRunPerAgent(rows: SuccessfulAgentResult[]): SuccessfulAgentResult
   return latest
 }
 
-function TileArrow({ dir }: { dir: 'left' | 'right' }): React.JSX.Element {
+export function TileArrow({ dir }: { dir: 'left' | 'right' }): React.JSX.Element {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
       <path
@@ -66,7 +66,7 @@ function TileArrow({ dir }: { dir: 'left' | 'right' }): React.JSX.Element {
   )
 }
 
-function TodayTilesStrip({ children, watch }: { children: ReactNode; watch: string }): React.JSX.Element {
+export function TodayTilesStrip({ children, watch }: { children: ReactNode; watch: string }): React.JSX.Element {
   const scroller = useRef<HTMLDivElement>(null)
   const [edges, setEdges] = useState({ overflow: false, left: false, right: false })
 

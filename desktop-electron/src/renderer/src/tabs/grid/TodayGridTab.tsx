@@ -4,6 +4,8 @@ import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react'
 import type { UserProfile } from '../../api/types'
 import { OrchSlotTodayCanvas } from '../../layout/GridSlots'
 import { HomeToday } from './HomeToday'
+import { AgentBoardSheet } from './AgentBoardSheet'
+import { TodaySheets } from './TodaySheets'
 import { TodayWidgetGrid, useTodayWidgetLayout } from './TodayWidgetGrid'
 import { TODAY_WIDGET_IDS, type TodayWidgetId } from './useTodayWidgetLayout'
 import {
@@ -590,35 +592,37 @@ export function TodayGridTab({
   return (
     <>
       <OrchSlotTodayCanvas>
-        <HomeToday
-          user={user}
-          periodDay={periodDay}
-          tiles={homeTiles}
-          activeTileIds={kpiTiles.activeIds}
-          onTile={onKpiTileSelect}
-          mailRows={outlookMail.rows}
-          mailLoading={outlookMail.loading}
-          mailError={outlookMail.error}
-          tasks={taskRows}
-          tasksLoading={data.erpLoading}
-          tasksError={data.erpError || data.error || ''}
-          projects={projectRows}
-          onOpenMeetings={() => {
-            requestMeetingsDay(periodDay)
-            onOpenMeetings?.(periodDay)
-          }}
-          onOpenDecisions={onOpenDecisions}
-          onOpenMail={(mail) => {
-            if (mail) requestMailFocus(mail)
-            openWorkplaceTab('mail', mail ? { focusMailId: mail.entryId || mail.id } : undefined)
-          }}
-          onOpenTask={(row) => {
-            const full = taskRows.find((item) => item.id === row.id) || projectRows.find((item) => item.id === row.id)
-            if (full) setTaskDetail(full)
-          }}
-          onOpenRun={(workflowId, title, runId) => onOpenRun(workflowId, title, runId)}
-          assignments={tileStrip.includes('assignments') ? <TodayIlchenkoAlertTile user={user} /> : null}
-        />
+        <TodaySheets agents={(active) => <AgentBoardSheet active={active} />}>
+          <HomeToday
+            user={user}
+            periodDay={periodDay}
+            tiles={homeTiles}
+            activeTileIds={kpiTiles.activeIds}
+            onTile={onKpiTileSelect}
+            mailRows={outlookMail.rows}
+            mailLoading={outlookMail.loading}
+            mailError={outlookMail.error}
+            tasks={taskRows}
+            tasksLoading={data.erpLoading}
+            tasksError={data.erpError || data.error || ''}
+            projects={projectRows}
+            onOpenMeetings={() => {
+              requestMeetingsDay(periodDay)
+              onOpenMeetings?.(periodDay)
+            }}
+            onOpenDecisions={onOpenDecisions}
+            onOpenMail={(mail) => {
+              if (mail) requestMailFocus(mail)
+              openWorkplaceTab('mail', mail ? { focusMailId: mail.entryId || mail.id } : undefined)
+            }}
+            onOpenTask={(row) => {
+              const full = taskRows.find((item) => item.id === row.id) || projectRows.find((item) => item.id === row.id)
+              if (full) setTaskDetail(full)
+            }}
+            onOpenRun={(workflowId, title, runId) => onOpenRun(workflowId, title, runId)}
+            assignments={tileStrip.includes('assignments') ? <TodayIlchenkoAlertTile user={user} /> : null}
+          />
+        </TodaySheets>
       </OrchSlotTodayCanvas>
       <OneCReconnectDialog
         open={onecDialogOpen}
