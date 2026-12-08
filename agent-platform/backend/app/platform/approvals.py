@@ -1,8 +1,9 @@
 """Разрешения человека на действия агента — как подтверждение команд в Cursor.
 
 Хук preToolUse конфигурации (approval_hook.py) пересылает сюда каждый вызов инструмента.
-Чтение, поиск и прочие безопасные действия проходят сразу. Команды терминала, кроме явно
-читающих, запись и удаление файлов, вызовы MCP с побочным действием ждут решения человека:
+Чтение, поиск, черновики отчётов (create_draft без requires_approval) и прочие безопасные
+действия проходят сразу. Команды терминала, кроме явно читающих, запись и удаление файлов,
+вызовы MCP с побочным действием ждут решения человека:
 экран сессии показывает запрос вместо поля ввода, хук держит инструмент, пока человек не
 разрешит или не отклонит его. Человек может запомнить одно действие или разрешить все
 операции до конца этого запуска.
@@ -155,7 +156,14 @@ def classify(tool_name: str, tool_input: dict[str, Any]) -> ApprovalRequest | No
         if any(safe in mcp.lower() or safe in json.dumps(tool_input, ensure_ascii=False) for safe in _SAFE_MCP):
             return None
         spec = _catalog_tool(mcp)
-        if spec is not None and spec.side_effect == "read" and not spec.requires_approval:
+        # Как HITL в десктопе: чтение и черновики без requires_approval
+        # (report.export_document, office.format_document, …) не спрашиваем —
+        # иначе preToolUse режет сохранение Word, если человек не у окна.
+        if (
+            spec is not None
+            and not spec.requires_approval
+            and spec.side_effect in ("read", "create_draft")
+        ):
             return None
         if spec is not None:
             mcp = spec.name

@@ -677,7 +677,7 @@ SD_MEETING_HINT = (
     "This is board-meeting completeness (SD / PL-34-242), not mail search and not "
     "a meeting-series job. 1C is read-only: never call onec.odata_post, onec.odata_patch, "
     "or onec.attach_file. Find the meeting with ONE outlook.read_calendar "
-    "(or read the dumped calendar JSON once if COM already wrote it). "
+    "(or read the dumped calendar JSON once if EWS already wrote it). "
     "Then onec.meeting_service_notes (OData), ONE onec.meeting_protocols call with meeting_kind=sd "
     "pair=true date=<meeting day> (current + previous «Совет директоров по ГК» protocols with a "
     "per-item check of assignments «Решения», «Поставленные задачи» and agenda; put every "

@@ -556,6 +556,11 @@ def post_agent_run(agent_id: str, body: AgentRun | None = None) -> dict[str, obj
         agent_title=agent.title,
         prompt=(agent.request or agent.instruction) if planned else agent.instruction,
     )
+    # Повторный запуск идёт по уже готовой инструкции: положим её в session.plan,
+    # иначе следующее сообщение в чате увидит пустой план и заново вызовет
+    # планирование — createPlan затрёт instruction (паспорт при этом останется).
+    if planned:
+        store.set_session_plan(session.id, agent.instruction)
     task = payload.prompt.strip()
     if planned:
         prompt = run_prompt(agent.instruction, store.workspace(session.id), agent.last_run)
@@ -707,17 +712,22 @@ def post_message(session_id: str, body: SessionMessage) -> dict[str, object]:
         return store.get(session_id).summary()  # type: ignore[union-attr]
     if _plan_agent(session, config) and not session.plan.strip():
         agent = store.get_agent(session.agent_id)
-        task = dialog_task(
-            agent.request if agent else session.prompt,
-            [*_user_statements(session), *session.clarifications],
-            prompt,
-        )
-        try:
-            _start_planning(session, config, task, saved, shown=prompt)
-        except ConfigNotRunnable as exc:
-            store.release(session.id)
-            store.finish(session.id, "error", str(exc))
-        return store.get(session_id).summary()  # type: ignore[union-attr]
+        # У уже собранного агента инструкция есть: не составляем план заново по
+        # уточнению в чате (иначе узкий вопрос вроде «какой номер?» подменит план).
+        if agent is not None and agent.instruction.strip():
+            store.set_session_plan(session_id, agent.instruction)
+        else:
+            task = dialog_task(
+                agent.request if agent else session.prompt,
+                [*_user_statements(session), *session.clarifications],
+                prompt,
+            )
+            try:
+                _start_planning(session, config, task, saved, shown=prompt)
+            except ConfigNotRunnable as exc:
+                store.release(session.id)
+                store.finish(session.id, "error", str(exc))
+            return store.get(session_id).summary()  # type: ignore[union-attr]
     if _plan_agent(session, config):
         _fold_prompt(session_id, prompt)
     executing = session.plan_turn == 0 or bool(session.plan)
