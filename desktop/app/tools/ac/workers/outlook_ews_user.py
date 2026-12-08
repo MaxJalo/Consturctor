@@ -103,7 +103,10 @@ def create_user_event(
     if end_at <= start_at:
         raise OutlookEwsUserError("Окончание встречи раньше начала")
     start_at, end_at, recurrence_xml = _schedule(raw, start_at, end_at)
-    mailbox = _calendar_mailbox(raw.get("mailbox") or raw.get("folder") or raw.get("calendar"), sender)
+    mailbox = _calendar_mailbox(
+        raw.get("mailbox") or raw.get("folder") or raw.get("calendar") or raw.get("organizer"),
+        sender,
+    )
     attendees = _attendee_mailboxes(raw.get("attendees"), sender)
     send_invites = _truthy(raw.get("send_invites")) and bool(attendees)
     send_mode = "SendToAllAndSaveCopy" if send_invites else "SendToNone"
@@ -148,12 +151,14 @@ def create_user_event(
         "source": "outlook_ews_user",
         "created": True,
         "item_id": item_id,
+        "entry_id": item_id,
         "change_key": change_key,
         "subject": subject,
         "start": start_at.strftime("%Y-%m-%dT%H:%M:%S"),
         "end": end_at.strftime("%Y-%m-%dT%H:%M:%S"),
         "calendar": mailbox or "own",
         "send_invites": send_invites,
+        "invites_sent": send_invites,
         "attendees": [person["email"] for person in attendees],
     }
 
@@ -372,10 +377,20 @@ def read_user_calendar(
     start_at, end_at = _date_window(raw)
     max_results = _clamp_int(raw.get("max_results"), DEFAULT_MAX_RESULTS, 1, MAX_RESULTS)
     sender = post or post_ews
-    mailbox = _calendar_mailbox(raw.get("mailbox") or raw.get("folder") or raw.get("calendar"), sender)
+    people = _people_names(raw)
+    folder_hint = raw.get("mailbox") or raw.get("folder") or raw.get("calendar")
+    if people and not str(folder_hint or "").strip():
+        folder_hint = "Совещания"
+    mailbox = _calendar_mailbox(folder_hint, sender)
     identity = _identity(sender)
-    events = _find_events(sender, mailbox, start_at, end_at, max_results)
+    scanned = _find_events(sender, mailbox, start_at, end_at, max_results)
+    for event in scanned:
+        event["entry_id"] = event.get("item_id") or ""
+        event["own_calendar"] = not bool(mailbox)
+        event["calendar_owner"] = mailbox or identity.get("name") or identity.get("email") or ""
+    events = _filter_events_by_people(scanned, people) if people else scanned
     calendar = mailbox or identity.get("email") or "own"
+    free_slots = _compute_free_slots(events, start_at, end_at)
     return {
         "ok": True,
         "source": "outlook_ews_user",
@@ -383,10 +398,20 @@ def read_user_calendar(
         "mailbox": identity.get("email") or "",
         "display_name": identity.get("name") or "",
         "calendar": calendar,
+        "folder": str(folder_hint or "").strip() or calendar,
         "range_start": start_at.strftime("%Y-%m-%dT%H:%M:%S"),
         "range_end": end_at.strftime("%Y-%m-%dT%H:%M:%S"),
         "count": len(events),
+        "scanned_count": len(scanned),
         "events": events,
+        "free_slots": free_slots,
+        "calendars": [
+            {
+                "label": calendar,
+                "status": "ok",
+                "count": len(events),
+            }
+        ],
     }
 
 
@@ -1113,6 +1138,161 @@ def mark_user_message(
     }
 
 
+def save_user_message(
+    input_data: dict | None,
+    *,
+    post: Callable[[str], str] | None = None,
+) -> dict[str, Any]:
+    """Сохранить письмо Exchange как .eml (MIME). .msg без Outlook COM недоступен."""
+    raw = input_data if isinstance(input_data, dict) else {}
+    sender = post or post_ews
+    item_id = str(raw.get("item_id") or raw.get("entry_id") or "").strip()
+    if not item_id:
+        raise OutlookEwsUserError("Нужен item_id письма Exchange")
+    change_key = str(raw.get("change_key") or "").strip()
+    root = _call(
+        sender,
+        "<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape>"
+        "<t:IncludeMimeContent>true</t:IncludeMimeContent>"
+        "<t:AdditionalProperties>"
+        '<t:FieldURI FieldURI="item:Subject"/>'
+        "</t:AdditionalProperties></m:ItemShape>"
+        f"<m:ItemIds>{_item_id_xml(item_id, change_key)}</m:ItemIds></m:GetItem>",
+    )
+    items = _item_elements(root)
+    item = items[0] if items else None
+    if item is None:
+        raise OutlookEwsUserError("Exchange не вернул письмо")
+    mime_node = item.find(_tag(TYPES, "MimeContent"))
+    if mime_node is None or not (mime_node.text or "").strip():
+        raise OutlookEwsUserError("Exchange не вернул MIME письма")
+    try:
+        payload = base64.b64decode("".join(mime_node.text.split()), validate=False)
+    except Exception as exc:
+        raise OutlookEwsUserError("Exchange вернул MIME не в base64") from exc
+    subject = _nested_text(item, "Subject") or "letter"
+    stem = re.sub(r'[<>:"/\\|?*]+', "_", subject).strip(" .")[:80] or "letter"
+    save_dir = str(raw.get("save_dir") or "").strip()
+    base_dir = Path(save_dir) if save_dir else Path(tempfile.gettempdir()) / "Constructor" / "outlook"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    target = base_dir / f"{stem}.eml"
+    target.write_bytes(payload)
+    result: dict[str, Any] = {
+        "ok": True,
+        "source": "outlook_ews_user",
+        "entry_id": item_id,
+        "item_id": item_id,
+        "saved_path": str(target),
+        "file_name": target.name,
+        "msg_filename": target.name,
+        "format": "eml",
+    }
+    if _truthy(raw.get("include_base64")):
+        result["msg_base64"] = base64.b64encode(payload).decode("ascii")
+        result["eml_base64"] = result["msg_base64"]
+    return result
+
+
+def send_outgoing_letter(
+    input_data: dict | None,
+    *,
+    post: Callable[[str], str] | None = None,
+) -> dict[str, Any]:
+    """Отправить исходящее письмо через EWS и вернуть сохранённый .eml."""
+    raw = input_data if isinstance(input_data, dict) else {}
+    sender = post or post_ews
+    to_addr = " ".join(str(raw.get("to") or "").split())
+    subject = " ".join(str(raw.get("subject") or "").split())
+    body = str(raw.get("body") or "").strip()
+    if any(char in to_addr for char in "\r\n,;"):
+        raise OutlookEwsUserError("Укажите один email получателя")
+    domain = to_addr.split("@", 1)[-1] if "@" in to_addr else ""
+    if "@" not in to_addr or "." not in domain or " " in to_addr:
+        raise OutlookEwsUserError("Укажите email получателя")
+    if not subject:
+        raise OutlookEwsUserError("Не указана тема письма")
+    identity = _identity(sender)
+    from_email = str(raw.get("from_email") or identity.get("email") or "").strip()
+    sign_parts = [
+        str(raw.get("fio") or identity.get("name") or "").strip(),
+        str(raw.get("position") or "").strip(),
+        from_email,
+        str(raw.get("work_phone") or "").strip(),
+        str(raw.get("mobile_phone") or "").strip(),
+    ]
+    sign = "\n".join(part for part in sign_parts if part)
+    plain = body.rstrip()
+    if sign:
+        plain = f"{plain}\n\n{sign}".strip()
+    root = _call(
+        sender,
+        '<m:CreateItem MessageDisposition="SendAndSaveCopy">'
+        "<m:Items><t:Message>"
+        f"<t:Subject>{html.escape(subject)}</t:Subject>"
+        f'<t:Body BodyType="Text">{html.escape(plain)}</t:Body>'
+        "<t:ToRecipients><t:Mailbox>"
+        f"<t:EmailAddress>{html.escape(to_addr)}</t:EmailAddress>"
+        "</t:Mailbox></t:ToRecipients>"
+        "</t:Message></m:Items></m:CreateItem>",
+    )
+    item_id, change_key = "", ""
+    try:
+        item_id, change_key = _item_ref(root)
+    except OutlookEwsUserError:
+        pass
+    saved: dict[str, Any] = {
+        "ok": True,
+        "source": "outlook_ews_user",
+        "sent": True,
+        "to": to_addr,
+        "from_email": from_email,
+        "subject": subject,
+        "item_id": item_id,
+        "entry_id": item_id,
+        "change_key": change_key,
+        "file_name": "",
+        "msg_filename": "",
+        "msg_base64": "",
+        "format": "eml",
+    }
+    if item_id:
+        try:
+            exported = save_user_message(
+                {
+                    "item_id": item_id,
+                    "change_key": change_key,
+                    "include_base64": True,
+                    "save_dir": str(
+                        Path(tempfile.gettempdir()) / "Constructor" / "outlook" / "outgoing"
+                    ),
+                },
+                post=sender,
+            )
+            saved["file_name"] = exported.get("file_name") or ""
+            saved["msg_filename"] = exported.get("msg_filename") or ""
+            saved["msg_base64"] = exported.get("msg_base64") or ""
+            saved["saved_path"] = exported.get("saved_path") or ""
+        except OutlookEwsUserError:
+            pass
+    return saved
+
+
+def read_user_tasks(
+    input_data: dict | None,
+    *,
+    post: Callable[[str], str] | None = None,
+) -> dict[str, Any]:
+    """Задачи Outlook через EWS не подключены — пустой список без COM."""
+    del input_data, post
+    return {
+        "ok": True,
+        "source": "outlook_ews_user",
+        "count": 0,
+        "tasks": [],
+        "warning": "outlook.read_tasks через EWS пока не реализован",
+    }
+
+
 def save_user_attachment(
     input_data: dict | None,
     *,
@@ -1622,8 +1802,28 @@ def _tag(namespace: str, name: str) -> str:
 
 def _date_window(raw: dict) -> tuple[datetime, datetime]:
     one_day = _parse_day(raw.get("date"))
-    start_day = one_day or _parse_day(raw.get("date_from")) or datetime.now(MOSCOW).date()
-    end_day = _parse_day(raw.get("date_to")) or start_day
+    if one_day is not None and not str(raw.get("date_from") or "").strip() and not str(raw.get("date_to") or "").strip():
+        start_at = datetime(one_day.year, one_day.month, one_day.day, tzinfo=MOSCOW)
+        return start_at, start_at + timedelta(days=1)
+
+    start_day = one_day or _parse_day(raw.get("date_from"))
+    end_day = _parse_day(raw.get("date_to"))
+    days_forward = _clamp_int(raw.get("days_forward"), 0, 0, MAX_RANGE_DAYS)
+
+    if start_day is None and end_day is None:
+        start_day = datetime.now(MOSCOW).date()
+        if days_forward > 0:
+            end_day = start_day + timedelta(days=days_forward - 1)
+        else:
+            end_day = start_day
+    elif start_day is None:
+        assert end_day is not None
+        span = days_forward or 1
+        start_day = end_day - timedelta(days=span - 1)
+    elif end_day is None:
+        span = days_forward or 1
+        end_day = start_day + timedelta(days=span - 1)
+
     if end_day < start_day:
         raise OutlookEwsUserError("date_to раньше date_from")
     if (end_day - start_day).days + 1 > MAX_RANGE_DAYS:
@@ -1631,6 +1831,125 @@ def _date_window(raw: dict) -> tuple[datetime, datetime]:
     start_at = datetime(start_day.year, start_day.month, start_day.day, tzinfo=MOSCOW)
     end_at = datetime(end_day.year, end_day.month, end_day.day, tzinfo=MOSCOW) + timedelta(days=1)
     return start_at, end_at
+
+
+def _people_names(raw: dict) -> list[str]:
+    names: list[str] = []
+    value = raw.get("people")
+    if isinstance(value, list):
+        names.extend(str(item or "").strip() for item in value if str(item or "").strip())
+    single = str(raw.get("for_user") or raw.get("filter_user") or "").strip()
+    if single:
+        names.append(single)
+    return list(dict.fromkeys(names))
+
+
+def _filter_events_by_people(events: list[dict[str, Any]], people: list[str]) -> list[dict[str, Any]]:
+    needles = [name.casefold() for name in people if name]
+    if not needles:
+        return events
+    filtered: list[dict[str, Any]] = []
+    for event in events:
+        haystack = " ".join(
+            [
+                str(event.get("organizer") or ""),
+                str(event.get("subject") or ""),
+                ";".join(event.get("required_attendees") or []),
+                ";".join(event.get("optional_attendees") or []),
+            ]
+        ).casefold()
+        if any(needle in haystack for needle in needles):
+            filtered.append(event)
+    return filtered
+
+
+def _coerce_event_moment(value: Any) -> datetime | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    token = text.replace("Z", "+00:00")
+    try:
+        moment = datetime.fromisoformat(token)
+    except ValueError:
+        for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+            try:
+                moment = datetime.strptime(text[:19], fmt)
+                break
+            except ValueError:
+                moment = None
+        else:
+            return None
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=MOSCOW)
+    return moment.astimezone(MOSCOW)
+
+
+def _compute_free_slots(
+    events: list[dict[str, Any]],
+    range_start: datetime,
+    range_end: datetime,
+    *,
+    work_start_hour: int = 9,
+    work_end_hour: int = 18,
+    min_minutes: int = 30,
+) -> list[dict[str, Any]]:
+    """Рабочие окна без занятых встреч — совместимо с ответом outlook.read_calendar."""
+    busy: list[tuple[datetime, datetime]] = []
+    for event in events:
+        if _truthy(event.get("all_day")) or _truthy(event.get("cancelled")):
+            continue
+        start = _coerce_event_moment(event.get("start"))
+        end = _coerce_event_moment(event.get("end"))
+        if start is None:
+            continue
+        if end is None:
+            end = start + timedelta(minutes=30)
+        if end <= range_start or start >= range_end:
+            continue
+        busy.append((max(start, range_start), min(end, range_end)))
+    busy.sort()
+    merged: list[list[datetime]] = []
+    for start, end in busy:
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+
+    slots: list[dict[str, Any]] = []
+    day = range_start.replace(hour=0, minute=0, second=0, microsecond=0)
+    while day < range_end:
+        if day.weekday() < 5:
+            win_s = max(day.replace(hour=work_start_hour), range_start)
+            win_e = min(day.replace(hour=work_end_hour), range_end)
+            if win_e > win_s:
+                cursor = win_s
+                for busy_start, busy_end in merged:
+                    if busy_end <= cursor or busy_start >= win_e:
+                        continue
+                    gap_end = min(busy_start, win_e)
+                    minutes = int((gap_end - cursor).total_seconds() // 60)
+                    if minutes >= min_minutes:
+                        slots.append(
+                            {
+                                "start": cursor.isoformat(timespec="minutes"),
+                                "end": gap_end.isoformat(timespec="minutes"),
+                                "minutes": minutes,
+                            }
+                        )
+                    cursor = max(cursor, busy_end)
+                    if cursor >= win_e:
+                        break
+                minutes = int((win_e - cursor).total_seconds() // 60)
+                if minutes >= min_minutes:
+                    slots.append(
+                        {
+                            "start": cursor.isoformat(timespec="minutes"),
+                            "end": win_e.isoformat(timespec="minutes"),
+                            "minutes": minutes,
+                        }
+                    )
+        day += timedelta(days=1)
+    return slots
 
 
 def _parse_day(value: Any) -> date | None:

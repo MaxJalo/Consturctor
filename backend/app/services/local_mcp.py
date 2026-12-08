@@ -1071,11 +1071,11 @@ def _desktop_ac_tools() -> list[dict[str, Any]]:
             "query": _prop("string", "Подстрока в теме или отправителе, не список людей"),
             "max_results": _prop("integer", "Максимум писем"),
         }),
-        ("outlook.read_calendar", "Встречи Outlook за период. Без дат — год вперёд, так не делай на планёрке. Утро: date=сегодня. Вечер: date=завтра. Контроль календаря ПСД: folder=Совещания, people=[Амураль Игорь Борисович] — общий ящик, фильтр по участнику. Без people — свой. В ответе events, calendars и free_slots.", {
+        ("outlook.read_calendar", "Встречи Exchange через EWS (classic-имя). Без дат — до 62 дней вперёд. Утро: date=сегодня. Вечер: date=завтра. Контроль календаря ПСД: folder=Совещания, people=[Амураль Игорь Борисович] — общий ящик, фильтр по участнику. Без people — свой. В ответе events, calendars и free_slots.", {
             "date": _prop("string", "Один день YYYY-MM-DD"),
             "date_from": _prop("string", "Начало периода YYYY-MM-DD"),
             "date_to": _prop("string", "Конец периода YYYY-MM-DD"),
-            "days_forward": _prop("integer", "Сколько дней вперёд от сегодня, если дат нет. По умолчанию 365"),
+            "days_forward": _prop("integer", "Сколько дней вперёд от сегодня, если дат нет. По умолчанию 62, максимум 62"),
             "max_results": _prop("integer", "Максимум событий, до 500"),
             "include_body": _prop("boolean", "Включить body_preview. По умолчанию false"),
             "people": _prop("array", "ФИО участников: ящик Совещания, затем фильтр"),

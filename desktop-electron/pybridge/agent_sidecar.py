@@ -601,7 +601,7 @@ _RK_MEETING_TOOLS = {
 SD_MEETING_HINT = (
     "This is board-meeting completeness (SD / PL-34-242), not mail search and not "
     "a meeting-series job. Find the meeting with ONE outlook.read_calendar "
-    "(or read the dumped calendar JSON once if COM already wrote it). "
+    "(or read the dumped calendar JSON once if EWS already wrote it). "
     "Do not call outlook.search_mail, imap.search, imap.list_unread, glob/grep loops, "
     "or onec.odata_catalog without an entity+filter. "
     "If 1C COM is down, record the gap and write ## WORK_RESULT. "

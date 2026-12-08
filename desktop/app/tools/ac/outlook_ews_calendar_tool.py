@@ -109,8 +109,8 @@ class OutlookEwsUserCreateEventTool(BaseTool):
                 title="Встреча в Exchange",
                 description=(
                     "Создаёт встречу в календаре Exchange от имени текущего Windows-пользователя, "
-                    "без Outlook COM. item_id в ответе — идентификатор Exchange, его нельзя "
-                    "передавать в outlook.update_event. Без attendees приглашения не рассылаются. "
+                    "без Outlook COM. item_id в ответе — идентификатор Exchange "
+                    "(тот же, что entry_id у classic-обёрток). Без attendees приглашения не рассылаются. "
                     "send_invites=true рассылает их. mailbox=Совещания — общий календарь, "
                     "если у пользователя есть право записи. Нужно подтверждение человека."
                 ),

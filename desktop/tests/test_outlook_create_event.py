@@ -50,21 +50,25 @@ def test_wall_clock_shift_adds_moscow_offset_back() -> None:
     assert _wall_clock_shift(wanted, datetime(2026, 10, 14, 13, 0)) is None
 
 
-def test_outlook_com_timeout_allows_slow_calendar() -> None:
+def test_outlook_ews_timeout_allows_slow_calendar() -> None:
     worker = _DummyWorker()
-    assert OutlookReadCalendarComTool(worker).definition.timeout_seconds >= 180
-    assert OutlookCreateEventComTool(worker).definition.timeout_seconds >= 180
+    assert OutlookReadCalendarComTool(worker).definition.timeout_seconds >= 90
+    assert OutlookCreateEventComTool(worker).definition.timeout_seconds >= 90
+    assert OutlookReadCalendarComTool(worker).definition.execution_mode.value == "local"
+    assert OutlookCreateEventComTool(worker).definition.execution_mode.value == "local"
 
 
-def test_outlook_create_runs_in_gui_process() -> None:
+def test_outlook_create_runs_via_ews_wrappers() -> None:
     from app.tools.ac.dispatch import build_registry
-    from app.tools.ac.workers.outlook_com_worker import OutlookComWorker
+    from app.tools.ac.tooling import ToolExecutionMode
 
     registry = build_registry()
     create = registry.get("outlook.create_event")
     read = registry.get("outlook.read_calendar")
-    assert isinstance(create._worker, OutlookComWorker)
-    assert isinstance(read._worker, OutlookComWorker)
+    assert create.definition.execution_mode == ToolExecutionMode.LOCAL
+    assert read.definition.execution_mode == ToolExecutionMode.LOCAL
+    assert create.definition.requires_human_approval is True
+    assert "EWS" in (read.definition.description or "")
 
 
 class _FakeWinreg:
@@ -199,20 +203,12 @@ def test_outgoing_letter_signature_keeps_company_and_phones() -> None:
 
 def test_send_outgoing_letter_is_routed() -> None:
     from app.tools.ac.dispatch import build_registry
-    from app.tools.ac.workers.models import WorkerTask
-    from app.tools.ac.workers.outlook_com_worker import OutlookComWorker
+    from app.tools.ac.tooling import ToolExecutionMode
 
     registry = build_registry()
-    assert registry.has_tool("outlook.send_outgoing_letter")
-    result = OutlookComWorker(allow_direct_com_calls=False).execute(
-        WorkerTask(
-            task_id="outgoing-letter",
-            tool_name="outlook.send_outgoing_letter",
-            input_data={"to": "a@b.c", "subject": "Тема", "body": "Текст"},
-        )
-    )
-    assert result.ok is False
-    assert result.error_type == "DIRECT_COM_CALL_DISABLED"
+    tool = registry.get("outlook.send_outgoing_letter")
+    assert tool.definition.execution_mode == ToolExecutionMode.LOCAL
+    assert tool.definition.requires_human_approval is True
 
 
 def test_outlook_mail_panel_tools_registered() -> None:

@@ -182,6 +182,10 @@ class LocalRunUpdate(BaseModel):
     local_run: dict[str, Any] = Field(default_factory=dict)
 
 
+class OperatingInstructionUpdate(BaseModel):
+    instruction: str = ""
+
+
 class ArtifactItem(BaseModel):
     path: str
     size: int | None = None
