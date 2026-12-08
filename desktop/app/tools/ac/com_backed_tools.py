@@ -33,7 +33,9 @@ from app.tools.ac.workers.outlook_ews_user import (
     update_user_event,
 )
 
-OUTLOOK_EWS_TIMEOUT_SECONDS = 90
+# Календарь/почта через EWS на больших окнах всё ещё могут упираться в минуты —
+# sidecar и sdk_agent ждут не меньше прежнего COM-таймаута.
+OUTLOOK_EWS_TIMEOUT_SECONDS = 180
 AI_AGENT_SUBJECT_PREFIX = "[ИИ-агент] "
 AI_AGENT_BODY_FOOTER = "Создано ИИ-агентом Constructor."
 SEND_DISABLED_MESSAGE = "Отправка писем через email.send отключена в безопасном режиме"
