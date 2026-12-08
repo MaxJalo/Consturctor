@@ -139,8 +139,8 @@ export function TodaySheets({
           type="button"
           className={`ht-metrics-arrow today-sheets-arrow ${onToday ? 'is-next' : 'is-back'}`}
           style={{ top: edges.top, left: onToday ? edges.right : edges.left }}
-          aria-label={onToday ? 'Открыть лист ИИ-агентов' : 'Вернуться к листу «Сегодня»'}
-          title={onToday ? 'Лист ИИ-агентов' : 'Сегодня'}
+          aria-label={onToday ? 'Открыть «ИИ-агенты сегодня»' : 'Вернуться к листу «Сегодня»'}
+          title={onToday ? 'ИИ-агенты сегодня' : 'Сегодня'}
           onClick={() => go(onToday ? 'agents' : 'today')}
         >
           <TileArrow dir={onToday ? 'right' : 'left'} />

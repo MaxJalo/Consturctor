@@ -15,6 +15,7 @@ import {
   type BoardTone
 } from './agentBoard'
 import { useAgentBoard } from './useAgentBoard'
+import emptyRobot from '../../assets/today-empty.png'
 import './agentBoard.css'
 
 const TONE_WORDS: Record<Exclude<BoardTone, ''>, string> = {
@@ -152,7 +153,7 @@ export function AgentBoardSheet({ active }: { active: boolean }): React.JSX.Elem
     <div className="home-today agent-board">
       <header className="ht-hello">
         <div>
-          <h1>Лист ИИ-агентов</h1>
+          <h1>ИИ-агенты сегодня</h1>
           <p>Плитки и области ведут агенты платформы, здесь их можно только смотреть</p>
         </div>
       </header>
@@ -168,16 +169,10 @@ export function AgentBoardSheet({ active }: { active: boolean }): React.JSX.Elem
       ) : null}
 
       {board && boardIsEmpty(board) ? (
-        <section className="ht-card agent-board-empty">
-          <div className="ht-card-h">
-            <h2>Пока пусто</h2>
-          </div>
-          <p className="ht-note">
-            Агенты платформы добавляют сюда плитки план-факт и значения, а ниже — свои области: таблицы, списки,
-            календари и окна с живыми данными. Агент пишет сюда, только если его об этом попросить: добавьте в
-            задачу «покажи результат на вкладке Сегодня».
-          </p>
-        </section>
+        <div className="agent-board-empty">
+          <img className="agent-board-empty-art" src={emptyRobot} alt="" />
+          <p>Здесь пока пусто. Агент запишет сюда свой отчёт.</p>
+        </div>
       ) : null}
 
       {board?.areas.length ? (
