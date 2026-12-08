@@ -102,6 +102,17 @@ def test_button_starts_analysis_once_and_reports_ready_after(db, tmp_path):
     assert db.query(SalaryKpiSource).count() == 0
 
 
+def test_analysis_matches_position_by_kpi_not_by_name(db, tmp_path, monkeypatch):
+    upload = _current_upload(db)
+    analysis, _ = kpi_service.open_analysis(db, upload_id=upload.id, card_no=1, author="", run_id="a-run")
+    monkeypatch.setattr(salary_kpi_agent, "_documents", lambda *args, **kwargs: "")
+    prompt = salary_kpi_agent._analysis_task(db, analysis.id, tmp_path, "tool.cmd")
+    assert prompt.index("по KPI, а не по названию") < prompt.index("Найди эту должность в 1С")
+    assert "Похожее название с другой работой не бери" in prompt
+    assert "какие похожие по названию отброшены" in prompt
+    assert "это не повод остановиться" in prompt
+
+
 def test_only_current_policy_positions_are_analysed(db):
     upload = _current_upload(db, status="archived")
     with pytest.raises(motivation.MotivationError) as error:
@@ -275,11 +286,15 @@ def test_entities_search_ignores_case_and_underscores():
 def test_staff_command_lists_positions_then_people(monkeypatch):
     people = [
         {"employee_key": "1", "fio": "Иванов", "position": "Начальник участка", "department": "Цех №1",
-         "event": "Прием", "rate": 1},
+         "organization": "Авион ООО", "event": "Прием", "rate": 1},
         {"employee_key": "2", "fio": "Петров", "position": "Мастер участка", "department": "Цех №1",
-         "event": "Прием", "rate": 1},
+         "organization": "Авион ООО", "event": "Прием", "rate": 1},
         {"employee_key": "3", "fio": "Сидоров", "position": "Бухгалтер", "department": "Бухгалтерия",
-         "event": "Прием", "rate": 1},
+         "organization": "ИТЦ ООО", "event": "Прием", "rate": 1},
+        {"employee_key": "4", "fio": "Орлов", "position": "Мастер участка", "department": "Цех №2",
+         "organization": "Авион ООО", "event": "Прием", "rate": 1},
+        {"employee_key": "5", "fio": "Зуев", "position": "Мастер участка", "department": "Цех №2",
+         "organization": "Авион ООО", "event": "Прием", "rate": 1},
     ]
     seen = {}
 
@@ -289,10 +304,15 @@ def test_staff_command_lists_positions_then_people(monkeypatch):
 
     monkeypatch.setattr(itc_onec, "staff", fake_staff)
     summary = salary_tools.staff([])
-    assert summary["positions"] == {"Бухгалтер": 1, "Мастер участка": 1, "Начальник участка": 1}
-    found = salary_tools.staff(["2026-11-30", "участка", "цех"])
+    assert summary["positions"] == {
+        "Бухгалтер": {"people": 1, "departments": ["Бухгалтерия · ИТЦ ООО"]},
+        "Мастер участка": {"people": 3, "departments": ["Цех №2 · Авион ООО", "Цех №1 · Авион ООО"]},
+        "Начальник участка": {"people": 1, "departments": ["Цех №1 · Авион ООО"]},
+    }
+    found = salary_tools.staff(["2026-11-30", "участка", "цех", "авион"])
     assert seen["as_of"] == date(2026, 11, 30)
-    assert [person["fio"] for person in found["people"]] == ["Иванов", "Петров"]
+    assert [person["fio"] for person in found["people"]] == ["Иванов", "Петров", "Орлов", "Зуев"]
+    assert found["people"][0]["organization"] == "Авион ООО"
 
 
 def test_agent_activity_names_salary_commands():

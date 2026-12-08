@@ -1,5 +1,5 @@
 """Зарплата в Оркестраторе: мотивация компании — должности и их KPI из положения о премировании,
-разбор должности по таблицам 1С ИТЦ и расчёт KPI по сотрудникам."""
+документы-источники помимо 1С, разбор должности по таблицам 1С ИТЦ и расчёт KPI по сотрудникам."""
 
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ from app.db.session import get_db
 from app.models.salary_motivation import SalaryAnalysis, SalaryKpiCalc
 from app.services import salary_kpi as kpi_service
 from app.services import salary_motivation as motivation
-from app.services.server_agents import motivation_agent, salary_kpi_agent
+from app.services import salary_sources
+from app.services.server_agents import motivation_agent, salary_kpi_agent, source_agent
 
 router = APIRouter(prefix="/salary/motivation", tags=["salary"])
 
@@ -79,6 +80,88 @@ def upload_motivation(
         raise _http(exc) from exc
     motivation_agent.start(upload_id=row.id, run_id=run_id, company=name, file_name=file_name, data=data)
     return motivation.upload_view(row)
+
+
+def _company(company: str) -> str:
+    try:
+        return motivation.check_company(company)
+    except motivation.MotivationError as exc:
+        raise _http(exc) from exc
+
+
+@router.get("/sources")
+def read_sources(
+    company: str = Query(...),
+    auth: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """Документы-источники компании помимо 1С."""
+    del auth
+    name = _company(company)
+    salary_sources.close_stale(db, name)
+    return salary_sources.list_sources(db, name)
+
+
+@router.post("/sources")
+def attach_source(
+    company: str = Form(...),
+    description: str = Form(default=""),
+    file: UploadFile = File(...),
+    auth: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Прикрепить документ-источник. Без описания его разберёт агент и сам напишет, что в нём."""
+    data = file.file.read(motivation.MAX_DOCUMENT_BYTES + 1)
+    run_id = str(uuid.uuid4())
+    name = _company(company)
+    try:
+        row = salary_sources.create_source(
+            db,
+            company=name,
+            file_name=salary_sources.check_file(file.filename or "", data),
+            data=data,
+            author=(auth.fio or "").strip(),
+            run_id=run_id,
+            description=description,
+        )
+    except motivation.MotivationError as exc:
+        raise _http(exc) from exc
+    if row.status == "processing":
+        source_agent.start(row.id, run_id)
+    return salary_sources.source_view(row)
+
+
+@router.put("/sources/{source_id}/description")
+def describe_source(
+    source_id: int,
+    company: str = Query(...),
+    description: str = Body(..., embed=True),
+    auth: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Описание человека: что это за документ и какие данные в нём хранятся."""
+    del auth
+    try:
+        row = salary_sources.describe(db, source_id, _company(company), description)
+    except motivation.MotivationError as exc:
+        raise _http(exc) from exc
+    return salary_sources.source_view(row)
+
+
+@router.delete("/sources/{source_id}")
+def detach_source(
+    source_id: int,
+    company: str = Query(...),
+    auth: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Открепить документ: агенты KPI перестают его учитывать."""
+    del auth
+    try:
+        salary_sources.detach(db, source_id, _company(company))
+    except motivation.MotivationError as exc:
+        raise _http(exc) from exc
+    return {"ok": True, "id": source_id}
 
 
 @router.post("/uploads/{upload_id}/cancel")

@@ -29,6 +29,7 @@ COMMANDS = READ_COMMANDS | {command for commands in WRITE_COMMANDS.values() for 
 WORKSPACE_ENV = "SALARY_AGENT_WORKSPACE"
 RUN_FILE = "run.json"
 STAFF_ROWS = 200
+STAFF_PLACES = 8
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -127,7 +128,7 @@ def kpi_source(item: KpiSourceIn) -> kpi_service.KpiSource:
         if not source.reason:
             raise ToolRefused(f"KPI №{item.kpi_no}: computable=false — напиши в reason, чего не хватает")
         return source
-    # План бывает нормой из положения, а факт без таблицы 1С не посчитать.
+    # План бывает нормой из положения, а факт без таблицы 1С или документа-источника не посчитать.
     missing = [
         label
         for label, ok in (
@@ -243,7 +244,8 @@ def _parse(model: type[BaseModel], payload: dict[str, Any]) -> Any:
 
 
 def staff(args: list[str]) -> dict[str, Any]:
-    """staff [ГГГГ-ММ-ДД] [слова…]: без слов — должности и сколько на них людей, со словами — люди."""
+    """staff [ГГГГ-ММ-ДД] [слова…]: без слов — должности, сколько на них людей и в каких подразделениях,
+    со словами — люди."""
     as_of = date.today()
     if args and _DAY.match(args[0]):
         as_of = date.fromisoformat(args[0])
@@ -251,25 +253,43 @@ def staff(args: list[str]) -> dict[str, Any]:
     people = itc_onec.staff(as_of)
     words = [word.casefold().replace("ё", "е") for word in args if word.strip()]
     if not words:
-        counts: dict[str, int] = {}
+        places: dict[str, dict[str, int]] = {}
         for person in people:
-            counts[person["position"]] = counts.get(person["position"], 0) + 1
+            where = " · ".join(part for part in (person["department"], person.get("organization", "")) if part)
+            counted = places.setdefault(person["position"], {})
+            counted[where] = counted.get(where, 0) + 1
         return {
             "as_of": as_of.isoformat(),
             "people": len(people),
-            "positions": dict(sorted(counts.items())),
-            "hint": "Людей должности: staff [дата] слова из названия должности или подразделения",
+            "positions": {
+                position: {
+                    "people": sum(counted.values()),
+                    "departments": [
+                        where for where, _ in sorted(counted.items(), key=lambda item: -item[1])[:STAFF_PLACES]
+                    ],
+                }
+                for position, counted in sorted(places.items())
+            },
+            "hint": "Людей должности: staff [дата] слова из названия должности, подразделения или организации",
         }
     found = [
         person
         for person in people
-        if all(word in f"{person['position']} {person['department']}".casefold().replace("ё", "е") for word in words)
+        if all(
+            word in f"{person['position']} {person['department']} {person.get('organization', '')}".casefold().replace(
+                "ё", "е"
+            )
+            for word in words
+        )
     ]
     return {
         "as_of": as_of.isoformat(),
         "total": len(found),
         "people": [
-            {key: person[key] for key in ("employee_key", "fio", "position", "department", "event", "rate")}
+            {
+                key: person.get(key, "")
+                for key in ("employee_key", "fio", "position", "department", "organization", "event", "rate")
+            }
             for person in found[:STAFF_ROWS]
         ],
     }

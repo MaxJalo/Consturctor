@@ -28,6 +28,7 @@ STAFF = "InformationRegister_КадроваяИсторияСотруднико�
 EMPLOYEES = "Catalog_Сотрудники"
 POSITIONS = "Catalog_Должности"
 DEPARTMENTS = "Catalog_ПодразделенияОрганизаций"
+ORGANIZATIONS = "Catalog_Организации"
 _PATH_SAFE = "/()=,'$:._-"
 _QUERY_SAFE = "'(),:$/"
 
@@ -285,15 +286,17 @@ def _names(entity: str) -> dict[str, str]:
 
 
 def staff(as_of: date | None = None) -> list[dict[str, Any]]:
-    """Кто работает в ИТЦ на дату: последний кадровый приказ каждого сотрудника, кроме увольнения."""
+    """Кто работает на дату во всех организациях базы 1С ИТЦ: последний кадровый приказ каждого сотрудника,
+    кроме увольнения."""
     day = (as_of or date.today()).isoformat()
     history = _all(
         f"{STAFF}/SliceLast(Period=datetime'{day}T23:59:59')",
-        "Сотрудник_Key,Подразделение_Key,Должность_Key,ВидСобытия,ДействуетДо,КоличествоСтавок",
+        "Сотрудник_Key,Организация_Key,Подразделение_Key,Должность_Key,ВидСобытия,ДействуетДо,КоличествоСтавок",
     )
     people = _names(EMPLOYEES)
     positions = _names(POSITIONS)
     departments = _names(DEPARTMENTS)
+    organizations = _names(ORGANIZATIONS)
     result: dict[str, dict[str, Any]] = {}
     for row in history:
         key = str(row.get("Сотрудник_Key") or "")
@@ -308,6 +311,7 @@ def staff(as_of: date | None = None) -> list[dict[str, Any]]:
             "fio": people.get(key, ""),
             "position": positions.get(str(row.get("Должность_Key") or ""), ""),
             "department": departments.get(str(row.get("Подразделение_Key") or ""), ""),
+            "organization": organizations.get(str(row.get("Организация_Key") or ""), ""),
             "position_key": str(row.get("Должность_Key") or ""),
             "department_key": str(row.get("Подразделение_Key") or ""),
             "event": event,

@@ -1,7 +1,7 @@
 """Серверные агенты расчёта KPI на вкладке «Зарплата»: разбор должности и расчёт KPI по сотрудникам.
 
-Оба — ход конфигурации 2 без человека. Разбор ищет в 1С ИТЦ таблицы плана и факта для каждого KPI
-должности и пишет инструкцию (kpi-source-save). Расчёт по этой инструкции находит сотрудников должности,
+Оба — ход конфигурации 2 без человека. Разбор ищет в 1С ИТЦ, а если нет — в описанных документах-источниках
+компании, откуда брать план и факт для каждого KPI должности, и пишет инструкцию (kpi-source-save). Расчёт по этой инструкции находит сотрудников должности,
 оценивает уверенность совпадения и считает каждому процент с объяснением (employees-save, kpi-result-save).
 """
 
@@ -23,7 +23,8 @@ from app.models.salary_motivation import (
 from app.services import itc_onec
 from app.services import salary_kpi as kpi_service
 from app.services import salary_motivation as motivation
-from app.services.server_agents import access_advisor, headless, salary_tools
+from app.services import salary_sources
+from app.services.server_agents import access_advisor, headless, motivation_agent, salary_tools, source_agent
 
 logger = logging.getLogger(__name__)
 
@@ -136,10 +137,55 @@ def _position(db, upload_id: int, card_no: int) -> dict[str, Any]:
     }
 
 
-def _write(workspace: Path, name: str, data: dict[str, Any]) -> Path:
+def _write(workspace: Path, name: str, data: Any) -> Path:
     path = workspace / name
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return path
+
+
+def _documents(db, company: str, workspace: Path, evidence: bool = False) -> str:
+    """Описанные документы-источники компании — копией в рабочий каталог и абзацем задания. Нет — пусто."""
+    rows = salary_sources.ready_sources(db, company)
+    if not rows:
+        return ""
+    folder = workspace / "documents"
+    folder.mkdir(exist_ok=True)
+    listed: list[dict[str, str]] = []
+    for row in rows:
+        stored = salary_sources.file_path(row)
+        try:
+            data = stored.read_bytes()
+        except OSError:
+            logger.warning("salary source %s has no file %s", row.id, stored)
+            continue
+        original = folder / f"{row.id}-{row.file_name}"
+        original.write_bytes(data)
+        item = {"name": row.file_name, "description": row.description, "file": str(original), "text": ""}
+        text = motivation_agent.document_text(row.file_name, data)
+        if text.strip():
+            text_path = folder / f"{row.id}.txt"
+            text_path.write_text(text[: source_agent.TEXT_PREVIEW_CHARS], encoding="utf-8")
+            item["text"] = str(text_path)
+        listed.append(item)
+    if not listed:
+        return ""
+    path = _write(workspace, "documents.json", listed)
+    where = (
+        "В evidence таких чисел entity — «Документ: <name>», filter — лист, раздел или строки."
+        if evidence
+        else "В sources такого KPI entity — «Документ: <name>», fields — лист, раздел или колонки."
+    )
+    return f"""
+Кроме 1С ИТЦ у компании есть документы-источники — `{path}`: у каждого name, description — что это за документ
+и какие данные в нём хранятся, file — оригинал, text — его текст с таблицами построчно (пусто — читай оригинал).
+Сначала смотри description. Если документ даёт план, факт или норму для KPI, а в 1С этих данных нет или они
+неполные, бери их из документа. {where}
+Документ — не положение: должностей и ФИО в нём может не быть. Строки могут относиться к производственному
+участку, площадке, цеху, заказу или изделию. Сопоставь участок или площадку документа с подразделением 1С
+(по номеру, адресу, названию площадки) — строки относятся к сотруднику, который в этом подразделении работает
+или им руководит. Такая привязка годится: в employee_link напиши, какая площадка документа какому
+подразделению 1С соответствует. Документ ничего не даёт для этих KPI — просто не используй его.
+"""
 
 
 _COMMON_TOOLS = """\
@@ -152,8 +198,9 @@ _COMMON_TOOLS = """\
   InformationRegister_…/SliceLast(Period=datetime'…'), AccumulationRegister_…/Turnovers(StartPeriod=datetime'…',
   EndPeriod=datetime'…'). Ссылку …_Key раскрывай запросом к справочнику:
   {{"path":"Catalog_Должности(guid'…')","select":"Description"}}. Отбор по ссылке — Поле_Key eq guid'…'.
-- `{tool} staff [ГГГГ-ММ-ДД]` — должности ИТЦ на дату и сколько на них людей; `{tool} staff [дата] <слова>` —
-  люди, у которых эти слова есть в должности или подразделении: ФИО, employee_key, должность, подразделение."""
+- `{tool} staff [ГГГГ-ММ-ДД]` — должности всех организаций базы на дату: сколько на них людей и в каких
+  подразделениях и организациях; `{tool} staff [дата] <слова>` — люди, у которых эти слова есть в должности,
+  подразделении или организации: ФИО, employee_key, должность, подразделение, организация."""
 
 _RULES = """\
 - Таблицы, поля и числа — только из ответов команд. Ничего не придумывай.
@@ -167,6 +214,7 @@ def _analysis_task(db, analysis_id: int, workspace: Path, tool: str) -> str:
         raise RuntimeError("Разбор должности пропал")
     (workspace / "sources").mkdir(exist_ok=True)
     task = _write(workspace, "position.json", _position(db, analysis.upload_id, analysis.card_no))
+    documents = _documents(db, analysis.company, workspace)
     tools = _COMMON_TOOLS.format(tool=tool)
     rules = _RULES.format(workspace=workspace)
     return f"""Ты серверный агент подготовки расчёта KPI. Человек на вкладке «Зарплата» выбрал должность и ждёт;
@@ -178,18 +226,30 @@ def _analysis_task(db, analysis_id: int, workspace: Path, tool: str) -> str:
 Задача: для каждого KPI найти в 1С ИТЦ таблицы, по которым за месяц считаются план и факт, и записать, как их
 считать. По твоей инструкции другой агент потом посчитает KPI каждому сотруднику этой должности. Поэтому
 таблица годится, только если по её строкам видно, к какому сотруднику они относятся: поле сотрудника,
-ответственного, автора, исполнителя, физлица — или подразделение, где сотрудник работает или которым руководит.
-
+ответственного, автора, исполнителя, физлица — или подразделение, где сотрудник работает или которым руководит,
+или участок, площадка, цех, которые сопоставляются с таким подразделением.
+{documents}
 Команды:
 {tools}
 - `{tool} kpi-source-save sources/kpi-1.json` — записать вывод по KPI.
 
 Порядок:
-1. Прочитай `{task}`. Через staff пойми, как эта должность называется в 1С и сколько на ней людей.
-2. По каждому KPI подбери таблицы плана и факта. Запросами проверь, что в них есть строки за последние месяцы
-   и что строки привязываются к настоящим сотрудникам этой должности из staff.
-3. Запиши вывод — можно по одному KPI, тот же kpi_no заменяет прежний:
-{{"position_hint":"как должность называется в 1С и в каких подразделениях",
+1. Прочитай `{task}` и по KPI, а не по названию, пойми, чем занят человек на этой должности: что он
+   планирует, выпускает или обслуживает, за что отвечает, где это происходит (служба и подразделение из положения).
+2. Найди эту должность в 1С. `{tool} staff` — все должности базы, где на них работают. Название в 1С может
+   не совпадать с положением: та же работа бывает названа иначе (начальник производства, начальник цеха), а
+   похожее название — означать другую работу. Бери должности, у которых работа и подразделение подходят под KPI;
+   людей смотри через `{tool} staff <слова>`. Похожее название с другой работой не бери, даже если слова
+   совпали: «начальник участка технического сопровождения» — не «начальник участка», если KPI про выпуск
+   продукции. Подразделение из положения бывает обобщённым («Производственный участок»): если в 1С такое
+   подразделение пустое, это не повод остановиться — ищи, кто руководит подразделениями, где идёт эта работа
+   (цеха, площадки, участки). Не ясно — проверь в 1С, есть ли по подразделениям кандидатов данные, о которых
+   говорят KPI.
+3. По каждому KPI подбери таблицы плана и факта. Запросами проверь, что в них есть строки за последние месяцы
+   и что строки привязываются к сотрудникам выбранных должностей.
+4. Запиши вывод — можно по одному KPI, тот же kpi_no заменяет прежний:
+{{"position_hint":"какие должности 1С подходят, в каких подразделениях и организациях, почему по KPI это они и \
+какие похожие по названию отброшены",
 "kpis":[{{"kpi_no":1,"computable":true,"reason":"",
 "plan":{{"instruction":"по шагам: таблица, отбор за месяц, какое поле взять и как сложить",
 "sources":[{{"entity":"…","fields":"…","filter":"…","note":"…"}}]}},
@@ -197,14 +257,14 @@ def _analysis_task(db, analysis_id: int, workspace: Path, tool: str) -> str:
 "formula":"как из плана и факта получить процент — по положению",
 "employee_link":"как строки таблиц привязать к конкретному сотруднику"}}]}}
    План бывает не таблицей, а нормой из положения («все в срок», «0 нарушений») — так и напиши в plan.instruction,
-   plan.sources тогда пустой. Факт без таблицы 1С не считается.
-   computable=false — не нашлась таблица факта, нет плана или строки нельзя привязать к сотруднику. В reason —
-   чего именно не хватает и что искал.
-4. В ответе команды blocked — KPI, которые посчитать нельзя, missing — ещё не разобранные.
+   plan.sources тогда пустой. Факт без таблицы 1С или документа-источника не считается.
+   computable=false — не нашлась таблица факта, нет плана или строки нельзя привязать к сотруднику ни
+   напрямую, ни через подразделение или площадку. В reason — чего именно не хватает и что искал.
+5. В ответе команды blocked — KPI, которые посчитать нельзя, missing — ещё не разобранные.
 
 Правила:
 {rules}
-- В конце коротко: какие KPI можно посчитать и чего не хватает для остальных.
+- В конце коротко: какие должности 1С выбрал, какие KPI можно посчитать и чего не хватает для остальных.
 """
 
 
@@ -230,6 +290,7 @@ def _calc_task(db, calc_id: int, workspace: Path, tool: str) -> str:
             "position_hint": analysis.position_hint,
         },
     )
+    documents = _documents(db, position["company"], workspace, evidence=True)
     tools = _COMMON_TOOLS.format(tool=tool)
     rules = _RULES.format(workspace=workspace)
     name = kpi["name"] if kpi else f"№{calc.kpi_no}"
@@ -240,7 +301,7 @@ def _calc_task(db, calc_id: int, workspace: Path, tool: str) -> str:
 Задание — `{task}`: должность и KPI из положения, calculation_rule — правило расчёта премии, how_to_calculate —
 инструкция разбора: откуда брать план и факт, как привязать строки к сотруднику, формула; position_hint — как
 должность называется в 1С.
-
+{documents}
 Команды:
 {tools}
 - `{tool} employees-save employees.json` — записать сотрудников должности.
@@ -248,8 +309,10 @@ def _calc_task(db, calc_id: int, workspace: Path, tool: str) -> str:
 
 Порядок:
 1. Найди всех сотрудников этой должности на {end.isoformat()}: `{tool} staff {end.isoformat()}` — должности,
-   `{tool} staff {end.isoformat()} <слова>` — люди. Название в 1С может чуть отличаться от положения. Каждому
-   кандидату поставь уверенность 0–100, что это та же должность (учитывай и подразделение), и коротко объясни.
+   `{tool} staff {end.isoformat()} <слова>` — люди. Начни с position_hint. Название в 1С может отличаться от
+   положения, поэтому сравнивай работу: подходят ли должность и подразделение под KPI из задания. Каждому
+   кандидату поставь уверенность 0–100, что это та же должность, и коротко объясни. Похожее название с другой
+   работой — низкая уверенность.
    Кандидатов с уверенностью ниже {kpi_service.MIN_CONFIDENCE} не записывай:
 {{"employees":[{{"employee_key":"…","fio":"…","position":"как в 1С","department":"…","confidence":90,
 "reason":"…"}}]}}
@@ -258,7 +321,8 @@ def _calc_task(db, calc_id: int, workspace: Path, tool: str) -> str:
 {{"results":[{{"employee_key":"…","fio":"…","plan":120,"fact":96,"percent":80,"unit":"шт",
 "explanation":"что взял за план, что за факт, как посчитал процент",
 "evidence":[{{"entity":"…","filter":"…","value":"96","note":"что это за число"}}]}}]}}
-   explanation пишется для человека, который проверяет премию. evidence — выборки 1С, из которых взяты числа.
+   explanation пишется для человека, который проверяет премию. evidence — выборки 1С или места в документах,
+   из которых взяты числа.
    Данных за период нет — percent null, и объясни почему.
 3. Инструкция не сработала (таблица пуста за период, поля другие) — разберись через onec-fields и onec-query,
    посчитай верно и напиши в explanation, что поменял.
