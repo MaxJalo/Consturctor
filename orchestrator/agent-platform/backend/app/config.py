@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     # Агенты конфигураций с plan_instruction (план, последний прогон, инструменты) пишутся в
     # turbotest.agents той же базы Constructor — их видят и запускают все пользователи.
     platform_shared_enabled: bool = True
+    # Сервисы областей листа «ИИ-агенты» держит платформа Оркестратора. Копия в Конструкторе (false)
+    # только записывает их в базу: запустит Оркестратор этого компьютера.
+    board_run_services: bool = True
 
     # Передаются процессу конфигурации: ключ Cursor SDK и desktop-часть Constructor для MCP.
     cursor_api_key: str = ""
