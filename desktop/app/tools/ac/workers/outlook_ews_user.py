@@ -18,10 +18,28 @@ from pathlib import Path
 from typing import Any, Callable
 from xml.etree import ElementTree
 
+from app.tools.ac.workers.outlook_signature import SIGNATURE_MEETING, append_outlook_signature
+
 EWS_HOST = "mail.turbo-don.ru"
 EWS_PATH = "/EWS/Exchange.asmx"
 COMPANY_CALENDAR = "calendar@turbo-don.ru"
 MOSCOW = timezone(timedelta(hours=3))
+_TIME_ZONE_HEADER = (
+    "<t:TimeZoneContext>"
+    '<t:TimeZoneDefinition Id="Russian Standard Time"/>'
+    "</t:TimeZoneContext>"
+)
+# Копия входящего приглашения: участникам Exchange запрещает Set темы, времени и состава.
+_APPOINTMENT_RECEIVED = 2
+_SERIES_OCCURRENCE = frozenset({"Occurrence", "Exception"})
+_MEETING_META_FIELDS = (
+    '<t:FieldURI FieldURI="item:Subject"/>'
+    '<t:FieldURI FieldURI="calendar:Start"/>'
+    '<t:FieldURI FieldURI="calendar:Organizer"/>'
+    '<t:FieldURI FieldURI="calendar:CalendarItemType"/>'
+    '<t:FieldURI FieldURI="calendar:AppointmentState"/>'
+    '<t:FieldURI FieldURI="calendar:UID"/>'
+)
 MAX_RANGE_DAYS = 62
 DEFAULT_MAX_RESULTS = 100
 MAX_RESULTS = 200
@@ -85,12 +103,15 @@ def create_user_event(
     if end_at <= start_at:
         raise OutlookEwsUserError("Окончание встречи раньше начала")
     start_at, end_at, recurrence_xml = _schedule(raw, start_at, end_at)
-    mailbox = _calendar_mailbox(raw.get("mailbox") or raw.get("folder") or raw.get("calendar"), sender)
+    mailbox = _calendar_mailbox(
+        raw.get("mailbox") or raw.get("folder") or raw.get("calendar") or raw.get("organizer"),
+        sender,
+    )
     attendees = _attendee_mailboxes(raw.get("attendees"), sender)
     send_invites = _truthy(raw.get("send_invites")) and bool(attendees)
     send_mode = "SendToAllAndSaveCopy" if send_invites else "SendToNone"
     location = " ".join(str(raw.get("location") or "").split())
-    body = str(raw.get("body") or "").strip()
+    body = append_outlook_signature(str(raw.get("body") or "").strip(), SIGNATURE_MEETING)
     folder = "<t:DistinguishedFolderId Id=\"calendar\"/>"
     if mailbox:
         folder = (
@@ -130,12 +151,14 @@ def create_user_event(
         "source": "outlook_ews_user",
         "created": True,
         "item_id": item_id,
+        "entry_id": item_id,
         "change_key": change_key,
         "subject": subject,
         "start": start_at.strftime("%Y-%m-%dT%H:%M:%S"),
         "end": end_at.strftime("%Y-%m-%dT%H:%M:%S"),
         "calendar": mailbox or "own",
         "send_invites": send_invites,
+        "invites_sent": send_invites,
         "attendees": [person["email"] for person in attendees],
     }
 
@@ -145,16 +168,22 @@ def update_user_event(
     *,
     post: Callable[[str], str] | None = None,
 ) -> dict[str, Any]:
-    """Изменить встречу по item_id Exchange. Поля, которых нет во входе, не меняются."""
+    """Изменить встречу по item_id Exchange. Поля, которых нет во входе, не меняются.
+
+    Календарь «Совещания» хранит копию приглашения, а сетка серии — одно вхождение.
+    У таких элементов Exchange отвечает «Операция Set недоступна для свойства»:
+    состав и повтор пишутся в серию организатора, время этого дня — во вхождение.
+    """
     raw = input_data if isinstance(input_data, dict) else {}
     sender = post or post_ews
     item_id = str(raw.get("item_id") or raw.get("entry_id") or "").strip()
     if not item_id:
         raise OutlookEwsUserError("Нужен item_id встречи Exchange")
-    changes: list[str] = []
+    instance: list[str] = []
+    series: list[str] = []
     subject = raw.get("subject")
     if str(subject or "").strip():
-        changes.append(_set_field("item:Subject", "Subject", " ".join(str(subject).split())))
+        instance.append(_set_field("item:Subject", "Subject", " ".join(str(subject).split())))
     start_at = None
     end_at = None
     if str(raw.get("start") or "").strip():
@@ -166,48 +195,40 @@ def update_user_event(
         start_at, end_at, recurrence_xml = _schedule(raw, start_at, end_at)
     elif start_at or end_at:
         recurrence_xml = _recurrence_xml(*_recurrence_kind(raw), start_at or end_at)
+    # Смещение в Start/End при правке Exchange читает как смену часового пояса, а он только для чтения.
     if start_at:
-        changes.append(_set_field("calendar:Start", "Start", _ews_stamp(start_at), escape=False))
+        instance.append(_set_field("calendar:Start", "Start", _ews_wall(start_at), escape=False))
     if end_at:
-        changes.append(_set_field("calendar:End", "End", _ews_stamp(end_at), escape=False))
+        instance.append(_set_field("calendar:End", "End", _ews_wall(end_at), escape=False))
     if recurrence_xml:
-        changes.append(
+        series.append(
             "<t:SetItemField><t:FieldURI FieldURI=\"calendar:Recurrence\"/>"
             f"<t:CalendarItem>{recurrence_xml}</t:CalendarItem></t:SetItemField>"
         )
     if "location" in raw:
-        changes.append(_set_field("calendar:Location", "Location", " ".join(str(raw.get("location") or "").split())))
+        instance.append(_set_field("calendar:Location", "Location", " ".join(str(raw.get("location") or "").split())))
     if "body" in raw:
-        text = str(raw.get("body") or "").strip()
-        changes.append(
+        text = append_outlook_signature(str(raw.get("body") or "").strip(), SIGNATURE_MEETING)
+        instance.append(
             "<t:SetItemField><t:FieldURI FieldURI=\"item:Body\"/>"
             f"<t:CalendarItem><t:Body BodyType=\"Text\">{html.escape(text)}</t:Body></t:CalendarItem>"
             "</t:SetItemField>"
         )
     if "attendees" in raw:
-        changes.append(_attendees_change(_attendee_mailboxes(raw.get("attendees"), sender)))
-    if not changes:
+        series.append(_attendees_change(_attendee_mailboxes(raw.get("attendees"), sender)))
+    if not instance and not series:
         raise OutlookEwsUserError("Нечего менять: передайте subject, start, end, location или body")
     if start_at and end_at and end_at <= start_at:
         raise OutlookEwsUserError("Окончание встречи раньше начала")
-    change_key = _ensure_change_key(sender, item_id, str(raw.get("change_key") or ""))
+    meta = _writable_meeting(sender, item_id)
     send_mode = "SendToAllAndSaveCopy" if _truthy(raw.get("send_invites")) else "SendToNone"
-    root = _call(
-        sender,
-        "<m:UpdateItem ConflictResolution=\"AutoResolve\" "
-        f'SendMeetingInvitationsOrCancellations="{send_mode}">'
-        "<m:ItemChanges><t:ItemChange>"
-        f"{_item_id_xml(item_id, change_key)}"
-        f"<t:Updates>{''.join(changes)}</t:Updates>"
-        "</t:ItemChange></m:ItemChanges></m:UpdateItem>",
-    )
-    new_id, new_key = _item_ref(root)
+    saved_id, saved_key = _save_meeting_changes(sender, meta, instance, series, send_mode)
     return {
         "ok": True,
         "source": "outlook_ews_user",
         "updated": True,
-        "item_id": new_id or item_id,
-        "change_key": new_key,
+        "item_id": saved_id,
+        "change_key": saved_key,
     }
 
 
@@ -356,10 +377,20 @@ def read_user_calendar(
     start_at, end_at = _date_window(raw)
     max_results = _clamp_int(raw.get("max_results"), DEFAULT_MAX_RESULTS, 1, MAX_RESULTS)
     sender = post or post_ews
-    mailbox = _calendar_mailbox(raw.get("mailbox") or raw.get("folder") or raw.get("calendar"), sender)
+    people = _people_names(raw)
+    folder_hint = raw.get("mailbox") or raw.get("folder") or raw.get("calendar")
+    if people and not str(folder_hint or "").strip():
+        folder_hint = "Совещания"
+    mailbox = _calendar_mailbox(folder_hint, sender)
     identity = _identity(sender)
-    events = _find_events(sender, mailbox, start_at, end_at, max_results)
+    scanned = _find_events(sender, mailbox, start_at, end_at, max_results)
+    for event in scanned:
+        event["entry_id"] = event.get("item_id") or ""
+        event["own_calendar"] = not bool(mailbox)
+        event["calendar_owner"] = mailbox or identity.get("name") or identity.get("email") or ""
+    events = _filter_events_by_people(scanned, people) if people else scanned
     calendar = mailbox or identity.get("email") or "own"
+    free_slots = _compute_free_slots(events, start_at, end_at)
     return {
         "ok": True,
         "source": "outlook_ews_user",
@@ -367,10 +398,20 @@ def read_user_calendar(
         "mailbox": identity.get("email") or "",
         "display_name": identity.get("name") or "",
         "calendar": calendar,
+        "folder": str(folder_hint or "").strip() or calendar,
         "range_start": start_at.strftime("%Y-%m-%dT%H:%M:%S"),
         "range_end": end_at.strftime("%Y-%m-%dT%H:%M:%S"),
         "count": len(events),
+        "scanned_count": len(scanned),
         "events": events,
+        "free_slots": free_slots,
+        "calendars": [
+            {
+                "label": calendar,
+                "status": "ok",
+                "count": len(events),
+            }
+        ],
     }
 
 
@@ -547,8 +588,8 @@ def _people_list(value: str) -> list[str]:
     return [part.strip() for part in value.split(";") if part.strip()]
 
 
-def _call(post: Callable[[str], str], body: str) -> ElementTree.Element:
-    root = _parse(post(_envelope(body)))
+def _call(post: Callable[[str], str], body: str, *, header: str = "") -> ElementTree.Element:
+    root = _parse(post(_envelope(body, header=header)))
     _raise_response_code(root)
     return root
 
@@ -614,6 +655,173 @@ def _ensure_change_key(post: Callable[[str], str], item_id: str, change_key: str
     if not key:
         raise OutlookEwsUserError("Exchange не вернул ChangeKey элемента")
     return key
+
+
+def _writable_meeting(post: Callable[[str], str], item_id: str) -> dict[str, Any]:
+    """Встреча, которой организатор вправе менять свойства. Копия участника сюда не годится."""
+    meta = _meeting_meta(post, item_id)
+    if not (meta["state"] & _APPOINTMENT_RECEIVED):
+        return meta
+    name = meta["organizer_name"] or meta["organizer_email"] or "не указан"
+    email = meta["organizer_email"]
+    if not email and meta["organizer_name"]:
+        email = _resolve(post, meta["organizer_name"]).get("email") or ""
+    if not email:
+        raise OutlookEwsUserError(
+            "Это копия совещания в календаре участника. Организатор не указан, изменить её нельзя."
+        )
+    try:
+        found = _find_organizer_meeting(post, email, meta)
+    except OutlookEwsUserError as exc:
+        raise OutlookEwsUserError(
+            f"Это копия в календаре участника. Организатор — {name}. {exc}"
+        ) from exc
+    if not found:
+        raise OutlookEwsUserError(
+            f"Это копия в календаре участника. Изменить совещание может организатор ({name})."
+        )
+    return found
+
+
+def _meeting_meta(post: Callable[[str], str], item_id: str) -> dict[str, Any]:
+    root = _call(
+        post,
+        "<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape>"
+        f"<t:AdditionalProperties>{_MEETING_META_FIELDS}</t:AdditionalProperties>"
+        f"</m:ItemShape><m:ItemIds>{_item_id_xml(item_id)}</m:ItemIds></m:GetItem>",
+    )
+    item = next(root.iter(_tag(TYPES, "CalendarItem")), None)
+    if item is None:
+        raise OutlookEwsUserError("Exchange не вернул встречу")
+    return _meta_from_calendar_item(item, item_id)
+
+
+def _meta_from_calendar_item(item: ElementTree.Element, fallback_id: str) -> dict[str, Any]:
+    node = item.find(_tag(TYPES, "ItemId"))
+    state_text = _nested_text(item, "AppointmentState")
+    try:
+        state = int(state_text) if state_text else 0
+    except ValueError:
+        state = 0
+    organizer = _mailbox_of(item.find(_tag(TYPES, "Organizer")))
+    return {
+        "item_id": (node.get("Id") if node is not None else "") or fallback_id,
+        "change_key": node.get("ChangeKey", "") if node is not None else "",
+        "type": _nested_text(item, "CalendarItemType") or "Single",
+        "state": state,
+        "uid": _nested_text(item, "UID"),
+        "start": _nested_text(item, "Start"),
+        "subject": _nested_text(item, "Subject"),
+        "organizer_name": organizer["name"],
+        "organizer_email": organizer["email"],
+    }
+
+
+def _find_organizer_meeting(
+    post: Callable[[str], str],
+    email: str,
+    meta: dict[str, Any],
+) -> dict[str, Any] | None:
+    start_text = _local_stamp(meta["start"])
+    day = _parse_day(start_text[:10]) if len(start_text) >= 10 else None
+    if day is None:
+        return None
+    start_at = datetime(day.year, day.month, day.day, tzinfo=MOSCOW)
+    end_at = start_at + timedelta(days=1)
+    folder = (
+        '<t:DistinguishedFolderId Id="calendar">'
+        f"<t:Mailbox><t:EmailAddress>{html.escape(email)}</t:EmailAddress></t:Mailbox>"
+        "</t:DistinguishedFolderId>"
+    )
+    root = _call(
+        post,
+        '<m:FindItem Traversal="Shallow">'
+        "<m:ItemShape><t:BaseShape>IdOnly</t:BaseShape>"
+        f"<t:AdditionalProperties>{_MEETING_META_FIELDS}</t:AdditionalProperties></m:ItemShape>"
+        f'<m:CalendarView MaxEntriesReturned="50" StartDate="{_ews_stamp(start_at)}" '
+        f'EndDate="{_ews_stamp(end_at)}"/>'
+        f"<m:ParentFolderIds>{folder}</m:ParentFolderIds></m:FindItem>",
+    )
+    uid = str(meta.get("uid") or "").casefold()
+    subject = str(meta.get("subject") or "").casefold()
+    own = [
+        row
+        for row in (_meta_from_calendar_item(item, "") for item in root.iter(_tag(TYPES, "CalendarItem")))
+        if row["item_id"] and not (row["state"] & _APPOINTMENT_RECEIVED)
+    ]
+    if uid:
+        same = [row for row in own if row["uid"].casefold() == uid]
+        if start_text and len(same) > 1:
+            timed = [row for row in same if _local_stamp(row["start"]) == start_text]
+            if timed:
+                same = timed
+        if same:
+            return same[0]
+    if subject and start_text:
+        for row in own:
+            if row["subject"].casefold() == subject and _local_stamp(row["start"]) == start_text:
+                return row
+    return None
+
+
+def _master_ref(post: Callable[[str], str], occurrence_id: str) -> tuple[str, str]:
+    root = _call(
+        post,
+        "<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape>"
+        "<m:ItemIds>"
+        f'<t:RecurringMasterItemId OccurrenceId="{html.escape(occurrence_id, quote=True)}"/>'
+        "</m:ItemIds></m:GetItem>",
+    )
+    master_id, change_key = _item_ref(root)
+    if not master_id or not change_key:
+        raise OutlookEwsUserError("Exchange не вернул серию совещания")
+    return master_id, change_key
+
+
+def _save_meeting_changes(
+    post: Callable[[str], str],
+    meta: dict[str, Any],
+    instance: list[str],
+    series: list[str],
+    send_mode: str,
+) -> tuple[str, str]:
+    item_id = str(meta["item_id"])
+    change_key = str(meta.get("change_key") or "")
+    if not change_key:
+        change_key = _ensure_change_key(post, item_id, "")
+    # Участников и правило повтора нельзя записать во вхождение: только в саму серию.
+    if meta.get("type") in _SERIES_OCCURRENCE:
+        saved_id, saved_key = item_id, change_key
+        if instance:
+            saved_id, saved_key = _apply_calendar_update(post, item_id, change_key, instance, send_mode)
+        if series:
+            master_id, master_key = _master_ref(post, item_id)
+            _apply_calendar_update(post, master_id, master_key, series, send_mode)
+        return saved_id, saved_key
+    return _apply_calendar_update(post, item_id, change_key, instance + series, send_mode)
+
+
+def _apply_calendar_update(
+    post: Callable[[str], str],
+    item_id: str,
+    change_key: str,
+    changes: list[str],
+    send_mode: str,
+) -> tuple[str, str]:
+    if not changes:
+        return item_id, change_key
+    root = _call(
+        post,
+        "<m:UpdateItem ConflictResolution=\"AutoResolve\" "
+        f'SendMeetingInvitationsOrCancellations="{send_mode}">'
+        "<m:ItemChanges><t:ItemChange>"
+        f"{_item_id_xml(item_id, change_key)}"
+        f"<t:Updates>{''.join(changes)}</t:Updates>"
+        "</t:ItemChange></m:ItemChanges></m:UpdateItem>",
+        header=_TIME_ZONE_HEADER,
+    )
+    new_id, new_key = _item_ref(root)
+    return new_id or item_id, new_key
 
 
 def _set_field(field_uri: str, tag: str, value: str, *, escape: bool = True) -> str:
@@ -930,6 +1138,161 @@ def mark_user_message(
     }
 
 
+def save_user_message(
+    input_data: dict | None,
+    *,
+    post: Callable[[str], str] | None = None,
+) -> dict[str, Any]:
+    """Сохранить письмо Exchange как .eml (MIME). .msg без Outlook COM недоступен."""
+    raw = input_data if isinstance(input_data, dict) else {}
+    sender = post or post_ews
+    item_id = str(raw.get("item_id") or raw.get("entry_id") or "").strip()
+    if not item_id:
+        raise OutlookEwsUserError("Нужен item_id письма Exchange")
+    change_key = str(raw.get("change_key") or "").strip()
+    root = _call(
+        sender,
+        "<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape>"
+        "<t:IncludeMimeContent>true</t:IncludeMimeContent>"
+        "<t:AdditionalProperties>"
+        '<t:FieldURI FieldURI="item:Subject"/>'
+        "</t:AdditionalProperties></m:ItemShape>"
+        f"<m:ItemIds>{_item_id_xml(item_id, change_key)}</m:ItemIds></m:GetItem>",
+    )
+    items = _item_elements(root)
+    item = items[0] if items else None
+    if item is None:
+        raise OutlookEwsUserError("Exchange не вернул письмо")
+    mime_node = item.find(_tag(TYPES, "MimeContent"))
+    if mime_node is None or not (mime_node.text or "").strip():
+        raise OutlookEwsUserError("Exchange не вернул MIME письма")
+    try:
+        payload = base64.b64decode("".join(mime_node.text.split()), validate=False)
+    except Exception as exc:
+        raise OutlookEwsUserError("Exchange вернул MIME не в base64") from exc
+    subject = _nested_text(item, "Subject") or "letter"
+    stem = re.sub(r'[<>:"/\\|?*]+', "_", subject).strip(" .")[:80] or "letter"
+    save_dir = str(raw.get("save_dir") or "").strip()
+    base_dir = Path(save_dir) if save_dir else Path(tempfile.gettempdir()) / "Constructor" / "outlook"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    target = base_dir / f"{stem}.eml"
+    target.write_bytes(payload)
+    result: dict[str, Any] = {
+        "ok": True,
+        "source": "outlook_ews_user",
+        "entry_id": item_id,
+        "item_id": item_id,
+        "saved_path": str(target),
+        "file_name": target.name,
+        "msg_filename": target.name,
+        "format": "eml",
+    }
+    if _truthy(raw.get("include_base64")):
+        result["msg_base64"] = base64.b64encode(payload).decode("ascii")
+        result["eml_base64"] = result["msg_base64"]
+    return result
+
+
+def send_outgoing_letter(
+    input_data: dict | None,
+    *,
+    post: Callable[[str], str] | None = None,
+) -> dict[str, Any]:
+    """Отправить исходящее письмо через EWS и вернуть сохранённый .eml."""
+    raw = input_data if isinstance(input_data, dict) else {}
+    sender = post or post_ews
+    to_addr = " ".join(str(raw.get("to") or "").split())
+    subject = " ".join(str(raw.get("subject") or "").split())
+    body = str(raw.get("body") or "").strip()
+    if any(char in to_addr for char in "\r\n,;"):
+        raise OutlookEwsUserError("Укажите один email получателя")
+    domain = to_addr.split("@", 1)[-1] if "@" in to_addr else ""
+    if "@" not in to_addr or "." not in domain or " " in to_addr:
+        raise OutlookEwsUserError("Укажите email получателя")
+    if not subject:
+        raise OutlookEwsUserError("Не указана тема письма")
+    identity = _identity(sender)
+    from_email = str(raw.get("from_email") or identity.get("email") or "").strip()
+    sign_parts = [
+        str(raw.get("fio") or identity.get("name") or "").strip(),
+        str(raw.get("position") or "").strip(),
+        from_email,
+        str(raw.get("work_phone") or "").strip(),
+        str(raw.get("mobile_phone") or "").strip(),
+    ]
+    sign = "\n".join(part for part in sign_parts if part)
+    plain = body.rstrip()
+    if sign:
+        plain = f"{plain}\n\n{sign}".strip()
+    root = _call(
+        sender,
+        '<m:CreateItem MessageDisposition="SendAndSaveCopy">'
+        "<m:Items><t:Message>"
+        f"<t:Subject>{html.escape(subject)}</t:Subject>"
+        f'<t:Body BodyType="Text">{html.escape(plain)}</t:Body>'
+        "<t:ToRecipients><t:Mailbox>"
+        f"<t:EmailAddress>{html.escape(to_addr)}</t:EmailAddress>"
+        "</t:Mailbox></t:ToRecipients>"
+        "</t:Message></m:Items></m:CreateItem>",
+    )
+    item_id, change_key = "", ""
+    try:
+        item_id, change_key = _item_ref(root)
+    except OutlookEwsUserError:
+        pass
+    saved: dict[str, Any] = {
+        "ok": True,
+        "source": "outlook_ews_user",
+        "sent": True,
+        "to": to_addr,
+        "from_email": from_email,
+        "subject": subject,
+        "item_id": item_id,
+        "entry_id": item_id,
+        "change_key": change_key,
+        "file_name": "",
+        "msg_filename": "",
+        "msg_base64": "",
+        "format": "eml",
+    }
+    if item_id:
+        try:
+            exported = save_user_message(
+                {
+                    "item_id": item_id,
+                    "change_key": change_key,
+                    "include_base64": True,
+                    "save_dir": str(
+                        Path(tempfile.gettempdir()) / "Constructor" / "outlook" / "outgoing"
+                    ),
+                },
+                post=sender,
+            )
+            saved["file_name"] = exported.get("file_name") or ""
+            saved["msg_filename"] = exported.get("msg_filename") or ""
+            saved["msg_base64"] = exported.get("msg_base64") or ""
+            saved["saved_path"] = exported.get("saved_path") or ""
+        except OutlookEwsUserError:
+            pass
+    return saved
+
+
+def read_user_tasks(
+    input_data: dict | None,
+    *,
+    post: Callable[[str], str] | None = None,
+) -> dict[str, Any]:
+    """Задачи Outlook через EWS не подключены — пустой список без COM."""
+    del input_data, post
+    return {
+        "ok": True,
+        "source": "outlook_ews_user",
+        "count": 0,
+        "tasks": [],
+        "warning": "outlook.read_tasks через EWS пока не реализован",
+    }
+
+
 def save_user_attachment(
     input_data: dict | None,
     *,
@@ -1040,11 +1403,7 @@ def _availability_blocks(
         post(
             _envelope(
                 body,
-                header=(
-                    "<t:TimeZoneContext>"
-                    '<t:TimeZoneDefinition Id="Russian Standard Time"/>'
-                    "</t:TimeZoneContext>"
-                ),
+                header=_TIME_ZONE_HEADER,
             )
         )
     )
@@ -1417,7 +1776,15 @@ def _raise_response_code(root: ElementTree.Element) -> None:
         if node.text:
             message = " ".join(node.text.split())
             break
-    raise OutlookEwsUserError(f"Exchange: {message or code}")
+    fields: list[str] = []
+    for node in root.iter(_tag(TYPES, "FieldURI")):
+        uri = (node.get("FieldURI") or "").strip()
+        if uri and uri not in fields:
+            fields.append(uri)
+    detail = message or code
+    if fields:
+        detail = f"{detail} ({', '.join(fields)})"
+    raise OutlookEwsUserError(f"Exchange: {detail}")
 
 
 def _nested_text(node: ElementTree.Element | None, name: str) -> str:
@@ -1435,8 +1802,28 @@ def _tag(namespace: str, name: str) -> str:
 
 def _date_window(raw: dict) -> tuple[datetime, datetime]:
     one_day = _parse_day(raw.get("date"))
-    start_day = one_day or _parse_day(raw.get("date_from")) or datetime.now(MOSCOW).date()
-    end_day = _parse_day(raw.get("date_to")) or start_day
+    if one_day is not None and not str(raw.get("date_from") or "").strip() and not str(raw.get("date_to") or "").strip():
+        start_at = datetime(one_day.year, one_day.month, one_day.day, tzinfo=MOSCOW)
+        return start_at, start_at + timedelta(days=1)
+
+    start_day = one_day or _parse_day(raw.get("date_from"))
+    end_day = _parse_day(raw.get("date_to"))
+    days_forward = _clamp_int(raw.get("days_forward"), 0, 0, MAX_RANGE_DAYS)
+
+    if start_day is None and end_day is None:
+        start_day = datetime.now(MOSCOW).date()
+        if days_forward > 0:
+            end_day = start_day + timedelta(days=days_forward - 1)
+        else:
+            end_day = start_day
+    elif start_day is None:
+        assert end_day is not None
+        span = days_forward or 1
+        start_day = end_day - timedelta(days=span - 1)
+    elif end_day is None:
+        span = days_forward or 1
+        end_day = start_day + timedelta(days=span - 1)
+
     if end_day < start_day:
         raise OutlookEwsUserError("date_to раньше date_from")
     if (end_day - start_day).days + 1 > MAX_RANGE_DAYS:
@@ -1444,6 +1831,125 @@ def _date_window(raw: dict) -> tuple[datetime, datetime]:
     start_at = datetime(start_day.year, start_day.month, start_day.day, tzinfo=MOSCOW)
     end_at = datetime(end_day.year, end_day.month, end_day.day, tzinfo=MOSCOW) + timedelta(days=1)
     return start_at, end_at
+
+
+def _people_names(raw: dict) -> list[str]:
+    names: list[str] = []
+    value = raw.get("people")
+    if isinstance(value, list):
+        names.extend(str(item or "").strip() for item in value if str(item or "").strip())
+    single = str(raw.get("for_user") or raw.get("filter_user") or "").strip()
+    if single:
+        names.append(single)
+    return list(dict.fromkeys(names))
+
+
+def _filter_events_by_people(events: list[dict[str, Any]], people: list[str]) -> list[dict[str, Any]]:
+    needles = [name.casefold() for name in people if name]
+    if not needles:
+        return events
+    filtered: list[dict[str, Any]] = []
+    for event in events:
+        haystack = " ".join(
+            [
+                str(event.get("organizer") or ""),
+                str(event.get("subject") or ""),
+                ";".join(event.get("required_attendees") or []),
+                ";".join(event.get("optional_attendees") or []),
+            ]
+        ).casefold()
+        if any(needle in haystack for needle in needles):
+            filtered.append(event)
+    return filtered
+
+
+def _coerce_event_moment(value: Any) -> datetime | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    token = text.replace("Z", "+00:00")
+    try:
+        moment = datetime.fromisoformat(token)
+    except ValueError:
+        for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+            try:
+                moment = datetime.strptime(text[:19], fmt)
+                break
+            except ValueError:
+                moment = None
+        else:
+            return None
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=MOSCOW)
+    return moment.astimezone(MOSCOW)
+
+
+def _compute_free_slots(
+    events: list[dict[str, Any]],
+    range_start: datetime,
+    range_end: datetime,
+    *,
+    work_start_hour: int = 9,
+    work_end_hour: int = 18,
+    min_minutes: int = 30,
+) -> list[dict[str, Any]]:
+    """Рабочие окна без занятых встреч — совместимо с ответом outlook.read_calendar."""
+    busy: list[tuple[datetime, datetime]] = []
+    for event in events:
+        if _truthy(event.get("all_day")) or _truthy(event.get("cancelled")):
+            continue
+        start = _coerce_event_moment(event.get("start"))
+        end = _coerce_event_moment(event.get("end"))
+        if start is None:
+            continue
+        if end is None:
+            end = start + timedelta(minutes=30)
+        if end <= range_start or start >= range_end:
+            continue
+        busy.append((max(start, range_start), min(end, range_end)))
+    busy.sort()
+    merged: list[list[datetime]] = []
+    for start, end in busy:
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+
+    slots: list[dict[str, Any]] = []
+    day = range_start.replace(hour=0, minute=0, second=0, microsecond=0)
+    while day < range_end:
+        if day.weekday() < 5:
+            win_s = max(day.replace(hour=work_start_hour), range_start)
+            win_e = min(day.replace(hour=work_end_hour), range_end)
+            if win_e > win_s:
+                cursor = win_s
+                for busy_start, busy_end in merged:
+                    if busy_end <= cursor or busy_start >= win_e:
+                        continue
+                    gap_end = min(busy_start, win_e)
+                    minutes = int((gap_end - cursor).total_seconds() // 60)
+                    if minutes >= min_minutes:
+                        slots.append(
+                            {
+                                "start": cursor.isoformat(timespec="minutes"),
+                                "end": gap_end.isoformat(timespec="minutes"),
+                                "minutes": minutes,
+                            }
+                        )
+                    cursor = max(cursor, busy_end)
+                    if cursor >= win_e:
+                        break
+                minutes = int((win_e - cursor).total_seconds() // 60)
+                if minutes >= min_minutes:
+                    slots.append(
+                        {
+                            "start": cursor.isoformat(timespec="minutes"),
+                            "end": win_e.isoformat(timespec="minutes"),
+                            "minutes": minutes,
+                        }
+                    )
+        day += timedelta(days=1)
+    return slots
 
 
 def _parse_day(value: Any) -> date | None:
@@ -1468,6 +1974,11 @@ def _parse_day(value: Any) -> date | None:
 def _ews_stamp(moment: datetime) -> str:
     local = moment.astimezone(MOSCOW)
     return local.strftime("%Y-%m-%dT%H:%M:%S+03:00")
+
+
+def _ews_wall(moment: datetime) -> str:
+    """Настенное время без смещения: так UpdateItem не трогает часовой пояс встречи."""
+    return moment.astimezone(MOSCOW).strftime("%Y-%m-%dT%H:%M:%S")
 
 
 def _local_stamp(value: str) -> str:
@@ -1581,7 +2092,6 @@ def _set_dword(library: Any, handle: int, option: int, value: int) -> None:
     library.WinHttpSetOption(handle, option, ctypes.byref(packed), ctypes.sizeof(packed))
 
 
-# Office 2013, затем классический Outlook (Office 2016 и новее).
 _OFFICE_SSPI_PREFIXES = (
     "MicrosoftOffice15_Data:SSPI:",
     "MicrosoftOffice16_Data:SSPI:",
