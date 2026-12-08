@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { apiPost } from '../../agentPlatform/api/client'
 import { TodayTilesStrip } from './HomeToday'
 import {
   boardIsEmpty,
   FrameErrorGate,
+  frameHeight,
   frameSrc,
   serviceNote,
   tileFigures,
@@ -53,6 +54,17 @@ function AgentArea({
   const loaded = useRef(false)
   const src = frameSrc(base, area)
   const data = useRef(area.data)
+  const [content, setContent] = useState<number | null>(null)
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent): void => {
+      const message = event.data as { type?: unknown; height?: unknown } | null
+      if (!message || message.type !== 'board:size' || event.source !== frame.current?.contentWindow) return
+      if (typeof message.height === 'number' && Number.isFinite(message.height)) setContent(message.height)
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [])
 
   const sendData = useCallback((): void => {
     frame.current?.contentWindow?.postMessage({ type: 'board:data', data: data.current }, '*')
@@ -101,7 +113,7 @@ function AgentArea({
         src={src}
         sandbox="allow-scripts"
         referrerPolicy="no-referrer"
-        style={{ height: area.height }}
+        style={{ height: frameHeight(content, area.height) }}
         onLoad={() => {
           loaded.current = true
           sendData()

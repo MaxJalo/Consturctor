@@ -37,13 +37,18 @@
   margin: 14px 0 0;
 }
 
+/* Плитка — как плитки первого листа: белая, подпись обычным начертанием. Светофор — точка, как у
+   непрочитанного письма; цифра окрашена, только когда требует внимания (как просрочка на «Сегодня»). */
 .agent-board-tile {
   cursor: default;
-  color: #171717;
+  font-size: 13.3333px;
+}
+.agent-board-tile:hover {
+  border-color: #ececec;
 }
 .agent-board-tile .ht-metric-value {
   align-items: baseline;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
 }
 .agent-board-main {
@@ -54,8 +59,8 @@
 }
 .agent-board-rest {
   flex: none;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 11px;
+  font-weight: 400;
   letter-spacing: 0;
   color: #8d8d8d;
   white-space: nowrap;
@@ -63,52 +68,31 @@
 .agent-board-light {
   flex: none;
   align-self: center;
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   margin-left: auto;
   border-radius: 50%;
   background: currentColor;
 }
-.agent-board-label {
-  display: block;
-  margin-top: 2px;
-  overflow: hidden;
-  font-size: 13px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.agent-board-label,
 .agent-board-hint {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.agent-board-tile.is-green,
-.agent-board-tile.is-green:hover {
-  background: #f3faf5;
-  border-color: #cfe9d7;
+.agent-board-label {
+  display: block;
 }
 .agent-board-tile.is-green .agent-board-light {
   color: #2e9d57;
-  box-shadow: 0 0 0 4px rgba(46, 157, 87, 0.16);
 }
-.agent-board-tile.is-yellow,
-.agent-board-tile.is-yellow:hover {
-  background: #fffaee;
-  border-color: #f1dca2;
+.agent-board-tile.is-yellow .agent-board-light,
+.agent-board-tile.is-yellow .agent-board-main {
+  color: #f57c00;
 }
-.agent-board-tile.is-yellow .agent-board-light {
-  color: #e0a100;
-  box-shadow: 0 0 0 4px rgba(224, 161, 0, 0.18);
-}
-.agent-board-tile.is-red,
-.agent-board-tile.is-red:hover {
-  background: #fdf3f2;
-  border-color: #f2c7c3;
-}
-.agent-board-tile.is-red .agent-board-light {
+.agent-board-tile.is-red .agent-board-light,
+.agent-board-tile.is-red .agent-board-main {
   color: #e53935;
-  box-shadow: 0 0 0 4px rgba(229, 57, 53, 0.15);
 }
 
 .agent-board-areas {
@@ -120,7 +104,6 @@
 .agent-board-area {
   min-width: 0;
   max-height: none;
-  padding: 4px 0 0;
   overflow: hidden;
 }
 .agent-board-area.is-full {
@@ -129,7 +112,6 @@
 .agent-board-area .ht-card-h {
   position: static;
   gap: 12px;
-  padding: 0 12px;
 }
 .agent-board-area .ht-card-h h2 {
   min-width: 0;
@@ -137,14 +119,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.agent-board-area .ht-note {
-  margin: 0 16px 8px;
-}
 .agent-board-owner {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   max-width: 45%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -152,11 +131,10 @@
 }
 .agent-board-live {
   flex: none;
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: #2e9d57;
-  box-shadow: 0 0 0 3px rgba(46, 157, 87, 0.18);
 }
 .agent-board-frame {
   display: block;

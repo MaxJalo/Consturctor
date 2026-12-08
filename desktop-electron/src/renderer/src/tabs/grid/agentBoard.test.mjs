@@ -4,6 +4,8 @@ import {
   boardIsEmpty,
   boardPath,
   FrameErrorGate,
+  FRAME_MIN_HEIGHT,
+  frameHeight,
   frameSrc,
   serviceNote,
   tileFigures,
@@ -78,6 +80,13 @@ test('frame source and empty board', () => {
   )
   assert.equal(boardIsEmpty({ rev: 1, owner: 'x', tiles: [], areas: [] }), true)
   assert.equal(boardIsEmpty({ rev: 1, owner: 'x', tiles: [planFact()], areas: [] }), false)
+})
+
+test('frame fits its content but never grows past the area height', () => {
+  assert.equal(frameHeight(null, 360), 360)
+  assert.equal(frameHeight(228.4, 360), 229)
+  assert.equal(frameHeight(1200, 360), 360)
+  assert.equal(frameHeight(0, 360), FRAME_MIN_HEIGHT)
 })
 
 test('frame errors are deduplicated and limited per code version', () => {

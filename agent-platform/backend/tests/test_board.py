@@ -238,6 +238,13 @@ def test_frame_page_keeps_agent_code_inside_its_tags():
     assert "\u2028" not in page
 
 
+def test_frame_page_styles_like_today_and_reports_its_height():
+    page = frame.page({"id": "a1", "title": "Т", "html": "", "css": ".week{}", "js": "", "data": None}, 0)
+    assert "Segoe UI" in page
+    assert page.index(".rows > li") < page.index(".pill-red") < page.index(".week{}")
+    assert "'board:size'" in page
+
+
 # -- просьба человека вывести результат на «Сегодня» ------------------------------------
 ASKS = "Собери выручку за неделю и покажи на вкладке «Сегодня»"
 

@@ -113,6 +113,14 @@ export function serviceNote(service: BoardService): string {
   return ''
 }
 
+export const FRAME_MIN_HEIGHT = 48
+
+/** Фрейм по высоте содержимого, но не выше height области. Пока страница не сообщила размер — height. */
+export function frameHeight(content: number | null, limit: number): number {
+  if (content === null) return limit
+  return Math.min(limit, Math.max(FRAME_MIN_HEIGHT, Math.ceil(content)))
+}
+
 export function frameSrc(base: string, area: BoardArea): string {
   return `${base.replace(/\/+$/, '')}${area.frame_url}`
 }
