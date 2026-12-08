@@ -1,7 +1,8 @@
 """Лист ИИ-агентов для окна Оркестратора: чтение с ожиданием изменений, страницы областей, данные сервисов.
 
 Менять плитки и области можно только инструментами board.* из запуска агента; здесь — чтение и то,
-что приходит от самих областей: данные от сервиса агента и ошибки скрипта из фрейма.
+что приходит от самих областей: данные от сервиса агента, его вызовы инструментов чтения и ошибки
+скрипта из фрейма.
 """
 
 from __future__ import annotations
@@ -11,13 +12,16 @@ from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.board import frame
 from app.board.core import BoardError
 from app.board.live import board, supervisor
 from app.board.repo import BoardUnavailable
+from app.board.services import TOOL_CALLS_PER_MINUTE, service_may_call
+from app.tools.invoke import ToolCallResult, invoke_tool
+from app.tools.registry import get_tool
 
 router = APIRouter(prefix="/board")
 
@@ -31,6 +35,10 @@ class AreaData(BaseModel):
 
 class FrameError(BaseModel):
     message: str = ""
+
+
+class ServiceToolCall(BaseModel):
+    arguments: dict[str, Any] = Field(default_factory=dict)
 
 
 def _http(exc: Exception) -> HTTPException:
@@ -73,6 +81,24 @@ async def post_area_data(area_id: str, body: AreaData, x_board_token: str = Head
         return await run_in_threadpool(board.set_data, area_id, body.data)
     except (BoardError, BoardUnavailable) as exc:
         raise _http(exc) from exc
+
+
+@router.post("/areas/{area_id}/tools/{name}")
+async def post_service_tool(
+    area_id: str, name: str, body: ServiceToolCall, x_board_token: str = Header(default="")
+) -> ToolCallResult:
+    """Сервис агента читает 1С, почту и другие источники сам, без запуска агента: токен — его BOARD_TOKEN."""
+    if not supervisor.check_token(area_id, x_board_token):
+        raise HTTPException(status_code=403, detail="Инструменты вызывает только сервис области: нужен X-Board-Token")
+    spec = get_tool(name)
+    if spec is None or not service_may_call(spec):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Сервису области доступны только инструменты чтения 1С, почты и других источников: {name} не из них",
+        )
+    if not supervisor.allow_tool_call(area_id):
+        raise HTTPException(status_code=429, detail=f"Не чаще {TOOL_CALLS_PER_MINUTE} вызовов в минуту")
+    return await invoke_tool(name, body.arguments)
 
 
 @router.post("/areas/{area_id}/errors")

@@ -3,8 +3,10 @@
 Код сервиса лежит в папке агента (PLATFORM_DATA_DIR/board/<агент>/service). Платформа запускает его на
 127.0.0.1 и передаёт PORT; скрипт области ходит только на этот адрес. Сервис может записать данные
 области (POST BOARD_DATA_URL с заголовком X-Board-Token) — они сохранятся в базе и будут видны, даже когда
-сервис не запущен. Ключей и паролей платформы в окружении сервиса нет. Упал — перезапуск, после
-RESTARTS падений подряд — ошибка в board.view. При старте платформы сервисы этого компьютера поднимаются снова.
+сервис не запущен. Ключей и паролей платформы в окружении сервиса нет: данные 1С, почты и других систем он
+берёт инструментами чтения каталога через BOARD_TOOLS_URL с тем же токеном (service_may_call), не чаще
+TOOL_CALLS_PER_MINUTE. Упал — перезапуск, после RESTARTS падений подряд — ошибка в board.view. При старте
+платформы сервисы этого компьютера поднимаются снова.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -38,6 +41,11 @@ RESTARTS = 3
 RESTART_WINDOW_S = 120.0
 RESTART_DELAY_S = 3.0
 START_GRACE_S = 1.5
+TOOL_CALLS_PER_MINUTE = 30
+# Источники данных, которые сервис читает сам. Пометке side_effect="read" верим не везде: регистрация
+# входящего и открытие формы 1С помечены чтением, а меняют данные или открывают окна у человека.
+SERVICE_SOURCES = ("onec.", "outlook.", "imap.", "users.", "turboproject.", "excel.", "office.")
+SERVICE_DENIED = frozenset({"onec.register_incoming_from_mail", "onec.open_form"})
 _SAFE_KEY = re.compile(r"[^a-zA-Z0-9_-]+")
 # Системные переменные, без которых процесс на Windows не откроет сокет и не найдёт временную папку.
 _PASSED_ENV = ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE",
@@ -77,6 +85,18 @@ def _relative(name: str) -> PurePosixPath:
     return path
 
 
+def service_may_call(spec: Any) -> bool:
+    """Инструмент каталога, который сервис области вызывает сам: только чтение источников данных."""
+    name = str(spec.name)
+    return (
+        bool(spec.available)
+        and spec.side_effect == "read"
+        and not spec.requires_approval
+        and name.startswith(SERVICE_SOURCES)
+        and name not in SERVICE_DENIED
+    )
+
+
 def _kill(process: subprocess.Popen[bytes]) -> None:
     if process.poll() is not None:
         return
@@ -96,6 +116,7 @@ class Supervisor:
         self._root = root
         self._api_url = api_url
         self._runs: dict[str, _Run] = {}
+        self._calls: dict[str, deque[float]] = {}
         self._lock = threading.RLock()
         board.set_service_state(self.state)
 
@@ -139,6 +160,18 @@ class Supervisor:
         with self._lock:
             run = self._runs.get(area_id)
         return bool(run and run.token and token and secrets.compare_digest(run.token, token))
+
+    def allow_tool_call(self, area_id: str) -> bool:
+        """Сервис не дёргает 1С и почту чаще TOOL_CALLS_PER_MINUTE раз в минуту."""
+        now = time.monotonic()
+        with self._lock:
+            calls = self._calls.setdefault(area_id, deque())
+            while calls and now - calls[0] >= 60.0:
+                calls.popleft()
+            if len(calls) >= TOOL_CALLS_PER_MINUTE:
+                return False
+            calls.append(now)
+            return True
 
     # -- агент -------------------------------------------------------------------
     def start(self, agent: Agent, args: dict[str, Any]) -> dict[str, Any]:
@@ -220,6 +253,7 @@ class Supervisor:
             PORT=str(run.port),
             BOARD_AREA_ID=run.area_id,
             BOARD_DATA_URL=f"{self._api_url()}/api/v1/board/areas/{run.area_id}/data",
+            BOARD_TOOLS_URL=f"{self._api_url()}/api/v1/board/areas/{run.area_id}/tools",
             BOARD_TOKEN=run.token,
         )
         return env

@@ -479,7 +479,7 @@ def test_service_runs_with_own_env_and_stops(supervisor):
     assert viewed["service"]["state"] == "running"
     assert viewed["frame_url"].endswith(f"&s={state['port']}")
     assert wait_for(lambda: "False" in keeper.log_tail(ANNA.key))
-    assert "['BOARD_AREA_ID', 'BOARD_DATA_URL', 'BOARD_TOKEN', 'PORT']" in keeper.log_tail(ANNA.key)
+    assert "['BOARD_AREA_ID', 'BOARD_DATA_URL', 'BOARD_TOKEN', 'BOARD_TOOLS_URL', 'PORT']" in keeper.log_tail(ANNA.key)
     assert not keeper.check_token(area["id"], "wrong")
 
     assert keeper.stop(ANNA) == {"state": "none"}
@@ -554,3 +554,71 @@ def test_service_token_posts_data(api, monkeypatch):
         assert api.board.view()["areas"][0]["data"] == {"n": 1}
     finally:
         keeper.shutdown()
+
+
+def tool_spec(name, side_effect="read", *, requires_approval=False, available=True):
+    return SimpleNamespace(name=name, side_effect=side_effect, requires_approval=requires_approval, available=available)
+
+
+@pytest.mark.parametrize(
+    "spec, allowed",
+    [
+        (tool_spec("onec.erp_tasks_current"), True),
+        (tool_spec("outlook.read_calendar"), True),
+        (tool_spec("onec.register_incoming_from_mail"), False),
+        (tool_spec("onec.open_form"), False),
+        (tool_spec("onec.create_task", "write"), False),
+        (tool_spec("onec.search_tasks", requires_approval=True), False),
+        (tool_spec("onec.search_tasks", available=False), False),
+        (tool_spec("board.view"), False),
+        (tool_spec("browser.open_page"), False),
+        (tool_spec("agent.wait"), False),
+    ],
+)
+def test_service_reads_only_data_sources(spec, allowed):
+    assert services.service_may_call(spec) is allowed
+
+
+def test_service_tool_calls_are_rate_limited(supervisor, monkeypatch):
+    monkeypatch.setattr(services, "TOOL_CALLS_PER_MINUTE", 2)
+    keeper = supervisor.keeper
+    assert keeper.allow_tool_call("a") and keeper.allow_tool_call("a")
+    assert not keeper.allow_tool_call("a")
+    assert keeper.allow_tool_call("b")
+
+
+def test_service_calls_read_tools_with_its_token(api, monkeypatch):
+    keeper = board_api.supervisor
+    monkeypatch.setattr(services, "START_GRACE_S", 0)
+    specs = {"onec.erp_tasks_current": tool_spec("onec.erp_tasks_current"), "onec.create_task": tool_spec("onec.create_task", "write")}
+    called = []
+
+    async def fake_invoke(name, arguments=None, **_):
+        called.append((name, arguments))
+        return board_api.ToolCallResult(tool=name, ok=True, result={"items": [1, 2]})
+
+    monkeypatch.setattr(board_api, "get_tool", specs.get)
+    monkeypatch.setattr(board_api, "invoke_tool", fake_invoke)
+    area = api.board.save_area(ANNA, {"html": "<ul></ul>"})
+    keeper.start(ANNA, {"runtime": "python", "script": "s.py", "files": {"s.py": "import time\ntime.sleep(60)\n"}})
+    try:
+        token = {"X-Board-Token": keeper._runs[area["id"]].token}
+        url = f"/api/v1/board/areas/{area['id']}/tools"
+        body = {"arguments": {"limit": 5}}
+        assert api.client.post(f"{url}/onec.erp_tasks_current", json=body).status_code == 403
+        assert api.client.post(f"{url}/onec.create_task", json=body, headers=token).status_code == 403
+        assert api.client.post(f"{url}/missing.tool", json=body, headers=token).status_code == 403
+        answer = api.client.post(f"{url}/onec.erp_tasks_current", json=body, headers=token)
+        assert answer.json()["result"] == {"items": [1, 2]}
+        assert called == [("onec.erp_tasks_current", {"limit": 5})]
+        monkeypatch.setattr(services, "TOOL_CALLS_PER_MINUTE", 1)
+        assert api.client.post(f"{url}/onec.erp_tasks_current", json=body, headers=token).status_code == 429
+    finally:
+        keeper.shutdown()
+
+
+def test_board_tools_explain_today_and_how_to_refresh():
+    found = {tool.name: tool.description for tool in board_tools.discover()}
+    assert "главная вкладка Оркестратора" in found["board.view"]
+    assert "BOARD_TOOLS_URL" in found["board.service_start"]
+    assert "расписание агента" in found["board.area_save"]
