@@ -243,7 +243,36 @@ def test_apply_operating_instruction_appends_notes_and_playbook() -> None:
     apply_operating_instruction(db, user_id="user-1", workflow_id="wf-meet", instruction=text)
     row = db.query(Workflow).filter(Workflow.id == "wf-meet").one()
     assert text in row.notes
-    assert text in (row.local_run or {}).get("playbook", {}).get("instructions", "")
+    instructions = (row.local_run or {}).get("playbook", {}).get("instructions", "")
+    assert text in instructions
+    assert "## Уточнения" in instructions
     apply_operating_instruction(db, user_id="user-1", workflow_id="wf-meet", instruction=text)
     row = db.query(Workflow).filter(Workflow.id == "wf-meet").one()
     assert row.notes.count(text) == 1
+
+
+def test_apply_operating_instruction_ignores_questions() -> None:
+    db = _session()
+    db.add(AppUser(id="user-1", fio="Тест"))
+    workflow = Workflow(
+        id="wf-q",
+        user_id="user-1",
+        title="Приказы",
+        phase="tested",
+        notes="База",
+        local_run={"playbook": {"instructions": "Готовить приказы по протоколу"}},
+    )
+    db.add(workflow)
+    db.commit()
+
+    apply_operating_instruction(
+        db,
+        user_id="user-1",
+        workflow_id="wf-q",
+        instruction="какой номер последнего протокола?",
+    )
+    row = db.query(Workflow).filter(Workflow.id == "wf-q").one()
+    assert row.notes == "База"
+    assert (row.local_run or {}).get("playbook", {}).get("instructions") == (
+        "Готовить приказы по протоколу"
+    )

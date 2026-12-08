@@ -2829,6 +2829,15 @@ class ApiClient:
         )
         return self._parse_workflow(data)
 
+    def apply_operating_instruction(self, workflow_id: str, instruction: str) -> WorkflowRecord:
+        data = self._request(
+            "POST",
+            f"/api/v1/workflows/{workflow_id}/operating-instruction",
+            json={"instruction": instruction},
+            timeout=60.0,
+        )
+        return self._parse_workflow(data)
+
     def publish_workflow(self, workflow_id: str) -> WorkflowRecord:
         data = self._request(
             "POST",

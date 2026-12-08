@@ -33,6 +33,7 @@ from app.schemas.workflow import (
     ExecuteRequest,
     LocalRunUpdate,
     LocalDemoFinish,
+    OperatingInstructionUpdate,
     PlatformFilesResponse,
     WorkflowBoard,
     WorkflowFilesResponse,
@@ -77,6 +78,7 @@ from app.services.workflows import (
     publish_workflow,
     resume_auto_run,
     stop_auto_run,
+    apply_operating_instruction,
     update_local_run,
     workflow_health,
 )
@@ -1185,6 +1187,26 @@ async def patch_local_run(
             user_id=auth.user_id,
             workflow_id=workflow_id,
             local_run=request.local_run,
+        )
+    except WorkflowError as exc:
+        _raise(exc)
+        raise
+
+
+@router.post("/{workflow_id}/operating-instruction", response_model=WorkflowSchema)
+async def post_operating_instruction(
+    workflow_id: str,
+    request: OperatingInstructionUpdate,
+    auth: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> WorkflowSchema:
+    """Дописать пояснение в notes/playbook. Вопросы из чата план не меняют."""
+    try:
+        return apply_operating_instruction(
+            db,
+            user_id=auth.user_id,
+            workflow_id=workflow_id,
+            instruction=request.instruction,
         )
     except WorkflowError as exc:
         _raise(exc)

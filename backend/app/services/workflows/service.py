@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import time
 from dataclasses import dataclass, field
@@ -363,10 +364,13 @@ def apply_operating_instruction(
     workflow_id: str,
     instruction: str,
 ) -> WorkflowSchema:
-    """Append a lasting operating rule to notes and playbook instructions."""
+    """Append a lasting operating rule to notes and playbook instructions.
+
+    Вопросы из чата сюда не пишем — только пояснения/правила.
+    """
     row = _get_owned(db, user_id=user_id, workflow_id=workflow_id)
     text = (instruction or "").strip()
-    if not text:
+    if not text or prompts.is_plan_question(text):
         return _to_schema(row)
     notes = str(row.notes or "").strip()
     if text not in notes:
@@ -374,8 +378,9 @@ def apply_operating_instruction(
     local = dict(row.local_run or {})
     playbook = dict(local.get("playbook") or {}) if isinstance(local.get("playbook"), dict) else {}
     current = str(playbook.get("instructions") or "").strip()
-    if text not in current:
-        playbook["instructions"] = f"{current}\n\n{text}".strip() if current else text
+    folded = prompts.fold_clarification(current, text)
+    if folded != current:
+        playbook["instructions"] = folded
         local["playbook"] = playbook
         row.local_run = local
         flag_modified(row, "local_run")
@@ -526,7 +531,8 @@ def _demo_notes(row: Workflow) -> str:
     notes = str(row.notes or "").strip()
     extra_parts: list[str] = []
     hint = str((row.local_run or {}).get("retry_hint") or "").strip()
-    if hint:
+    # Вопрос в чате не подменяет цель прогона; пояснение — можно учесть.
+    if hint and not prompts.is_plan_question(hint):
         extra_parts.append(f"Уточнение после прогона:\n{hint}")
     recipe_text = prompts.write_recipe_prompt_text((row.local_run or {}).get("write_recipe"))
     if recipe_text:
@@ -537,6 +543,59 @@ def _demo_notes(row: Workflow) -> str:
     if extra in notes:
         return notes
     return f"{notes}\n\n{extra}".strip() if notes else extra
+
+
+def _draft_statement_clarifications(draft: dict[str, Any]) -> list[str]:
+    """Пояснения из ответов черновика — без вопросов."""
+    notes: list[str] = []
+    seen: set[str] = set()
+    raw_answers = draft.get("answers")
+    items: list[Any]
+    if isinstance(raw_answers, dict):
+        items = list(raw_answers.values())
+    elif isinstance(raw_answers, list):
+        items = raw_answers
+    else:
+        items = []
+    for item in items:
+        if isinstance(item, dict):
+            text = str(item.get("answer") or item.get("text") or "").strip()
+        else:
+            text = str(item or "").strip()
+        if not text or prompts.is_plan_question(text):
+            continue
+        key = text.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        notes.append(text)
+    return notes
+
+
+def _keep_designed_instructions(
+    *,
+    baseline: str,
+    refined: str,
+    draft: dict[str, Any],
+) -> str:
+    """Не даём refine сузить цель прогона до побочного вопроса из чата."""
+    baseline = (baseline or "").strip()
+    refined = (refined or "").strip()
+    if not refined:
+        return baseline
+    if not baseline:
+        return refined
+    goal = str(draft.get("goal") or "").strip()
+    if not goal:
+        return refined
+    tokens = [w for w in re.findall(r"[A-Za-zА-Яа-яЁё0-9]{4,}", goal.casefold())]
+    if len(tokens) < 2:
+        return refined
+    hit_base = sum(1 for w in tokens if w in baseline.casefold())
+    hit_ref = sum(1 for w in tokens if w in refined.casefold())
+    if hit_base >= 2 and hit_ref < max(1, (hit_base + 1) // 2):
+        return baseline
+    return refined
 
 
 def _ensure_write_recipe(
@@ -2499,8 +2558,17 @@ def _refine_playbook(
         logger.warning("Playbook refine failed id=%s: %s", row.id, exc)
         return playbook
 
+    baseline_instructions = str(playbook.get("instructions") or "").strip()
     if parsed.get("instructions"):
-        playbook["instructions"] = parsed["instructions"]
+        playbook["instructions"] = _keep_designed_instructions(
+            baseline=baseline_instructions,
+            refined=str(parsed["instructions"]),
+            draft=draft,
+        )
+    for note in _draft_statement_clarifications(draft):
+        playbook["instructions"] = prompts.fold_clarification(
+            str(playbook.get("instructions") or ""), note
+        )
     if parsed.get("example_run"):
         playbook["example_run"] = parsed["example_run"]
     if parsed.get("name") and not prompts.is_placeholder_title(str(parsed.get("name") or "")):

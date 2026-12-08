@@ -3295,7 +3295,23 @@ class WorkflowPage(QWidget):
         if self._demo_already_ran():
             if demo_run_passed(self._record) or self._tests_ok:
                 self._tests_ok = True
+                # Пояснение после успешного демо дописываем в план; вопрос — нет.
+                if text and self._looks_like_plan_question(text):
+                    self._push_event(
+                        "Агент",
+                        "Вопрос в чат план не меняет. Напишите правило или пояснение — "
+                        "добавлю его в инструкцию, либо задайте вопрос через карточку уточнения.",
+                    )
+                elif text:
+                    self._append_operating_clarification(text)
                 self._render_all()
+                return
+            if text and self._looks_like_plan_question(text):
+                self._push_event(
+                    "Агент",
+                    "Вопрос не подменяет план. Напишите пояснение к сценарию — учту при повторе, "
+                    "либо ответьте на карточку уточнения.",
+                )
                 return
             self._store_retry_hint(text)
             self._on_execute(reexecute=True)
@@ -3318,6 +3334,15 @@ class WorkflowPage(QWidget):
             )
         )
         if already_designed:
+            if text and self._looks_like_plan_question(text):
+                self._push_event(
+                    "Агент",
+                    "Черновик уже есть: вопрос в чат его не переписывает. "
+                    "Напишите пояснение к сценарию или нажмите «Запустить».",
+                )
+                return
+            if text:
+                self._append_operating_clarification(text)
             self._push_event(
                 "Агент",
                 "Материалы уже собраны. Продолжаю с черновика, а не с начала.",
@@ -4840,9 +4865,47 @@ class WorkflowPage(QWidget):
                 lambda event_type, text: self._stream_event.emit(event_type, text),
             )
 
+    @staticmethod
+    def _looks_like_plan_question(text: str) -> bool:
+        cleaned = (text or "").strip()
+        if not cleaned:
+            return False
+        if "?" in cleaned or "？" in cleaned:
+            return True
+        first = cleaned.split("\n", 1)[0].strip().casefold()
+        starters = (
+            "можно ли",
+            "есть ли",
+            "нужно ли",
+            "какой",
+            "какая",
+            "какие",
+            "как",
+            "что",
+            "где",
+            "когда",
+            "почему",
+            "зачем",
+            "сколько",
+            "кто",
+        )
+        return any(first == s or first.startswith(f"{s} ") for s in starters)
+
+    def _append_operating_clarification(self, text: str) -> None:
+        note = (text or "").strip()
+        if not note or self._record is None or self._looks_like_plan_question(note):
+            return
+        try:
+            self._record = self._api.apply_operating_instruction(self._record.id, note)
+            self._notes = self._record.notes or self._notes
+            self._push_event("Агент", "Пояснение добавлено в инструкцию агента.")
+        except ApiError:
+            # Без API — хотя бы в локальные notes, чтобы не потерять.
+            self._notes = f"{self._notes}\n\n{note}".strip() if self._notes else note
+
     def _store_retry_hint(self, text: str) -> None:
         hint = (text or "").strip()
-        if not hint or self._record is None:
+        if not hint or self._record is None or self._looks_like_plan_question(hint):
             return
         local = dict(self._record.local_run or {})
         local["retry_hint"] = hint

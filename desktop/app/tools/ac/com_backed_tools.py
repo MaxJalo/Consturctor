@@ -1,214 +1,331 @@
-"""COM-backed инструменты, работающие только через worker-протокол."""
+"""Classic Outlook/email tool names as LOCAL wrappers over Exchange EWS.
 
-from uuid import uuid4
+Имена playbook/sidecar (`outlook.read_calendar`, `outlook.create_event`, …)
+сохраняются. Outlook COM worker больше не используется.
+"""
 
+from __future__ import annotations
+
+from typing import Callable
+
+from app.tools.ac.base import BaseTool
+from app.tools.ac.registry import ToolRegistry
 from app.tools.ac.tooling import (
     ToolCallResult,
     ToolDefinition,
     ToolExecutionMode,
     ToolSideEffectLevel,
 )
-from app.tools.ac.base import BaseTool
-from app.tools.ac.registry import ToolRegistry
 from app.tools.ac.workers.base import BaseWorker
-from app.tools.ac.workers.models import WorkerTask
+from app.tools.ac.workers.outlook_ews_user import (
+    MAX_RANGE_DAYS,
+    OutlookEwsUserError,
+    create_user_event,
+    delete_user_event,
+    fetch_user_message,
+    mark_user_message,
+    read_user_calendar,
+    read_user_tasks,
+    save_user_attachment,
+    save_user_message,
+    search_user_mail,
+    send_outgoing_letter,
+    update_user_event,
+)
 
-# Outlook COM (Iterate + recurrences) часто дольше дефолтных 30 секунд.
-OUTLOOK_COM_TIMEOUT_SECONDS = 180
+# Календарь/почта через EWS на больших окнах всё ещё могут упираться в минуты —
+# sidecar и sdk_agent ждут не меньше прежнего COM-таймаута.
+OUTLOOK_EWS_TIMEOUT_SECONDS = 180
+AI_AGENT_SUBJECT_PREFIX = "[ИИ-агент] "
+AI_AGENT_BODY_FOOTER = "Создано ИИ-агентом Constructor."
+SEND_DISABLED_MESSAGE = "Отправка писем через email.send отключена в безопасном режиме"
+DRAFT_DISABLED_MESSAGE = "Создание черновиков через email.create_draft пока отключено"
+DISPLAY_DISABLED_MESSAGE = (
+    "outlook.display_message открывает окно Outlook и без COM недоступен"
+)
 
 
-class ComBackedTool(BaseTool):
-    """Инструмент, делегирующий выполнение BaseWorker через WorkerTask."""
+class EwsBackedTool(BaseTool):
+    """Инструмент с classic-именем, выполняющий EWS-действие локально."""
 
-    def __init__(self, definition: ToolDefinition, worker: BaseWorker) -> None:
-        """Сохранить описание инструмента и worker."""
+    def __init__(
+        self,
+        definition: ToolDefinition,
+        action: Callable[[dict], dict],
+        *,
+        prepare: Callable[[dict], dict] | None = None,
+    ) -> None:
         super().__init__(definition)
-        self._worker = worker
+        self._action = action
+        self._prepare = prepare
 
     def execute(self, input_data: dict) -> ToolCallResult:
-        """Создать WorkerTask, вызвать worker и вернуть ToolCallResult."""
-        task = WorkerTask(
-            task_id=str(uuid4()),
-            tool_name=self.definition.name,
-            input_data=input_data,
-            timeout_seconds=self.definition.timeout_seconds,
-        )
-
+        raw = input_data if isinstance(input_data, dict) else {}
         try:
-            worker_result = self._worker.execute(task)
-        except Exception as exc:
+            prepared = self._prepare(raw) if self._prepare else raw
+            output = self._action(prepared if isinstance(prepared, dict) else {})
+        except OutlookEwsUserError as exc:
             return ToolCallResult(
                 ok=False,
                 tool_name=self.definition.name,
-                error_type="WORKER_EXECUTION_ERROR",
+                error_type="OUTLOOK_EWS_USER_ERROR",
                 error_message=str(exc),
             )
+        except Exception as exc:  # noqa: BLE001
+            return ToolCallResult(
+                ok=False,
+                tool_name=self.definition.name,
+                error_type="OUTLOOK_EWS_USER_ERROR",
+                error_message=str(exc),
+            )
+        return ToolCallResult(ok=True, tool_name=self.definition.name, output_data=output)
 
-        if worker_result.ok:
+
+class StubTool(BaseTool):
+    """LOCAL-заглушка без COM и без сетевого вызова."""
+
+    def __init__(
+        self,
+        definition: ToolDefinition,
+        *,
+        error_type: str,
+        error_message: str,
+        ok: bool = False,
+        output_data: dict | None = None,
+    ) -> None:
+        super().__init__(definition)
+        self._error_type = error_type
+        self._error_message = error_message
+        self._ok = ok
+        self._output_data = output_data or {}
+
+    def execute(self, input_data: dict) -> ToolCallResult:
+        del input_data
+        if self._ok:
             return ToolCallResult(
                 ok=True,
                 tool_name=self.definition.name,
-                output_data=worker_result.output_data or {},
+                output_data=self._output_data,
             )
-
         return ToolCallResult(
             ok=False,
             tool_name=self.definition.name,
-            error_type=worker_result.error_type,
-            error_message=worker_result.error_message,
+            error_type=self._error_type,
+            error_message=self._error_message,
         )
+
+
+# Совместимость со старыми импортами/тестами.
+ComBackedTool = EwsBackedTool
 
 
 def _outlook_mail_entry_schema() -> dict:
     return {
         "type": "object",
         "properties": {
-            "entry_id": {"type": "string", "description": "EntryID письма из outlook.search_mail"},
+            "entry_id": {
+                "type": "string",
+                "description": "item_id Exchange (раньше EntryID Outlook)",
+            },
+            "item_id": {"type": "string"},
         },
         "required": ["entry_id"],
     }
 
 
-class OutlookFetchMessageComTool(ComBackedTool):
-    """COM: прочитать письмо по entry_id."""
+def _prepare_calendar(raw: dict) -> dict:
+    payload = dict(raw)
+    has_date = bool(
+        str(payload.get("date") or "").strip()
+        or str(payload.get("date_from") or "").strip()
+        or str(payload.get("date_to") or "").strip()
+    )
+    if not has_date and "days_forward" not in payload:
+        payload["days_forward"] = MAX_RANGE_DAYS
+    elif not has_date:
+        try:
+            days = int(payload.get("days_forward") or MAX_RANGE_DAYS)
+        except (TypeError, ValueError):
+            days = MAX_RANGE_DAYS
+        payload["days_forward"] = max(1, min(days, MAX_RANGE_DAYS))
+    return payload
 
-    def __init__(self, worker: BaseWorker) -> None:
+
+def _stamp_ai_event(spec: dict) -> dict:
+    row = dict(spec)
+    subject = " ".join(str(row.get("subject") or "").split())
+    if subject and not subject.startswith(AI_AGENT_SUBJECT_PREFIX):
+        row["subject"] = f"{AI_AGENT_SUBJECT_PREFIX}{subject}"
+    body = str(row.get("body") or "").strip()
+    if AI_AGENT_BODY_FOOTER.casefold() not in body.casefold():
+        row["body"] = f"{body}\n\n{AI_AGENT_BODY_FOOTER}".strip()
+    if row.get("organizer") and not row.get("mailbox"):
+        row["mailbox"] = row.get("organizer")
+    attendees = row.get("attendees")
+    has_attendees = isinstance(attendees, list) and any(str(item or "").strip() for item in attendees)
+    if "send_invites" not in row and has_attendees:
+        row["send_invites"] = True
+    return row
+
+
+def _create_event_classic(raw: dict) -> dict:
+    events_raw = raw.get("events")
+    specs: list[dict] = []
+    if isinstance(events_raw, list) and events_raw:
+        for item in events_raw:
+            if isinstance(item, dict):
+                merged = dict(raw)
+                merged.pop("events", None)
+                merged.update(item)
+                specs.append(_stamp_ai_event(merged))
+    else:
+        specs.append(_stamp_ai_event(raw))
+    created: list[dict] = []
+    for spec in specs:
+        if not str(spec.get("subject") or "").strip() or not str(spec.get("start") or "").strip():
+            raise OutlookEwsUserError("Нужны subject и start или массив events")
+        created.append(create_user_event(spec))
+    if len(created) == 1:
+        row = dict(created[0])
+        row["created_events"] = created
+        row["count"] = 1
+        return row
+    return {
+        "ok": True,
+        "source": "outlook_ews_user",
+        "count": len(created),
+        "created_events": created,
+        "events": created,
+    }
+
+
+class OutlookFetchMessageComTool(EwsBackedTool):
+    def __init__(self, worker: BaseWorker | None = None) -> None:
+        del worker
         super().__init__(
             ToolDefinition(
                 name="outlook.fetch_message",
                 title="Прочитать письмо Outlook",
-                description="Тело письма, флаг unread и список вложений по entry_id.",
+                description="Тело письма, флаг unread и список вложений по entry_id/item_id Exchange.",
                 side_effect_level=ToolSideEffectLevel.READ,
-                execution_mode=ToolExecutionMode.COM_WORKER,
+                execution_mode=ToolExecutionMode.LOCAL,
                 requires_human_approval=False,
-                timeout_seconds=OUTLOOK_COM_TIMEOUT_SECONDS,
+                timeout_seconds=OUTLOOK_EWS_TIMEOUT_SECONDS,
                 input_schema=_outlook_mail_entry_schema(),
                 output_schema={"type": "object"},
             ),
-            worker,
+            fetch_user_message,
         )
 
 
-class OutlookMarkReadComTool(ComBackedTool):
-    """COM: пометить письмо прочитанным или непрочитанным."""
-
-    def __init__(self, worker: BaseWorker) -> None:
+class OutlookMarkReadComTool(EwsBackedTool):
+    def __init__(self, worker: BaseWorker | None = None) -> None:
+        del worker
         super().__init__(
             ToolDefinition(
                 name="outlook.mark_read",
                 title="Статус прочтения Outlook",
                 description="unread=true — непрочитанное, false — прочитано.",
                 side_effect_level=ToolSideEffectLevel.CREATE_DRAFT,
-                execution_mode=ToolExecutionMode.COM_WORKER,
+                execution_mode=ToolExecutionMode.LOCAL,
                 requires_human_approval=False,
                 timeout_seconds=60,
                 input_schema={
                     "type": "object",
                     "properties": {
                         "entry_id": {"type": "string"},
+                        "item_id": {"type": "string"},
                         "unread": {"type": "boolean", "description": "true = непрочитанное"},
                     },
                     "required": ["entry_id"],
                 },
                 output_schema={"type": "object"},
             ),
-            worker,
+            mark_user_message,
         )
 
 
-class OutlookDisplayMessageComTool(ComBackedTool):
-    """COM: открыть письмо или черновик ответа в Outlook."""
-
-    def __init__(self, worker: BaseWorker) -> None:
+class OutlookDisplayMessageComTool(StubTool):
+    def __init__(self, worker: BaseWorker | None = None) -> None:
+        del worker
         super().__init__(
             ToolDefinition(
                 name="outlook.display_message",
                 title="Открыть письмо в Outlook",
                 description=(
-                    "mode: open | reply | reply_all | forward. "
-                    "forward + to + send=true пересылает письмо без окна."
+                    "Раньше открывало окно Outlook через COM. "
+                    "Сейчас без COM недоступно — откройте письмо вручную."
                 ),
                 side_effect_level=ToolSideEffectLevel.CREATE_DRAFT,
-                execution_mode=ToolExecutionMode.COM_WORKER,
+                execution_mode=ToolExecutionMode.LOCAL,
                 requires_human_approval=False,
-                timeout_seconds=60,
+                timeout_seconds=30,
                 input_schema={
                     "type": "object",
                     "properties": {
                         "entry_id": {"type": "string"},
-                        "mode": {
-                            "type": "string",
-                            "description": "open, reply, reply_all или forward",
-                        },
-                        "to": {
-                            "type": "string",
-                            "description": "Получатель черновика или пересылки",
-                        },
-                        "send": {
-                            "type": "boolean",
-                            "description": "true — отправить сразу, без окна Outlook",
-                        },
+                        "mode": {"type": "string"},
+                        "to": {"type": "string"},
+                        "send": {"type": "boolean"},
                     },
                     "required": ["entry_id"],
                 },
                 output_schema={"type": "object"},
             ),
-            worker,
+            error_type="OUTLOOK_DISPLAY_DISABLED",
+            error_message=DISPLAY_DISABLED_MESSAGE,
         )
 
 
-class OutlookSaveMessageComTool(ComBackedTool):
-    """COM: сохранить письмо как .msg для регистрации в 1С."""
-
-    def __init__(self, worker: BaseWorker) -> None:
+class OutlookSaveMessageComTool(EwsBackedTool):
+    def __init__(self, worker: BaseWorker | None = None) -> None:
+        del worker
         super().__init__(
             ToolDefinition(
                 name="outlook.save_message",
                 title="Сохранить письмо Outlook",
-                description="Сохраняет письмо в .msg (OLSaveAsMsg) для прикрепления к входящей корреспонденции.",
+                description=(
+                    "Сохраняет письмо Exchange как .eml (MIME). "
+                    "Формат .msg без Outlook COM недоступен."
+                ),
                 side_effect_level=ToolSideEffectLevel.READ,
-                execution_mode=ToolExecutionMode.COM_WORKER,
+                execution_mode=ToolExecutionMode.LOCAL,
                 requires_human_approval=False,
                 timeout_seconds=120,
                 input_schema={
                     "type": "object",
                     "properties": {
                         "entry_id": {"type": "string"},
+                        "item_id": {"type": "string"},
                         "save_dir": {"type": "string"},
-                        "stage_for_incoming": {
-                            "type": "boolean",
-                            "description": "Staging .msg для OData-входящей (как agent-pochta)",
-                        },
-                        "include_base64": {
-                            "type": "boolean",
-                            "description": "Вернуть .msg в base64, чтобы прикрепить к исходящей",
-                        },
+                        "stage_for_incoming": {"type": "boolean"},
+                        "include_base64": {"type": "boolean"},
                     },
                     "required": ["entry_id"],
                 },
                 output_schema={"type": "object"},
             ),
-            worker,
+            save_user_message,
         )
 
 
-class OutlookSaveAttachmentComTool(ComBackedTool):
-    """COM: сохранить вложение письма на диск."""
-
-    def __init__(self, worker: BaseWorker) -> None:
+class OutlookSaveAttachmentComTool(EwsBackedTool):
+    def __init__(self, worker: BaseWorker | None = None) -> None:
+        del worker
         super().__init__(
             ToolDefinition(
                 name="outlook.save_attachment",
                 title="Сохранить вложение Outlook",
                 description="attachment_index — номер вложения (1…N), save_dir опционален.",
                 side_effect_level=ToolSideEffectLevel.READ,
-                execution_mode=ToolExecutionMode.COM_WORKER,
+                execution_mode=ToolExecutionMode.LOCAL,
                 requires_human_approval=False,
                 timeout_seconds=120,
                 input_schema={
                     "type": "object",
                     "properties": {
                         "entry_id": {"type": "string"},
+                        "item_id": {"type": "string"},
                         "attachment_index": {"type": "integer"},
                         "index": {"type": "integer"},
                         "save_dir": {"type": "string"},
@@ -217,33 +334,31 @@ class OutlookSaveAttachmentComTool(ComBackedTool):
                 },
                 output_schema={"type": "object"},
             ),
-            worker,
+            save_user_attachment,
         )
 
 
-class OutlookSearchMailComTool(ComBackedTool):
-    """COM-backed инструмент поиска писем Outlook через worker."""
-
-    def __init__(self, worker: BaseWorker) -> None:
-        """Создать инструмент поиска писем Outlook."""
+class OutlookSearchMailComTool(EwsBackedTool):
+    def __init__(self, worker: BaseWorker | None = None) -> None:
+        del worker
         super().__init__(
             ToolDefinition(
                 name="outlook.search_mail",
                 title="Поиск писем Outlook",
                 description=(
-                    "Ищет письма Outlook через COM. Для отсутствий один вызов: "
+                    "Ищет письма Exchange по EWS. Для отсутствий один вызов: "
                     "query=отпуск, folder=Inbox, date=сегодня. "
                     "count=0 значит писем нет — не повторять с другими словами. "
                     "query — короткая подстрока темы/отправителя, не список ФИО."
                 ),
                 side_effect_level=ToolSideEffectLevel.READ,
-                execution_mode=ToolExecutionMode.COM_WORKER,
+                execution_mode=ToolExecutionMode.LOCAL,
                 requires_human_approval=False,
-                timeout_seconds=OUTLOOK_COM_TIMEOUT_SECONDS,
+                timeout_seconds=OUTLOOK_EWS_TIMEOUT_SECONDS,
                 input_schema={
                     "type": "object",
                     "properties": {
-                        "folder": {"type": "string", "description": "Папка Outlook, например Inbox"},
+                        "folder": {"type": "string", "description": "Папка, например Inbox"},
                         "date": {"type": "string", "description": "Один день YYYY-MM-DD"},
                         "date_from": {"type": "string", "description": "Начало периода YYYY-MM-DD"},
                         "date_to": {"type": "string", "description": "Конец периода YYYY-MM-DD"},
@@ -256,21 +371,20 @@ class OutlookSearchMailComTool(ComBackedTool):
                 },
                 output_schema={"type": "object"},
             ),
-            worker,
+            search_user_mail,
         )
 
 
-class OutlookReadCalendarComTool(ComBackedTool):
-    """COM-backed инструмент чтения календаря Outlook через worker."""
-
-    def __init__(self, worker: BaseWorker) -> None:
-        """Создать инструмент чтения календаря Outlook."""
+class OutlookReadCalendarComTool(EwsBackedTool):
+    def __init__(self, worker: BaseWorker | None = None) -> None:
+        del worker
         super().__init__(
             ToolDefinition(
                 name="outlook.read_calendar",
                 title="Чтение календаря Outlook",
                 description=(
-                    "Встречи Outlook за период. Без дат — год вперёд, так не делай на планёрке. "
+                    "Встречи Exchange за период через EWS (без Outlook COM). "
+                    f"Без дат — до {MAX_RANGE_DAYS} дней вперёд. "
                     "Утро: date=сегодня. Вечер: date=завтра. "
                     "people[] — ФИО участников: сначала общий ящик «Совещания», "
                     "затем фильтр по этим ФИО. "
@@ -279,31 +393,24 @@ class OutlookReadCalendarComTool(ComBackedTool):
                     "В ответе events, calendars и free_slots."
                 ),
                 side_effect_level=ToolSideEffectLevel.READ,
-                execution_mode=ToolExecutionMode.COM_WORKER,
+                execution_mode=ToolExecutionMode.LOCAL,
                 requires_human_approval=False,
-                timeout_seconds=OUTLOOK_COM_TIMEOUT_SECONDS,
+                timeout_seconds=OUTLOOK_EWS_TIMEOUT_SECONDS,
                 input_schema={
                     "type": "object",
                     "properties": {
-                        "date": {
-                            "type": "string",
-                            "description": "Один день YYYY-MM-DD",
-                        },
-                        "date_from": {
-                            "type": "string",
-                            "description": "Начало периода YYYY-MM-DD",
-                        },
-                        "date_to": {
-                            "type": "string",
-                            "description": "Конец периода YYYY-MM-DD",
-                        },
+                        "date": {"type": "string", "description": "Один день YYYY-MM-DD"},
+                        "date_from": {"type": "string", "description": "Начало периода YYYY-MM-DD"},
+                        "date_to": {"type": "string", "description": "Конец периода YYYY-MM-DD"},
                         "days_forward": {
                             "type": "integer",
-                            "description": "Дней вперёд, если дат нет. По умолчанию 365",
+                            "description": (
+                                f"Дней вперёд, если дат нет. По умолчанию {MAX_RANGE_DAYS}, максимум {MAX_RANGE_DAYS}"
+                            ),
                         },
                         "max_results": {
                             "type": "integer",
-                            "description": "Максимум событий, до 500",
+                            "description": "Максимум событий, до 200",
                         },
                         "include_body": {
                             "type": "boolean",
@@ -325,28 +432,27 @@ class OutlookReadCalendarComTool(ComBackedTool):
                 },
                 output_schema={"type": "object"},
             ),
-            worker,
+            read_user_calendar,
+            prepare=_prepare_calendar,
         )
 
 
-class OutlookCreateEventComTool(ComBackedTool):
-    """COM-backed создание встречи в календаре Outlook."""
-
-    def __init__(self, worker: BaseWorker) -> None:
-        """Создать инструмент записи встречи Outlook."""
+class OutlookCreateEventComTool(EwsBackedTool):
+    def __init__(self, worker: BaseWorker | None = None) -> None:
+        del worker
         super().__init__(
             ToolDefinition(
                 name="outlook.create_event",
                 title="Встреча в Outlook",
                 description=(
-                    "Создаёт встречи в Outlook. attendees[] — кто должен прийти, "
+                    "Создаёт встречи в Exchange через EWS. attendees[] — кто должен прийти, "
                     "organizer — чей календарь (если есть право записи). "
                     "Тема и текст помечаются как ИИ-агент."
                 ),
                 side_effect_level=ToolSideEffectLevel.CREATE_DRAFT,
-                execution_mode=ToolExecutionMode.COM_WORKER,
+                execution_mode=ToolExecutionMode.LOCAL,
                 requires_human_approval=True,
-                timeout_seconds=OUTLOOK_COM_TIMEOUT_SECONDS,
+                timeout_seconds=OUTLOOK_EWS_TIMEOUT_SECONDS,
                 input_schema={
                     "type": "object",
                     "properties": {
@@ -354,19 +460,28 @@ class OutlookCreateEventComTool(ComBackedTool):
                             "type": "string",
                             "description": "Тема встречи без префикса ИИ-агент - его добавит инструмент",
                         },
-                        "start": {"type": "string", "description": "Начало ISO datetime, слот должен быть свободным"},
+                        "start": {
+                            "type": "string",
+                            "description": "Начало ISO datetime, слот должен быть свободным",
+                        },
                         "end": {"type": "string", "description": "Конец ISO datetime"},
-                        "duration_minutes": {"type": "integer", "description": "Длительность в минутах, если end нет"},
-                        "body": {"type": "string", "description": "Текст встречи; в конец добавится подпись ИИ-агента"},
+                        "duration_minutes": {
+                            "type": "integer",
+                            "description": "Длительность в минутах, если end нет",
+                        },
+                        "body": {
+                            "type": "string",
+                            "description": "Текст встречи; в конец добавится подпись ИИ-агента",
+                        },
                         "location": {"type": "string", "description": "Место или ссылка"},
                         "attendees": {
                             "type": "array",
-                            "description": "Кто должен прийти: ФИО или почта, как в адресной книге Outlook",
+                            "description": "Кто должен прийти: ФИО или почта",
                             "items": {"type": "string"},
                         },
                         "organizer": {
                             "type": "string",
-                            "description": "Чей календарь / от чьего имени. Пусто — текущий профиль Outlook",
+                            "description": "Чей календарь / от чьего имени. Пусто — текущий пользователь",
                         },
                         "send_invites": {
                             "type": "boolean",
@@ -384,32 +499,31 @@ class OutlookCreateEventComTool(ComBackedTool):
                 },
                 output_schema={"type": "object"},
             ),
-            worker,
+            _create_event_classic,
         )
 
 
-class OutlookUpdateEventComTool(ComBackedTool):
-    """COM-backed изменение встречи Outlook по EntryID (форма совещаний в Orchestrator)."""
-
-    def __init__(self, worker: BaseWorker) -> None:
-        """Создать инструмент изменения встречи Outlook."""
+class OutlookUpdateEventComTool(EwsBackedTool):
+    def __init__(self, worker: BaseWorker | None = None) -> None:
+        del worker
         super().__init__(
             ToolDefinition(
                 name="outlook.update_event",
                 title="Изменить встречу в Outlook",
                 description=(
-                    "Изменяет встречу Outlook по entry_id: тема, время, место, текст, участники. "
+                    "Изменяет встречу Exchange по entry_id/item_id: тема, время, место, текст, участники. "
                     "Поля, которых нет во входе, не меняются."
                 ),
                 side_effect_level=ToolSideEffectLevel.CREATE_DRAFT,
-                execution_mode=ToolExecutionMode.COM_WORKER,
+                execution_mode=ToolExecutionMode.LOCAL,
                 requires_human_approval=False,
-                timeout_seconds=OUTLOOK_COM_TIMEOUT_SECONDS,
+                timeout_seconds=OUTLOOK_EWS_TIMEOUT_SECONDS,
                 input_schema={
                     "type": "object",
                     "properties": {
-                        "entry_id": {"type": "string", "description": "EntryID встречи Outlook"},
-                        "store_id": {"type": "string", "description": "StoreID, если встреча в общем календаре"},
+                        "entry_id": {"type": "string", "description": "item_id встречи Exchange"},
+                        "item_id": {"type": "string"},
+                        "store_id": {"type": "string"},
                         "subject": {"type": "string"},
                         "start": {"type": "string", "description": "Начало ISO datetime"},
                         "end": {"type": "string", "description": "Конец ISO datetime"},
@@ -422,81 +536,77 @@ class OutlookUpdateEventComTool(ComBackedTool):
                 },
                 output_schema={"type": "object"},
             ),
-            worker,
+            update_user_event,
         )
 
 
-class OutlookDeleteEventComTool(ComBackedTool):
-    """COM-backed удаление встречи Outlook по EntryID (форма совещаний в Orchestrator)."""
-
-    def __init__(self, worker: BaseWorker) -> None:
-        """Создать инструмент удаления встречи Outlook."""
+class OutlookDeleteEventComTool(EwsBackedTool):
+    def __init__(self, worker: BaseWorker | None = None) -> None:
+        del worker
         super().__init__(
             ToolDefinition(
                 name="outlook.delete_event",
                 title="Удалить встречу в Outlook",
                 description=(
-                    "Удаляет встречу Outlook по entry_id. Повторяющееся совещание снимает "
-                    "только этот повтор. Организатор может отправить участникам отмену."
+                    "Удаляет встречу Exchange по entry_id/item_id. "
+                    "Организатор может отправить участникам отмену."
                 ),
                 side_effect_level=ToolSideEffectLevel.CREATE_DRAFT,
-                execution_mode=ToolExecutionMode.COM_WORKER,
+                execution_mode=ToolExecutionMode.LOCAL,
                 requires_human_approval=False,
-                timeout_seconds=OUTLOOK_COM_TIMEOUT_SECONDS,
+                timeout_seconds=OUTLOOK_EWS_TIMEOUT_SECONDS,
                 input_schema={
                     "type": "object",
                     "properties": {
-                        "entry_id": {"type": "string", "description": "EntryID встречи Outlook"},
-                        "store_id": {"type": "string", "description": "StoreID, если встреча в общем календаре"},
-                        "start": {"type": "string", "description": "Начало этого повтора, ISO datetime"},
+                        "entry_id": {"type": "string", "description": "item_id встречи Exchange"},
+                        "item_id": {"type": "string"},
+                        "store_id": {"type": "string"},
+                        "start": {"type": "string"},
                         "send_cancellation": {
                             "type": "boolean",
-                            "description": "Отправить отмену участникам, если это совещание организатора",
+                            "description": "Отправить отмену участникам",
                         },
                     },
                     "required": ["entry_id"],
                 },
                 output_schema={"type": "object"},
             ),
-            worker,
+            delete_user_event,
         )
 
 
-class OutlookReadTasksComTool(ComBackedTool):
-    """COM-backed инструмент чтения задач Outlook через worker."""
-
-    def __init__(self, worker: BaseWorker) -> None:
-        """Создать инструмент чтения задач Outlook."""
+class OutlookReadTasksComTool(EwsBackedTool):
+    def __init__(self, worker: BaseWorker | None = None) -> None:
+        del worker
         super().__init__(
             ToolDefinition(
                 name="outlook.read_tasks",
                 title="Чтение задач Outlook",
-                description="Читает задачи Outlook через COM Worker.",
+                description="Задачи Outlook через EWS пока не подключены — возвращает пустой список.",
                 side_effect_level=ToolSideEffectLevel.READ,
-                execution_mode=ToolExecutionMode.COM_WORKER,
+                execution_mode=ToolExecutionMode.LOCAL,
                 requires_human_approval=False,
-                timeout_seconds=OUTLOOK_COM_TIMEOUT_SECONDS,
+                timeout_seconds=OUTLOOK_EWS_TIMEOUT_SECONDS,
                 input_schema={"type": "object"},
                 output_schema={"type": "object"},
             ),
-            worker,
+            read_user_tasks,
         )
 
 
-class OutlookSendOutgoingLetterComTool(ComBackedTool):
-    """COM: отправить письмо исходящей корреспонденции и вернуть .msg."""
-
-    def __init__(self, worker: BaseWorker) -> None:
+class OutlookSendOutgoingLetterComTool(EwsBackedTool):
+    def __init__(self, worker: BaseWorker | None = None) -> None:
+        del worker
         super().__init__(
             ToolDefinition(
                 name="outlook.send_outgoing_letter",
                 title="Отправить исходящее письмо",
                 description=(
-                    "Отправляет письмо исходящей корреспонденции через Outlook "
-                    "и возвращает файл .msg для прикрепления к документу 1С."
+                    "Отправляет письмо исходящей корреспонденции через Exchange EWS "
+                    "и возвращает файл .eml для прикрепления к документу 1С."
                 ),
                 side_effect_level=ToolSideEffectLevel.DANGEROUS,
-                execution_mode=ToolExecutionMode.COM_WORKER,
+                execution_mode=ToolExecutionMode.LOCAL,
                 requires_human_approval=True,
                 timeout_seconds=120,
                 input_schema={
@@ -515,68 +625,66 @@ class OutlookSendOutgoingLetterComTool(ComBackedTool):
                 },
                 output_schema={"type": "object"},
             ),
-            worker,
+            send_outgoing_letter,
         )
 
 
-class EmailCreateDraftComTool(ComBackedTool):
-    """COM-backed инструмент создания черновика письма через worker."""
-
-    def __init__(self, worker: BaseWorker) -> None:
-        """Создать инструмент создания черновика письма."""
+class EmailCreateDraftComTool(StubTool):
+    def __init__(self, worker: BaseWorker | None = None) -> None:
+        del worker
         super().__init__(
             ToolDefinition(
                 name="email.create_draft",
                 title="Создание черновика письма",
-                description="Создаёт черновик письма Outlook через COM Worker.",
+                description="Создание черновика отключено в безопасном режиме.",
                 side_effect_level=ToolSideEffectLevel.CREATE_DRAFT,
-                execution_mode=ToolExecutionMode.COM_WORKER,
+                execution_mode=ToolExecutionMode.LOCAL,
                 requires_human_approval=False,
                 input_schema={"type": "object"},
                 output_schema={"type": "object"},
             ),
-            worker,
+            error_type="DRAFT_DISABLED_FOR_SAFETY",
+            error_message=DRAFT_DISABLED_MESSAGE,
         )
 
 
-class EmailSendComTool(ComBackedTool):
-    """COM-backed dangerous-инструмент отправки письма через worker."""
-
-    def __init__(self, worker: BaseWorker) -> None:
-        """Создать инструмент отправки письма."""
+class EmailSendComTool(StubTool):
+    def __init__(self, worker: BaseWorker | None = None) -> None:
+        del worker
         super().__init__(
             ToolDefinition(
                 name="email.send",
                 title="Отправка письма",
-                description="Отправляет письмо через Outlook COM Worker. Опасное действие.",
+                description="Общая отправка писем отключена в безопасном режиме.",
                 side_effect_level=ToolSideEffectLevel.DANGEROUS,
-                execution_mode=ToolExecutionMode.COM_WORKER,
+                execution_mode=ToolExecutionMode.LOCAL,
                 requires_human_approval=True,
                 input_schema={"type": "object"},
                 output_schema={"type": "object"},
             ),
-            worker,
+            error_type="SEND_DISABLED_FOR_SAFETY",
+            error_message=SEND_DISABLED_MESSAGE,
         )
 
 
 def register_outlook_com_tools(
     registry: ToolRegistry,
-    read_worker: BaseWorker,
+    read_worker: BaseWorker | None = None,
     write_worker: BaseWorker | None = None,
 ) -> None:
-    """Зарегистрировать Outlook COM-backed инструменты в ToolRegistry."""
-    write_worker = write_worker or read_worker
-    registry.register(OutlookSearchMailComTool(read_worker))
-    registry.register(OutlookFetchMessageComTool(read_worker))
-    registry.register(OutlookSaveAttachmentComTool(read_worker))
-    registry.register(OutlookSaveMessageComTool(read_worker))
-    registry.register(OutlookReadCalendarComTool(read_worker))
-    registry.register(OutlookMarkReadComTool(write_worker))
-    registry.register(OutlookDisplayMessageComTool(write_worker))
-    registry.register(OutlookCreateEventComTool(write_worker))
-    registry.register(OutlookUpdateEventComTool(write_worker))
-    registry.register(OutlookDeleteEventComTool(write_worker))
-    registry.register(OutlookSendOutgoingLetterComTool(write_worker))
-    registry.register(OutlookReadTasksComTool(read_worker))
-    registry.register(EmailCreateDraftComTool(write_worker))
-    registry.register(EmailSendComTool(write_worker))
+    """Зарегистрировать classic Outlook-имена как EWS-обёртки (worker игнорируется)."""
+    del read_worker, write_worker
+    registry.register(OutlookSearchMailComTool())
+    registry.register(OutlookFetchMessageComTool())
+    registry.register(OutlookSaveAttachmentComTool())
+    registry.register(OutlookSaveMessageComTool())
+    registry.register(OutlookReadCalendarComTool())
+    registry.register(OutlookMarkReadComTool())
+    registry.register(OutlookDisplayMessageComTool())
+    registry.register(OutlookCreateEventComTool())
+    registry.register(OutlookUpdateEventComTool())
+    registry.register(OutlookDeleteEventComTool())
+    registry.register(OutlookSendOutgoingLetterComTool())
+    registry.register(OutlookReadTasksComTool())
+    registry.register(EmailCreateDraftComTool())
+    registry.register(EmailSendComTool())

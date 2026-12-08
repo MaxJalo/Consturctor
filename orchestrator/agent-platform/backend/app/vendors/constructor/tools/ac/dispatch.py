@@ -18,13 +18,13 @@ from app.vendors.constructor.tools.ac.registry import ToolRegistry
 from app.vendors.constructor.tools.ac.report_tools import register_report_tools
 from app.vendors.constructor.tools.ac.notify_tools import register_notify_tools
 from app.vendors.constructor.tools.ac.calendar_tools import register_calendar_tools
+from app.vendors.constructor.tools.ac.outlook_ews_calendar_tool import register_outlook_ews_calendar_tool
 from app.vendors.constructor.tools.ac.schedule_tools import register_schedule_tools
 from app.vendors.constructor.tools.ac.turboproject_tools import register_turboproject_tools
 from app.vendors.constructor.tools.ac.wait_tool import register_wait_tool
 from app.vendors.constructor.tools.ac.web_tools import register_web_tools
 from app.vendors.constructor.tools.ac.workers import com_availability
 from app.vendors.constructor.tools.ac.workers.onec_worker import OneCReadOnlyWorker
-from app.vendors.constructor.tools.ac.workers.outlook_com_worker import OutlookComWorker
 from app.vendors.constructor.tools.ac.workers.subprocess_com_worker import SubprocessComWorker
 
 
@@ -63,10 +63,8 @@ def _ensure_agent_id(arguments: dict[str, Any]) -> dict[str, Any]:
 def build_registry() -> ToolRegistry:
     registry = ToolRegistry()
     resolver = AgentWorkspaceResolver(_workspaces_root())
-    # Один процесс с открытым Outlook: subprocess поднимает второй экземпляр
-    # без профиля — GetDefaultFolder даёт MAPI_E_NOT_FOUND, Save — «Не выполнено».
-    outlook_gui = OutlookComWorker(safe_mode=True, allow_direct_com_calls=True)
-    register_outlook_com_tools(registry, outlook_gui, outlook_gui)
+    # Classic Outlook-имена — EWS-обёртки без Outlook COM.
+    register_outlook_com_tools(registry)
     register_onec_readonly_tools(registry, _onec_com_worker())
     register_report_tools(registry, skip_existing=True)
     register_document_tools(registry, resolver, skip_existing=True)
@@ -79,6 +77,7 @@ def build_registry() -> ToolRegistry:
     register_notify_tools(registry, skip_existing=True)
     register_schedule_tools(registry, skip_existing=True)
     register_calendar_tools(registry, skip_existing=True)
+    register_outlook_ews_calendar_tool(registry, skip_existing=True)
     register_turboproject_tools(registry, skip_existing=True)
     return registry
 

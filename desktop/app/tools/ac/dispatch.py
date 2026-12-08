@@ -29,7 +29,6 @@ from app.tools.ac.wait_tool import register_wait_tool
 from app.tools.ac.web_tools import register_web_tools
 from app.tools.ac.workers import com_availability
 from app.tools.ac.workers.onec_worker import OneCReadOnlyWorker
-from app.tools.ac.workers.outlook_com_worker import OutlookComWorker
 from app.tools.ac.workers.subprocess_com_worker import SubprocessComWorker
 
 
@@ -64,10 +63,8 @@ def _ensure_agent_id(arguments: dict[str, Any]) -> dict[str, Any]:
 def build_registry() -> ToolRegistry:
     registry = ToolRegistry()
     resolver = AgentWorkspaceResolver(_workspaces_root())
-    # Один процесс с открытым Outlook: subprocess поднимает второй экземпляр
-    # без профиля — GetDefaultFolder даёт MAPI_E_NOT_FOUND, Save — «Не выполнено».
-    outlook_gui = OutlookComWorker(safe_mode=True, allow_direct_com_calls=True)
-    register_outlook_com_tools(registry, outlook_gui, outlook_gui)
+    # Classic Outlook-имена — EWS-обёртки без Outlook COM.
+    register_outlook_com_tools(registry)
     register_onec_readonly_tools(registry, _onec_com_worker())
     register_report_tools(registry, skip_existing=True)
     register_document_tools(registry, resolver, skip_existing=True)

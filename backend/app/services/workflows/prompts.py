@@ -912,14 +912,61 @@ def build_published_run_prompt(
     )
 
 
+CLARIFICATIONS_TITLE = "## Уточнения"
+
+_QUESTION_START = re.compile(
+    r"^(?:"
+    r"как(?:ой|ая|ие|ого|ому|им|их)?|что|где|когда|почему|зачем|сколько|"
+    r"можно\s+ли|есть\s+ли|нужно\s+ли|кто|чей|чья|чьё|куда|откуда|"
+    r"разве|неужели|what|which|where|when|why|how|who|"
+    r"can\s+you|could\s+you|is\s+there|do\s+you"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def is_plan_question(text: str) -> bool:
+    """Вопрос в чате не должен становиться целью или правилом плана."""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return False
+    if "?" in cleaned or "？" in cleaned:
+        return True
+    first = cleaned.split("\n", 1)[0].strip()
+    return bool(_QUESTION_START.match(first))
+
+
+def _clarification_noted(instruction: str, note: str) -> bool:
+    _, separator, tail = instruction.partition(CLARIFICATIONS_TITLE)
+    if not separator:
+        return note in instruction
+    return note in {part.strip() for part in tail.split("\n\n") if part.strip()}
+
+
+def fold_clarification(instruction: str, note: str) -> str:
+    """Пояснение из чата дописывается в конец инструкции, вопрос — нет."""
+    note = (note or "").strip()
+    if not note or is_plan_question(note) or _clarification_noted(instruction, note):
+        return instruction
+    head, separator, tail = instruction.partition(CLARIFICATIONS_TITLE)
+    if separator:
+        existing = tail.strip()
+        merged = f"{existing}\n\n{note}" if existing else note
+        base = head.rstrip()
+        block = f"{CLARIFICATIONS_TITLE}\n\n{merged}\n"
+        return f"{base}\n\n{block}" if base else block
+    base = (instruction or "").rstrip()
+    block = f"{CLARIFICATIONS_TITLE}\n\n{note}\n"
+    return f"{base}\n\n{block}" if base else block
+
+
 def parse_playbook_from_text(text: str) -> dict[str, Any]:
     data = _extract_json_blob(text) or {}
     instructions = str(data.get("instructions") or "").strip()
     example = str(data.get("example_run") or data.get("example") or "").strip()
     name = _clean_agent_title(str(data.get("name") or data.get("title") or ""))
     expected = str(data.get("expected_result") or data.get("result") or "").strip()
-    if not instructions and (text or "").strip():
-        instructions = text.strip()[:2000]
+    # Сырой ответ без JSON не берём в instructions: туда часто попадают вопросы из чата.
     triggers = data.get("triggers") if isinstance(data.get("triggers"), list) else []
     return {
         "instructions": instructions,
@@ -944,16 +991,21 @@ def build_playbook_refine_prompt(
         trace = trace[:12_000] + "\n[...]"
     ledger = json.dumps(validation or {}, ensure_ascii=False, indent=2)
     tools_line = ", ".join(tools or []) or "—"
+    goal = str(draft.get("goal") or "").strip() or "—"
     return (
         "Прогон прошёл проверку данных. Доработай ЧЕРНОВИК инструкции по фактам прогона — "
-        "не пиши инструкцию с нуля.\n"
+        "не пиши инструкцию с нуля и не меняй назначение агента.\n"
+        f"Цель агента зафиксирована черновиком: {goal}\n"
         "Что уточнить: точные имена инструментов (например onec.*), рабочие параметры вызовов, "
         "обработку пустого ответа, формат результата и получателя.\n"
+        "Реплики человека в прогоне: пояснения-правила можно отразить в конце instructions "
+        f"блоком {CLARIFICATIONS_TITLE}; вопросы человека (что спросить / какой номер / …) "
+        "в instructions не переносить и цель по ним не сужать.\n"
         "Инструменты сейчас не вызывай: блок ```constructor_tool запрещён.\n"
         "Верни ТОЛЬКО JSON:\n"
         "{\n"
         '  "name": "название агента",\n'
-        '  "instructions": "инструкция для следующих запусков, по шагам",\n'
+        '  "instructions": "инструкция для следующих запусков, по шагам, с той же целью",\n'
         '  "example_run": "что именно было сделано в этом прогоне и с каким результатом",\n'
         '  "expected_result": "что человек получает на выходе",\n'
         '  "triggers": [],\n'
@@ -1416,7 +1468,7 @@ RUNTIME_NETWORK_INSTRUCTION = (
     "- Реализуй ДВА режима в коде агента: `--fixtures` (офлайн/CI) и `--live` (боевой). "
     "Тестовый прогон в конструкторе = live через Constructor tools, не fixtures вместо tool.\n"
     "- Live-режим должен соответствовать ДОМЕНУ плана, а не универсальному web_search:\n"
-    "  • совещания / Outlook / календарь → CLI/фикстуры / COM Outlook / Graph, "
+    "  • совещания / Outlook / календарь → EWS / classic-обёртки outlook.* / Graph, "
     "если пользователь так указал в ответах; "
     "НЕ DuckDuckGo/web_search и НЕ site_browser «открыть outlook.office.com»;\n"
     "  • 1С — tools `onec.*` (OData/SQL с сервера) или COM на машине пользователя, не web_search; "

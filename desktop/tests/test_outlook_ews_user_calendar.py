@@ -124,8 +124,11 @@ def test_reads_own_calendar_in_moscow_time(monkeypatch: pytest.MonkeyPatch) -> N
     assert event["organizer"] == "Иванов"
     assert event["required_attendees"] == ["Петров", "Сидоров"]
     assert event["item_id"] == "ews-1"
+    assert event["entry_id"] == "ews-1"
     assert result["range_start"] == "2026-10-30T00:00:00"
     assert result["range_end"] == "2026-10-31T00:00:00"
+    assert "free_slots" in result
+    assert result["calendars"][0]["count"] == 1
 
 
 def test_meetings_alias_opens_company_calendar(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -159,6 +162,44 @@ def test_rejects_a_long_range() -> None:
             {"date_from": start.isoformat(), "date_to": end.isoformat()},
             post=_post,
         )
+
+
+def test_days_forward_builds_a_window() -> None:
+    from app.tools.ac.workers.outlook_ews_user import _date_window
+
+    start_at, end_at = _date_window({"days_forward": 7})
+    assert (end_at - start_at).days == 7
+
+
+def test_people_filter_opens_meetings_mailbox() -> None:
+    seen: list[str] = []
+
+    def post(xml: str) -> str:
+        seen.append(xml)
+        return _post(xml)
+
+    result = read_user_calendar(
+        {"date": "2026-10-30", "people": ["Петров"]},
+        post=post,
+    )
+    assert any(COMPANY_CALENDAR in xml for xml in seen)
+    assert result["count"] == 1
+    assert result["events"][0]["required_attendees"] == ["Петров", "Сидоров"]
+    empty = read_user_calendar(
+        {"date": "2026-10-30", "people": ["НетТакогоУчастника"]},
+        post=post,
+    )
+    assert empty["count"] == 0
+
+
+def test_classic_read_calendar_is_local_ews_wrapper() -> None:
+    from app.tools.ac.com_backed_tools import OutlookReadCalendarComTool
+    from app.tools.ac.tooling import ToolExecutionMode
+
+    tool = OutlookReadCalendarComTool()
+    assert tool.definition.name == "outlook.read_calendar"
+    assert tool.definition.execution_mode == ToolExecutionMode.LOCAL
+    assert "62" in (tool.definition.description or "")
 
 
 def test_tool_returns_the_ews_payload(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -499,8 +540,9 @@ def test_hidden_calendar_folder_falls_back_to_availability(monkeypatch: pytest.M
 
 
 def test_office_sspi_target_names_the_domain_account() -> None:
-    assert _sspi_user_from_target("MicrosoftOffice15_Data:SSPI:contoso\\user") == "contoso\\user"
-    assert _sspi_user_from_target("MicrosoftOffice15_Data:live:cid=1") == ""
+    prefix = "MicrosoftOffice15_Data:SSPI:"
+    assert _sspi_user_from_target("MicrosoftOffice15_Data:SSPI:contoso\\user", prefix) == "contoso\\user"
+    assert _sspi_user_from_target("MicrosoftOffice15_Data:live:cid=1", prefix) == ""
 
 
 def _meeting_item(
