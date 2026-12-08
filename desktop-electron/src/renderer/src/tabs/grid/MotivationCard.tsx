@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
+import { SalaryNotice } from './SalaryNotice'
 import type { MotivationKpi, MotivationPosition } from './salaryMotivation'
 import {
   analysisLine,
@@ -379,7 +380,7 @@ export function MotivationCard({
           )}
         </section>
       ) : null}
-      {notice ? <p className="salary-motivation-notice">{notice}</p> : null}
+      {notice ? <SalaryNotice onClose={() => setNotice('')}>{notice}</SalaryNotice> : null}
       {done && analysis.position_hint ? <p className="salary-note">В 1С: {analysis.position_hint}</p> : null}
       {done && analysis.summary ? (
         <details className="salary-kpi-details">
