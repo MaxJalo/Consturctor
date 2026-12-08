@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -29,7 +28,7 @@ async def lifespan(_app: FastAPI):
     if settings.constructor_sync_enabled:
         constructor_catalog.start(settings.constructor_sync_seconds)
     start_history_backfill()
-    threading.Thread(target=board_services.restore, daemon=True, name="board-services").start()
+    board_services.start_sync()
     logger.info(
         "TurboTester backend on %s:%s, Constructor DB %s",
         settings.api_host,

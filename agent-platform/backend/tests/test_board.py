@@ -504,6 +504,109 @@ def test_crashing_service_ends_in_error(supervisor):
     assert "код 3" in supervisor.keeper.state(area)["error"]
 
 
+SLEEPER = "import time\nprint('hello', flush=True)\ntime.sleep(60)\n"
+
+
+def test_service_files_are_kept_with_the_area(supervisor, monkeypatch):
+    board, keeper = supervisor.board, supervisor.keeper
+    board.save_area(ANNA, {"html": "<p></p>"})
+    keeper.start(ANNA, {"runtime": "python", "script": "s.py", "files": {"s.py": SLEEPER, "lib\\util.py": "X = 1"}})
+    first = board.own_area(ANNA)["service"]
+    assert first["files"] == {"s.py": SLEEPER, "lib/util.py": "X = 1"}
+
+    keeper.start(ANNA, {"runtime": "python", "script": "s.py", "files": {"lib/util.py": "X = 2"}})
+    second = board.own_area(ANNA)["service"]
+    assert second["files"] == {"s.py": SLEEPER, "lib/util.py": "X = 2"}
+    assert second["rev"] != first["rev"]
+
+    with pytest.raises(BoardError):
+        keeper.start(ANNA, {"runtime": "python", "script": "missing.py"})
+    monkeypatch.setattr(services, "MAX_SERVICE_BYTES", 10)
+    with pytest.raises(BoardError):
+        keeper.start(ANNA, {"runtime": "python", "script": "s.py", "files": {"big.py": "x" * 11}})
+
+
+@pytest.fixture
+def two_platforms(tmp_path, monkeypatch):
+    """Конструктор и Оркестратор одного компьютера пишут в один лист."""
+    monkeypatch.setattr(services, "START_GRACE_S", 0)
+    monkeypatch.setattr(services, "REPORT_LOG_S", 0)
+    repo = MemoryRepo()
+    builder_board, keeper_board = Board(repo, owner=lambda: OWNER), Board(repo, owner=lambda: OWNER)
+    builder = Supervisor(builder_board, root=lambda: tmp_path / "c", api_url=lambda: "http://127.0.0.1:1", run_services=False)
+    keeper = Supervisor(keeper_board, root=lambda: tmp_path / "o", api_url=lambda: "http://127.0.0.1:2")
+    yield SimpleNamespace(builder=builder, builder_board=builder_board, keeper=keeper, keeper_board=keeper_board, repo=repo, root=tmp_path)
+    keeper.shutdown()
+
+
+def test_constructor_saves_service_and_orchestrator_runs_it(two_platforms):
+    builder, keeper, board = two_platforms.builder, two_platforms.keeper, two_platforms.builder_board
+    area_id = board.save_area(ANNA, {"html": "<p></p>"})["id"]
+
+    started = builder.start(ANNA, {"runtime": "python", "script": "s.py", "files": {"s.py": SLEEPER}})
+    assert started["state"] == "waiting"
+    assert not builder._runs
+    assert not (two_platforms.root / "c" / "board").exists()
+
+    keeper.reconcile()
+    first = keeper._runs[area_id]
+    assert first.process is not None and first.process.poll() is None
+    assert board.view()["areas"][0]["service"]["state"] == "running"
+    assert wait_for(lambda: "hello" in keeper.log_tail(ANNA.key))
+    keeper.reconcile()
+    assert "hello" in builder.log(ANNA.key, board.own_area(ANNA))
+
+    builder.start(ANNA, {"runtime": "python", "script": "s.py", "files": {"s.py": SLEEPER + "# v2\n"}})
+    assert board.view()["areas"][0]["service"]["state"] == "waiting"
+    keeper.reconcile()
+    second = keeper._runs[area_id]
+    assert second is not first and first.process.poll() is not None
+    assert "# v2" in (two_platforms.root / "o" / "board" / "custom_anna" / "service" / "s.py").read_text(encoding="utf-8")
+
+    builder.stop(ANNA)
+    keeper.reconcile()
+    assert area_id not in keeper._runs
+    assert second.process.poll() is not None
+
+
+def test_orchestrator_closing_marks_service_stopped(two_platforms):
+    builder, keeper, board = two_platforms.builder, two_platforms.keeper, two_platforms.builder_board
+    board.save_area(ANNA, {"html": "<p></p>"})
+    builder.start(ANNA, {"runtime": "python", "script": "s.py", "files": {"s.py": SLEEPER}})
+    keeper.reconcile()
+    keeper.shutdown()
+    service = board.view()["areas"][0]["service"]
+    assert service["state"] == "stopped"
+    assert "Оркестратор закрыт" in service["error"]
+
+
+def test_reconcile_skips_other_computers_and_does_not_retry_failures(two_platforms, monkeypatch):
+    keeper, board = two_platforms.keeper, two_platforms.keeper_board
+    board.save_area(ANNA, {"html": "<p></p>"})
+    board.save_area(OLEG, {"html": "<p></p>"})
+    board.set_service(ANNA, {"runtime": "python", "script": "s.py", "args": [], "host": "other-pc", "rev": "1", "files": {"s.py": SLEEPER}})
+    board.set_service(OLEG, {"runtime": "node", "script": "s.js", "args": [], "host": services.socket.gethostname(), "rev": "1", "files": {"s.js": ""}})
+    monkeypatch.setattr(services.shutil, "which", lambda _: None)
+
+    keeper.reconcile()
+    keeper.reconcile()
+    states = {area["agent"]["key"]: area["service"] for area in board.view()["areas"]}
+    assert states[ANNA.key]["state"] == "stopped" and "other-pc" in states[ANNA.key]["error"]
+    assert states[OLEG.key]["state"] == "error" and "Node.js" in states[OLEG.key]["error"]
+    assert two_platforms.builder.state(board.own_area(OLEG))["state"] == "error"
+
+
+def test_area_save_keeps_what_orchestrator_reported():
+    repo = MemoryRepo()
+    board = Board(repo, owner=lambda: OWNER)
+    area_id = board.save_area(ANNA, {"html": "<p></p>"})["id"]
+    board.report_service(area_id, {"rev": "1", "state": "running"})
+    board.save_area(ANNA, {"html": "<b></b>"})
+    assert repo.areas[area_id]["service_state"] == {"rev": "1", "state": "running"}
+    assert board.set_data(area_id, {"n": 1}) == {"data_rev": 1}
+    assert repo.areas[area_id]["html"] == "<b></b>"
+
+
 # -- API окна Оркестратора ------------------------------------------------------------
 @pytest.fixture
 def api(monkeypatch, tmp_path):
@@ -620,5 +723,7 @@ def test_service_calls_read_tools_with_its_token(api, monkeypatch):
 def test_board_tools_explain_today_and_how_to_refresh():
     found = {tool.name: tool.description for tool in board_tools.discover()}
     assert "главная вкладка Оркестратора" in found["board.view"]
+    assert "создают в Конструкторе" in found["board.view"]
     assert "BOARD_TOOLS_URL" in found["board.service_start"]
+    assert "waiting" in found["board.service_start"]
     assert "расписание агента" in found["board.area_save"]

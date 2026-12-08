@@ -2,7 +2,8 @@
 
 Плитки агент меняет только содержимым: заголовок, описание, план и факт или значение, пороги светофора.
 Область — код агента: разметка, стили, скрипт и данные; её показывает изолированный фрейм. Чужие
-плитки и области агенту не видны и не доступны. Лист — у вошедшего в Оркестратор человека (owner).
+плитки и области агенту не видны и не доступны. Лист — у вошедшего человека (owner) и общий для
+платформ Оркестратора и Конструктора: агент, которого создают в Конструкторе, пишет на тот же лист.
 """
 
 from __future__ import annotations
@@ -79,7 +80,7 @@ class Board:
     def owner(self) -> str:
         owner = self._owner().strip()
         if not owner:
-            raise BoardError("Лист агентов — у вошедшего в Оркестратор: войдите заново", 409)
+            raise BoardError("Лист агентов — у вошедшего человека: войдите заново", 409)
         return owner
 
     def bump(self) -> None:
@@ -137,13 +138,18 @@ class Board:
 
     def set_data(self, area_id: str, data: Any) -> dict[str, Any]:
         """Данные области от сервиса агента: окно Оркестратора передаст их скрипту без перезагрузки."""
-        row = self.area_by_id(area_id)
+        self.area_by_id(area_id)
         if _size(data) > DATA_LIMIT:
             raise BoardError(f"Данные больше {DATA_LIMIT // 1000} КБ — передавайте только то, что видно в области")
-        row.update(data=data, data_rev=row["data_rev"] + 1, updated_at=_now())
-        self._repo.save_area(row)
+        data_rev = self._repo.set_data(area_id, data, _now())
+        if data_rev is None:
+            raise BoardError("Такой области на листе нет", 404)
         self.bump()
-        return {"data_rev": row["data_rev"]}
+        return {"data_rev": data_rev}
+
+    def report_service(self, area_id: str, state: dict[str, Any]) -> None:
+        """Что Оркестратор знает о сервисе области: его видит агент, которого запустили в Конструкторе."""
+        self._repo.set_service_state(area_id, state)
 
     # -- для агента ---------------------------------------------------------
     def agent_view(self, agent: Agent) -> dict[str, Any]:

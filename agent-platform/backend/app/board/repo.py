@@ -2,13 +2,16 @@
 
 Строки — словари. Плитка: id, owner, agent_key, agent_title, content, position, created_at, updated_at.
 Область: id, owner, agent_key, agent_title, title, width, height, html, css, js, data, service,
-code_rev, data_rev, created_at, updated_at. У одного агента одного владельца — одна область.
+service_state, code_rev, data_rev, created_at, updated_at. У одного агента одного владельца — одна область.
+service — что запускать (с файлами сервиса), service_state — что о нём сообщил Оркестратор; save_area
+service_state не трогает, а данные сервиса пишет set_data, не перезаписывая код области.
 """
 
 from __future__ import annotations
 
 import json
 import threading
+from datetime import datetime
 from functools import lru_cache
 from typing import Any, Protocol
 
@@ -30,6 +33,8 @@ class Repo(Protocol):
     def area(self, owner: str, agent_key: str) -> dict[str, Any] | None: ...
     def area_by_id(self, area_id: str) -> dict[str, Any] | None: ...
     def save_area(self, row: dict[str, Any]) -> None: ...
+    def set_data(self, area_id: str, data: Any, updated_at: datetime) -> int | None: ...
+    def set_service_state(self, area_id: str, state: dict[str, Any]) -> None: ...
     def delete_area(self, owner: str, agent_key: str) -> bool: ...
 
 
@@ -67,7 +72,19 @@ class MemoryRepo:
         return dict(row) if row else None
 
     def save_area(self, row: dict[str, Any]) -> None:
-        self.areas[row["id"]] = dict(row)
+        kept = (self.areas.get(row["id"]) or {}).get("service_state")
+        self.areas[row["id"]] = {**row, "service_state": kept}
+
+    def set_data(self, area_id: str, data: Any, updated_at: datetime) -> int | None:
+        row = self.areas.get(area_id)
+        if row is None:
+            return None
+        row.update(data=data, data_rev=row["data_rev"] + 1, updated_at=updated_at)
+        return row["data_rev"]
+
+    def set_service_state(self, area_id: str, state: dict[str, Any]) -> None:
+        if area_id in self.areas:
+            self.areas[area_id]["service_state"] = dict(state)
 
     def delete_area(self, owner: str, agent_key: str) -> bool:
         found = self.area(owner, agent_key)
@@ -113,11 +130,12 @@ _DDL = (
         CONSTRAINT board_areas_agent UNIQUE (owner, agent_key)
     )
     """,
+    "ALTER TABLE turbotest.board_areas ADD COLUMN IF NOT EXISTS service_state jsonb",
 )
 _TILE_COLUMNS = "id::text AS id, owner, agent_key, agent_title, content, position, created_at, updated_at"
 _AREA_COLUMNS = (
     "id::text AS id, owner, agent_key, agent_title, title, width, height, html, css, js, data, service, "
-    "code_rev, data_rev, created_at, updated_at"
+    "service_state, code_rev, data_rev, created_at, updated_at"
 )
 # Чужую плитку или область не перезаписать и в обход проверок: ON CONFLICT сверяет владельца и агента.
 _SAVE_TILE = text(
@@ -157,6 +175,17 @@ _SAVE_AREA = text(
         updated_at = EXCLUDED.updated_at
     """
 )
+_SET_DATA = text(
+    """
+    UPDATE turbotest.board_areas
+    SET data = CAST(:data AS jsonb), data_rev = data_rev + 1, updated_at = :updated_at
+    WHERE id = CAST(:id AS uuid)
+    RETURNING data_rev
+    """
+)
+_SET_SERVICE_STATE = text(
+    "UPDATE turbotest.board_areas SET service_state = CAST(:state AS jsonb) WHERE id = CAST(:id AS uuid)"
+)
 
 
 @lru_cache(maxsize=1)
@@ -190,7 +219,7 @@ class PgRepo:
             engine = _engine()
             with engine.begin() if write else engine.connect() as conn:
                 result = conn.execute(statement, params or {})
-                return result.rowcount if write else [dict(row) for row in result.mappings()]
+                return [dict(row) for row in result.mappings()] if result.returns_rows else result.rowcount
         except BoardUnavailable:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -249,7 +278,15 @@ class PgRepo:
         return rows[0] if rows else None
 
     def save_area(self, row: dict[str, Any]) -> None:
-        self._run(_SAVE_AREA, {**row, "data": _json(row["data"]), "service": _json(row["service"])}, write=True)
+        params = {key: value for key, value in row.items() if key != "service_state"}
+        self._run(_SAVE_AREA, {**params, "data": _json(row["data"]), "service": _json(row["service"])}, write=True)
+
+    def set_data(self, area_id: str, data: Any, updated_at: datetime) -> int | None:
+        rows = self._run(_SET_DATA, {"id": area_id, "data": _json(data), "updated_at": updated_at}, write=True)
+        return rows[0]["data_rev"] if rows else None
+
+    def set_service_state(self, area_id: str, state: dict[str, Any]) -> None:
+        self._run(_SET_SERVICE_STATE, {"id": area_id, "state": _json(state)}, write=True)
 
     def delete_area(self, owner: str, agent_key: str) -> bool:
         deleted = self._run(

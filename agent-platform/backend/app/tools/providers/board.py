@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from app.board import consent
 from app.board.core import Agent, BoardError
 from app.board.live import board, supervisor
-from app.board.services import SERVICE_SOURCES, TOOL_CALLS_PER_MINUTE
+from app.board.services import MAX_SERVICE_BYTES, RECONCILE_S, SERVICE_SOURCES, TOOL_CALLS_PER_MINUTE
 from app.tools.invoke import caller
 from app.tools.providers import ImplementedTool
 from app.tools.registry import Invoker, SideEffect
@@ -31,7 +31,9 @@ _TODAY = (
     "«Сегодня» — главная вкладка Оркестратора у человека. Первый её лист Оркестратор собирает сам (встречи, "
     "почта, задачи), второй — «ИИ-агенты» — ведут агенты: плитки сверху и под ними по одной области на "
     "агента. «Выведи на вкладку / страницу / в окно Сегодня» значит плитки и область через board.*; файлов "
-    "этой страницы на диске нет, искать её не нужно."
+    "этой страницы на диске нет, искать её не нужно. Лист общий для Конструктора и Оркестратора: если тебя "
+    "создают в Конструкторе, плитки и область сразу появятся у этого человека на «Сегодня» в Оркестраторе, "
+    "а запуски агента дальше обновляют их же."
 )
 _FRESH = (
     "Если данные должны обновляться сами (каждые N минут, в реальном времени), выбери, что проще и "
@@ -56,7 +58,7 @@ def agent_of(session_id: Any) -> Agent:
 def _view(agent: Agent, _: dict[str, Any]) -> dict[str, Any]:
     view = board.agent_view(agent)
     if view["area"] and view["area"]["service"]["state"] != "none":
-        view["area"]["service"]["log"] = supervisor.log_tail(agent.key)
+        view["area"]["service"]["log"] = supervisor.log(agent.key, board.own_area(agent))
     return view
 
 
@@ -179,7 +181,7 @@ _TOOLS: list[tuple[str, str, str, dict[str, Any], Callable[[Agent, dict[str, Any
         "Лист агентов: убрать область",
         "Удалить свою область с листа «ИИ-агенты» и остановить её сервис.",
         {"type": "object", "properties": {}},
-        lambda agent, args: _delete_area(agent),
+        lambda agent, args: supervisor.remove(agent),
         "create_draft",
     ),
     (
@@ -187,7 +189,8 @@ _TOOLS: list[tuple[str, str, str, dict[str, Any], Callable[[Agent, dict[str, Any
         "Лист агентов: запустить сервис",
         (
             "Запустить свой сервис для своей области, чтобы она показывала данные в реальном времени. files — "
-            "файлы сервиса {путь: текст}, пишутся в папку сервиса этого агента (пути внутри неё); script — "
+            "файлы сервиса {путь: текст}, пути внутри папки сервиса; хранятся вместе с областью (все вместе до "
+            f"{MAX_SERVICE_BYTES // 1_000_000} МБ), повторный вызов добавляет и заменяет файлы; script — "
             "какой файл запускать; runtime — python (тот же Python, что у платформы: есть fastapi, uvicorn, "
             "httpx, websockets) или node. Если скрипт области ходит к сервису (board.service), сервис слушает "
             "127.0.0.1 на порту из переменной окружения PORT; сервису, который только шлёт данные по таймеру, "
@@ -199,9 +202,11 @@ _TOOLS: list[tuple[str, str, str, dict[str, Any], Callable[[Agent, dict[str, Any
             "{\"ok\", \"result\", \"error\"}. Имя — как в каталоге, через точки: onec__erp_tasks_current → "
             f"onec.erp_tasks_current. Доступно только чтение {', '.join(f'{prefix}*' for prefix in SERVICE_SOURCES)}, "
             f"не чаще {TOOL_CALLS_PER_MINUTE} вызовов в минуту на область; плитки сервис не меняет — живые цифры "
-            "показывай в области. Сервис работает, пока на этом компьютере запущена платформа, перезапускается "
-            "при падении и поднимается при следующем запуске Оркестратора. Повторный вызов перезапускает "
-            f"сервис с новыми файлами. Возвращает состояние, папку сервиса и хвост журнала. {_FRESH}"
+            "показывай в области. Сервис держит Оркестратор этого компьютера: перезапускает при падении и "
+            "поднимает при своём запуске. Если тебя запустили в Конструкторе, state будет waiting, пока "
+            f"Оркестратор его не поднимет (открыт — до {int(RECONCILE_S)} секунд); проверяй board.view — там "
+            "состояние, ошибка и хвост журнала. Повторный вызов перезапускает сервис с новыми файлами. "
+            f"Возвращает состояние и хвост журнала. {_FRESH}"
         ),
         {
             "type": "object",
@@ -229,13 +234,6 @@ _TOOLS: list[tuple[str, str, str, dict[str, Any], Callable[[Agent, dict[str, Any
         "create_draft",
     ),
 ]
-
-
-def _delete_area(agent: Agent) -> dict[str, Any]:
-    area = board.own_area(agent)
-    if area is not None:
-        supervisor.stop_area(area["id"])
-    return board.delete_area(agent)
 
 
 def discover() -> list[ImplementedTool]:
