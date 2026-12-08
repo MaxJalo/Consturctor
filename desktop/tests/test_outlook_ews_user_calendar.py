@@ -540,8 +540,9 @@ def test_hidden_calendar_folder_falls_back_to_availability(monkeypatch: pytest.M
 
 
 def test_office_sspi_target_names_the_domain_account() -> None:
-    assert _sspi_user_from_target("MicrosoftOffice15_Data:SSPI:contoso\\user") == "contoso\\user"
-    assert _sspi_user_from_target("MicrosoftOffice15_Data:live:cid=1") == ""
+    prefix = "MicrosoftOffice15_Data:SSPI:"
+    assert _sspi_user_from_target("MicrosoftOffice15_Data:SSPI:contoso\\user", prefix) == "contoso\\user"
+    assert _sspi_user_from_target("MicrosoftOffice15_Data:live:cid=1", prefix) == ""
 
 
 def _meeting_item(

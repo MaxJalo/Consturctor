@@ -2092,28 +2092,56 @@ def _set_dword(library: Any, handle: int, option: int, value: int) -> None:
     library.WinHttpSetOption(handle, option, ctypes.byref(packed), ctypes.sizeof(packed))
 
 
-_OFFICE_SSPI_PREFIX = "MicrosoftOffice15_Data:SSPI:"
+_OFFICE_SSPI_PREFIXES = (
+    "MicrosoftOffice15_Data:SSPI:",
+    "MicrosoftOffice16_Data:SSPI:",
+)
+# Обычная запись Windows («Диспетчер учётных данных») для сервера Exchange.
+_EXCHANGE_CREDENTIAL_TARGETS = (EWS_HOST, "autodiscover.turbo-don.ru")
 
 
-def _sspi_user_from_target(target: str) -> str:
-    if not target.startswith(_OFFICE_SSPI_PREFIX):
+def _sspi_user_from_target(target: str, prefix: str) -> str:
+    if not target.startswith(prefix):
         return ""
-    return target[len(_OFFICE_SSPI_PREFIX) :].strip()
+    return target[len(prefix) :].strip()
+
+
+def _pick_saved_identity(
+    credentials: list[tuple[str, str, str]],
+) -> tuple[str, str] | None:
+    """Выбрать вход из записей (target, user, secret): Office 2013, классический, обычный."""
+    for prefix in _OFFICE_SSPI_PREFIXES:
+        for target, _user, secret in credentials:
+            user = _sspi_user_from_target(target, prefix)
+            if user and secret:
+                return user, secret
+    wanted = {item.casefold() for item in _EXCHANGE_CREDENTIAL_TARGETS}
+    for target, user, secret in credentials:
+        if target.strip().casefold() in wanted and user.strip() and secret:
+            return user.strip(), secret
+    return None
 
 
 def _office_sspi_identity() -> tuple[str, str] | None:
-    """Учётная запись, которую Outlook сохранил для Exchange.
+    """Учётная запись для Exchange, которую уже сохранил Outlook или Windows.
 
     Компьютер в рабочей группе входит локальным пользователем, и билет этой
-    сессии Exchange не принимает. Outlook при этом уже хранит доменный вход.
+    сессии Exchange не принимает. Доменный вход при этом лежит в хранилище Windows.
     """
     try:
-        return _read_office_sspi_identity()
+        return _pick_saved_identity(_read_saved_credentials())
     except OSError:
         return None
 
 
-def _read_office_sspi_identity() -> tuple[str, str] | None:
+def _read_saved_credentials() -> list[tuple[str, str, str]]:
+    found: list[tuple[str, str, str]] = []
+    for pattern in (*(prefix + "*" for prefix in _OFFICE_SSPI_PREFIXES), *_EXCHANGE_CREDENTIAL_TARGETS):
+        found.extend(_enumerate_credentials(pattern))
+    return found
+
+
+def _enumerate_credentials(pattern: str) -> list[tuple[str, str, str]]:
     class _FileTime(ctypes.Structure):
         _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
 
@@ -2147,33 +2175,46 @@ def _read_office_sspi_identity() -> tuple[str, str] | None:
     free.restype = None
     count = wintypes.DWORD()
     items = ctypes.POINTER(ctypes.POINTER(_Credential))()
-    if not enumerate_credentials(_OFFICE_SSPI_PREFIX + "*", 0, ctypes.byref(count), ctypes.byref(items)):
-        return None
+    if not enumerate_credentials(pattern, 0, ctypes.byref(count), ctypes.byref(items)):
+        return []
+    found: list[tuple[str, str, str]] = []
     try:
         for index in range(int(count.value)):
             cred = items[index].contents
-            user = _sspi_user_from_target(cred.TargetName or "")
             size = int(cred.CredentialBlobSize)
-            if not user or size < 2 or cred.CredentialBlob is None:
+            if size < 2 or cred.CredentialBlob is None:
                 continue
             secret = ctypes.string_at(cred.CredentialBlob, size).decode("utf-16-le", errors="ignore").strip()
             if secret:
-                return user, secret
+                found.append((cred.TargetName or "", cred.UserName or "", secret))
     finally:
         free(items)
-    return None
+    return found
+
+
+# Фоновые запросы идут часто: отклонённый пароль не отправляем снова, иначе домен заблокирует учётную запись.
+_REJECTED_IDENTITY: tuple[str, str] | None = None
 
 
 def _winhttp_post(host: str, path: str, body: bytes) -> str:
+    global _REJECTED_IDENTITY
     status, payload = _exchange_once(host, path, body, None)
+    identity = None
     if status == 401:
         # Сессия Windows — локальная. Повторяем тем входом, под которым Outlook уже ходил в Exchange.
         identity = _office_sspi_identity()
-        if identity is not None:
+        if identity is not None and identity != _REJECTED_IDENTITY:
             status, payload = _exchange_once(host, path, body, identity)
+            _REJECTED_IDENTITY = identity if status == 401 else None
     if status == 401:
+        if identity is None:
+            raise OutlookEwsUserError(
+                "Exchange не принял вход Windows, а сохранённого входа Outlook на этом компьютере нет. "
+                "Откройте Outlook, войдите в почту с отметкой «Запомнить» и повторите."
+            )
         raise OutlookEwsUserError(
-            "Exchange не принял Windows-вход. На EWS нужна проверка подлинности Negotiate или NTLM."
+            f"Exchange не принял сохранённый вход {identity[0]}. "
+            "Откройте Outlook, введите пароль заново с отметкой «Запомнить» и повторите."
         )
     if status >= 400 and "<" not in payload[:200]:
         raise OutlookEwsUserError(f"Exchange ответил HTTP {status}")
