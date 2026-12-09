@@ -72,21 +72,54 @@ def _fio_key(value: str) -> str:
     return " ".join((value or "").split()).casefold()
 
 
-# Тот же локальный сотрудник, что в desktop/app/chat/test_user.py.
-# Срабатывает только при ORCH_DEV_AUTH=1 и не используется в продовом входе через 1С.
-_DEV_AUTH_FIO = "Анна Де Армас"
-_DEV_AUTH_PASSWORD = "anna"
-_DEV_AUTH_USER_ID = "A11ADEA24A5000000000000000000001"
-_DEV_AUTH_DEPARTMENT = "Тест"
-_DEV_AUTH_POSITION = "Администратор документооборота"
+# Локальные сотрудники. Срабатывают только при ORCH_DEV_AUTH=1.
+_DEV_ACCOUNTS = (
+    {
+        "fio": "Анна Де Армас",
+        "password": "anna",
+        "id": "A11ADEA24A5000000000000000000001",
+        "department": "Тест",
+        "position": "Администратор документооборота",
+    },
+    {
+        "fio": "Пётр Соколов",
+        "password": "petr",
+        "id": "A11ADEA24A5000000000000000000002",
+        "department": "Продажи",
+        "position": "Менеджер",
+    },
+    {
+        "fio": "Мария Лебедева",
+        "password": "maria",
+        "id": "A11ADEA24A5000000000000000000003",
+        "department": "Кадры",
+        "position": "Специалист по кадрам",
+    },
+)
 
 
-def _dev_user_out() -> UserOut:
+def _dev_account_by_fio(fio: str) -> dict[str, str] | None:
+    key = _fio_key(fio)
+    for account in _DEV_ACCOUNTS:
+        if _fio_key(account["fio"]) == key:
+            return account
+    return None
+
+
+def _dev_account_by_id(user_id: str) -> dict[str, str] | None:
+    for account in _DEV_ACCOUNTS:
+        if account["id"] == (user_id or "").strip():
+            return account
+    return None
+
+
+def _dev_user_out(account: dict[str, str] | None = None) -> UserOut:
+    chosen = account or _DEV_ACCOUNTS[0]
     return UserOut(
-        id=_DEV_AUTH_USER_ID,
-        fio=_DEV_AUTH_FIO,
-        department=_DEV_AUTH_DEPARTMENT,
-        position=_DEV_AUTH_POSITION,
+        id=chosen["id"],
+        fio=chosen["fio"],
+        department=chosen["department"],
+        position=chosen["position"],
         role="user",
         is_admin=False,
         can_change_department=False,
@@ -98,11 +131,12 @@ def try_dev_login(fio: str, password: str, client: str = DEFAULT_CLIENT) -> Logi
     """Вход без 1С. None — это не тестовый сотрудник, обычный вход продолжается."""
     if not settings.orch_dev_auth:
         return None
-    if _fio_key(fio) != _fio_key(_DEV_AUTH_FIO):
+    account = _dev_account_by_fio(fio)
+    if account is None:
         return None
-    if password != _DEV_AUTH_PASSWORD:
+    if password != account["password"]:
         raise AuthError("Неверный логин или пароль", status_code=401)
-    user = _dev_user_out()
+    user = _dev_user_out(account)
     session_id = new_session_id()
     client = normalize_client(client)
     replace_session(user.id, session_id, client)
@@ -119,25 +153,28 @@ def try_dev_login(fio: str, password: str, client: str = DEFAULT_CLIENT) -> Logi
 
 
 def _merge_dev_fio(items: list[str], search: str | None) -> list[str]:
-    if search and _fio_key(search) not in _fio_key(_DEV_AUTH_FIO):
-        return items
-    if any(_fio_key(item) == _fio_key(_DEV_AUTH_FIO) for item in items):
-        return items
-    return [_DEV_AUTH_FIO, *items]
+    extra = [
+        account["fio"]
+        for account in _DEV_ACCOUNTS
+        if not search or _fio_key(search) in _fio_key(account["fio"])
+    ]
+    present = {_fio_key(item) for item in items}
+    return [*[fio for fio in extra if _fio_key(fio) not in present], *items]
 
 
 def _merge_dev_directory(items: list[UserDirectoryItem], search: str | None) -> list[UserDirectoryItem]:
-    if search and _fio_key(search) not in _fio_key(_DEV_AUTH_FIO):
-        return items
-    if any(_fio_key(item.fio) == _fio_key(_DEV_AUTH_FIO) or item.id == _DEV_AUTH_USER_ID for item in items):
-        return items
-    stub = UserDirectoryItem(
-        id=_DEV_AUTH_USER_ID,
-        fio=_DEV_AUTH_FIO,
-        position=_DEV_AUTH_POSITION,
-        department=_DEV_AUTH_DEPARTMENT,
-    )
-    return [stub, *items]
+    present = {item.id for item in items}
+    extra = [
+        UserDirectoryItem(
+            id=account["id"],
+            fio=account["fio"],
+            position=account["position"],
+            department=account["department"],
+        )
+        for account in _DEV_ACCOUNTS
+        if account["id"] not in present and (not search or _fio_key(search) in _fio_key(account["fio"]))
+    ]
+    return [*extra, *items]
 
 
 def _erp_sql_bypass_enabled() -> bool:
@@ -731,8 +768,10 @@ def _cached_app_user(user_id: str, fio_hint: str | None) -> Any:
 
 
 async def get_current_user_profile(user_id: str, fio_hint: str | None = None) -> UserOut:
-    if settings.orch_dev_auth and (user_id or "").strip() == _DEV_AUTH_USER_ID:
-        return _dev_user_out()
+    if settings.orch_dev_auth:
+        account = _dev_account_by_id(user_id)
+        if account is not None:
+            return _dev_user_out(account)
     app_cached = await asyncio.to_thread(_cached_app_user, user_id, fio_hint)
     if app_cached is not None and (app_cached.fio or "").strip():
         # Desktop calls /auth/me on every open — do not reopen ODBC if login already synced Postgres.

@@ -18,6 +18,11 @@ def test_dev_auth_issues_token_for_stub(monkeypatch) -> None:
     assert result.user.id == "A11ADEA24A5000000000000000000001"
     assert result.user.position == "Администратор документооборота"
     assert result.user.is_admin is False
+    petr = auth_service.try_dev_login("Пётр Соколов", "petr", "orchestrator")
+    assert petr is not None
+    assert petr.user.id == "A11ADEA24A5000000000000000000002"
+    assert petr.user.department == "Продажи"
+    assert petr.user.position == "Менеджер"
 
 
 def test_dev_auth_rejects_wrong_password(monkeypatch) -> None:

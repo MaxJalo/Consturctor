@@ -10,6 +10,7 @@ from app.api.deps import get_current_user
 from app.clients.sed import SedClient, SedError
 from app.core.jwt import AuthContext, create_access_token
 from app.services.edo_url import session_web_url
+from app.services.sed_today import build_today, search_documents
 
 router = APIRouter(prefix="/sed", tags=["sed"])
 
@@ -54,6 +55,17 @@ def sed_session(user: AuthContext = Depends(get_current_user)) -> dict[str, str]
         client=user.client,
     )
     return {"access_token": token, "web_url": web}
+
+
+@router.get("/today")
+def sed_today(request: Request, _: AuthContext = Depends(get_current_user)) -> dict[str, Any]:
+    """Задачи, счётчики и уведомления СЭД текущего сотрудника. СЭД молчит — пустой ответ."""
+    return build_today(_client, _token(request))
+
+
+@router.get("/documents")
+def sed_documents(request: Request, _: AuthContext = Depends(get_current_user)) -> dict[str, Any]:
+    return search_documents(_client, _token(request), request.query_params.get("q") or "")
 
 
 @router.get("/status")
