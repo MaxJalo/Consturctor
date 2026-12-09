@@ -8,9 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.api.deps import get_current_user
 from app.clients.sed import SedClient, SedError
-from app.config import settings
 from app.core.jwt import AuthContext, create_access_token
-from app.services.edo_url import https_edo
+from app.services.edo_url import session_web_url
 
 router = APIRouter(prefix="/sed", tags=["sed"])
 
@@ -43,8 +42,8 @@ def _query(request: Request, names: tuple[str, ...]) -> dict[str, str]:
 @router.post("/session")
 def sed_session(user: AuthContext = Depends(get_current_user)) -> dict[str, str]:
     """Сразу выпускает токен сотрудника и отдаёт защищённый адрес интерфейса СЭД."""
-    web = https_edo() or (settings.sed_web_url or "").strip().rstrip("/")
-    if not web.startswith("https://"):
+    web = session_web_url()
+    if not web:
         raise HTTPException(status_code=503, detail="СЭД не настроена: задайте защищённый HTTPS_EDO")
     token = create_access_token(
         user_id=user.user_id,

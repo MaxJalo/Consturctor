@@ -190,6 +190,18 @@ class Settings(BaseSettings):
     asr_gpu_model: str = "openai/whisper-large-v3"
     asr_gpu_timeout_sec: float = 3600.0
 
+    # СЭД. Пустые адреса — вкладка Оркестратора отвечает «не настроена».
+    https_edo: str = ""
+    sed_base_url: str = ""
+    sed_web_url: str = ""
+    sed_forward_token: str = ""
+    sed_timeout_sec: float = 20.0
+    sed_organization_code: str = "ORG-01"
+    # Локальный HTTP интерфейса СЭД. В проде выключено: остаётся только HTTPS_EDO.
+    sed_allow_local_http: bool = False
+    # Локальный сотрудник без 1С. Выключено по умолчанию, в прод-сборку не включается.
+    orch_dev_auth: bool = False
+
 
 def _dotenv_value(path: Path, name: str) -> str:
     if not path.is_file():
