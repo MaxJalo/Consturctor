@@ -9,6 +9,7 @@ from app.schemas.auth import (
     DesktopHandoffResponse,
     LoginRequest,
     LoginResponse,
+    OrgMapResponse,
     UpdateDepartmentRequest,
     UserDirectoryResponse,
     UserFioListResponse,
@@ -50,6 +51,12 @@ async def user_directory(
     except auth_service.AuthError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     return UserDirectoryResponse(items=[apply_directory(item) for item in items])
+
+
+@router.get("/org-map", response_model=OrgMapResponse)
+async def org_map(_: AuthContext = Depends(get_current_user)) -> OrgMapResponse:
+    """Дерево подразделений для СЭД. Без базы 1С берётся справочник сотрудников."""
+    return await auth_service.org_map_for_sed()
 
 
 @router.get("/departments", response_model=DepartmentListResponse)

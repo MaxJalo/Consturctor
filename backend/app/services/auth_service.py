@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import httpx
+from sqlalchemy import select
 
 from app.clients.erp_sql import (
     ErpSqlError,
@@ -17,7 +18,9 @@ from app.clients.erp_sql import (
 )
 from app.config import settings
 from app.core.jwt import create_access_token
-from app.schemas.auth import LoginResponse, UserDirectoryItem, UserOut
+from app.db.session import SessionLocal
+from app.models.org import OrgMember, OrgUnit
+from app.schemas.auth import LoginResponse, OrgMapMember, OrgMapResponse, OrgMapUnit, UserDirectoryItem, UserOut
 from app.services import app_users
 from app.services.local_passwords import (
     is_managed_hash,
@@ -649,6 +652,61 @@ async def list_user_directory(search: str | None = None) -> list[UserDirectoryIt
     if settings.orch_dev_auth:
         items = _merge_dev_directory(items, search)
     return items
+
+
+def org_map_from_directory(items: list[UserDirectoryItem]) -> OrgMapResponse:
+    """СЭД ждёт units/members. Отдел без кода 1С становится узлом с этим названием."""
+    units: dict[str, OrgMapUnit] = {}
+    members: list[OrgMapMember] = []
+    for item in items:
+        department = " ".join((item.department or "").split()) or "Без отдела"
+        units.setdefault(department, OrgMapUnit(id=department, name=department))
+        members.append(
+            OrgMapMember(
+                user_id=(item.user_id or item.id or "").strip(),
+                fio=(item.full_name or item.fio or "").strip(),
+                position=(item.position or "").strip(),
+                unit_id=department,
+            )
+        )
+    return OrgMapResponse(units=list(units.values()), members=members)
+
+
+def _org_map_from_database() -> OrgMapResponse | None:
+    db = SessionLocal()
+    try:
+        units = list(db.scalars(select(OrgUnit)).all())
+        if not units:
+            return None
+        members = list(db.scalars(select(OrgMember)).all())
+    except Exception:
+        logger.warning("org-map database unavailable", exc_info=True)
+        return None
+    finally:
+        db.close()
+    return OrgMapResponse(
+        units=[
+            OrgMapUnit(id=unit.id, name=unit.name, parent_id=unit.parent_id or "", head_fio=unit.head_fio or "")
+            for unit in units
+            if (unit.id or "").strip() and (unit.name or "").strip()
+        ],
+        members=[
+            OrgMapMember(
+                user_id=member.user_id or "",
+                fio=member.fio or "",
+                position=member.position or "",
+                unit_id=member.unit_id or "",
+            )
+            for member in members
+        ],
+    )
+
+
+async def org_map_for_sed() -> OrgMapResponse:
+    stored = await asyncio.to_thread(_org_map_from_database)
+    if stored is not None and stored.units:
+        return stored
+    return org_map_from_directory(await list_user_directory(None))
 
 
 async def list_department_names() -> list[str]:

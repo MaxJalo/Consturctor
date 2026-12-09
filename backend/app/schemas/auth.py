@@ -83,5 +83,24 @@ class DepartmentListResponse(BaseModel):
     items: list[str]
 
 
+class OrgMapUnit(BaseModel):
+    id: str
+    name: str
+    parent_id: str = ""
+    head_fio: str = ""
+
+
+class OrgMapMember(BaseModel):
+    user_id: str = ""
+    fio: str = ""
+    position: str = ""
+    unit_id: str = ""
+
+
+class OrgMapResponse(BaseModel):
+    units: list[OrgMapUnit] = Field(default_factory=list)
+    members: list[OrgMapMember] = Field(default_factory=list)
+
+
 class UpdateDepartmentRequest(BaseModel):
     department: str = Field(..., min_length=1, max_length=512)
