@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { api } from '../../api/client'
 import { usePageSearchOptional } from '../../layout/pageSearchContext'
-import { SED_PROCESS_SECTIONS, type SedSectionId } from './sedSections'
+import { sedGroupLabel, type SedHostSection } from './sedSections'
 import './sedFrame.css'
 
 const SED_REFRESH_EVENT = 'orch-sed-refresh'
@@ -30,11 +30,13 @@ type Phase = 'loading' | 'ready' | 'error'
 export function SedFrame({
   path,
   onRoute,
+  onSections,
   followPageSearch = false,
   openDocumentId = ''
 }: {
   path: string
   onRoute?: (path: string) => void
+  onSections?: (sections: SedHostSection[]) => void
   followPageSearch?: boolean
   openDocumentId?: string
 }): React.JSX.Element {
@@ -45,11 +47,14 @@ export function SedFrame({
   const sentPath = useRef('')
   const readyRef = useRef(false)
   const onRouteRef = useRef(onRoute)
+  const onSectionsRef = useRef(onSections)
   onRouteRef.current = onRoute
+  onSectionsRef.current = onSections
   const pageSearch = usePageSearchOptional()
   const [phase, setPhase] = useState<Phase>('loading')
   const [detail, setDetail] = useState('Подключаем СЭД…')
   const [webUrl, setWebUrl] = useState('')
+  const [booted, setBooted] = useState(false)
 
   pathRef.current = path
 
@@ -74,11 +79,33 @@ export function SedFrame({
     let gone = false
     const onMessage = (event: MessageEvent): void => {
       if (originRef.current && event.origin !== originRef.current) return
-      const data = event.data as { type?: string; path?: string } | null
+      const data = event.data as {
+        type?: string
+        path?: string
+        sections?: SedHostSection[]
+        filename?: string
+        bytes?: Uint8Array
+      } | null
       if (!data?.type) return
+      if (data.type === 'sed:save-file' && data.filename && data.bytes) {
+        const bytes = data.bytes instanceof Uint8Array ? data.bytes : new Uint8Array(data.bytes)
+        let binary = ''
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+        }
+        void window.api.saveToDownloads({ filename: data.filename, base64: btoa(binary) })
+      }
+      if (data.type === 'sed:sections' && Array.isArray(data.sections)) {
+        onSectionsRef.current?.(
+          data.sections.filter((item) => item && item.path && item.label && item.group)
+        )
+      }
       if (data.type === 'sed:ready') {
         readyRef.current = true
         setPhase('ready')
+        // Init may have captured an older path. Force one navigate to the path the host wants now.
+        sentPath.current = ''
+        setBooted(true)
       }
       if (data.type === 'sed:route-changed' && data.path) {
         sentPath.current = data.path
@@ -151,10 +178,10 @@ export function SedFrame({
   }, [])
 
   useEffect(() => {
-    if (!readyRef.current) return
+    if (!booted) return
     if (sentPath.current === path) return
     post('navigate')
-  }, [path])
+  }, [path, booted])
 
   useEffect(() => {
     if (!openDocumentId || phase !== 'ready') return
@@ -187,31 +214,36 @@ export function SedFrame({
 }
 
 export function SedProcessSettings(): React.JSX.Element {
-  const [section, setSection] = useState<SedSectionId>('profile')
-  const current = SED_PROCESS_SECTIONS.find((item) => item.id === section) ?? SED_PROCESS_SECTIONS[0]
+  const fallback: SedHostSection[] = [
+    { path: '/profile', label: 'Заместительства и профиль', group: 'processes' }
+  ]
+  const [remote, setRemote] = useState<SedHostSection[] | null>(null)
+  const pages = (remote ?? fallback).filter((item) => item.group === 'processes')
+  const [path, setPath] = useState(fallback[0]?.path || '/profile')
+  const current = pages.find((item) => item.path === path) ?? pages[0]
   return (
     <div className="set-body set-body-visual sed-process-settings">
       <header className="set-head">
         <div>
           <h1 className="page-title">Процессы СЭД</h1>
-          <p className="set-sub">Заместительства и профиль, маршруты и права</p>
+          <p className="set-sub">{pages.map((item) => item.label).join(', ') || sedGroupLabel('processes')}</p>
         </div>
       </header>
       <div className="sed-process-switch" role="tablist" aria-label="Процессы СЭД">
-        {SED_PROCESS_SECTIONS.map((item) => (
+        {pages.map((item) => (
           <button
-            key={item.id}
+            key={item.path}
             type="button"
             role="tab"
-            aria-selected={section === item.id}
-            className={section === item.id ? 'is-active' : ''}
-            onClick={() => setSection(item.id)}
+            aria-selected={current?.path === item.path}
+            className={current?.path === item.path ? 'is-active' : ''}
+            onClick={() => setPath(item.path)}
           >
             {item.label}
           </button>
         ))}
       </div>
-      <SedFrame path={current.path} />
+      <SedFrame path={current?.path || '/profile'} onSections={setRemote} />
     </div>
   )
 }

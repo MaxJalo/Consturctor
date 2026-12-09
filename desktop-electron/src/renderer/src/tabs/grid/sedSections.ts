@@ -82,6 +82,19 @@ export const SED_SECTIONS: SedSection[] = [
   { id: 'requisites', label: 'Реквизиты', path: '/requisites', group: 'processes', icon: FileText }
 ]
 
+export type SedHostSection = { path: string; label: string; group: string }
+
+export const SED_GROUP_LABEL: Record<string, string> = {
+  work: 'Работа',
+  documents: 'Документы',
+  contours: 'Контуры',
+  processes: 'Процессы'
+}
+
+export function sedGroupLabel(group: string): string {
+  return SED_GROUP_LABEL[group] || group
+}
+
 export const SED_DOCK_GROUPS: { id: SedGroupId; label: string }[] = [
   { id: 'work', label: 'Работа' },
   { id: 'documents', label: 'Документы' },

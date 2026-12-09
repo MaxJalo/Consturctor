@@ -172,6 +172,7 @@ function installBrowserApi(): void {
       }
     },
     download: async () => ({ ok: false, error: 'Только в Electron' }),
+    saveToDownloads: async () => ({ ok: false, error: 'Только в Electron' }),
     createWorkflow: async () => ({ ok: false, status: 501, error: 'Только в Electron' }),
     stream: async () => ({ ok: false, status: 501, error: 'Только в Electron' }),
     onStreamEvent: noopUnsub,
