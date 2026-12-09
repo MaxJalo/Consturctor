@@ -26,6 +26,7 @@ import {
   Bot,
   Database,
   Plug,
+  Route,
   ShieldCheck,
   Palette,
   SlidersHorizontal,
@@ -37,6 +38,7 @@ import { KpiPinSettings } from './KpiPinSettings'
 import { KpiProtectionSettings } from './KpiProtectionSettings'
 import { MyAgentsSection } from './MyAgentsSection'
 import { OneCSessionProfileSection } from './OneCSessionProfileSection'
+import { SedProcessSettings } from '../tabs/grid/SedFrame'
 
 type SettingsSection =
   | 'general'
@@ -48,6 +50,7 @@ type SettingsSection =
   | 'diagnostics'
   | 'integrations'
   | 'onec_profile'
+  | 'sed_processes'
 
 type SendWhen = 'immediate' | '60m' | 'off'
 type Escalate = '30m' | 'none' | 'owner'
@@ -162,6 +165,7 @@ const TABS: { id: SettingsSection; label: string; icon: LucideIcon }[] = [
   { id: 'security', label: 'Безопасность', icon: ShieldCheck },
   { id: 'diagnostics', label: 'Диагностика', icon: Activity },
   { id: 'onec_profile', label: 'Профиль 1С', icon: Database },
+  { id: 'sed_processes', label: 'Процессы СЭД', icon: Route },
   { id: 'integrations', label: 'Интеграции', icon: Plug }
 ]
 
@@ -1055,6 +1059,8 @@ export function SettingsWorkplace({
           <OneCSessionProfileSection user={user} />
         </div>
       ) : null}
+
+      {section === 'sed_processes' ? <SedProcessSettings /> : null}
 
       {section === 'integrations' ? (
         <div className="set-body">

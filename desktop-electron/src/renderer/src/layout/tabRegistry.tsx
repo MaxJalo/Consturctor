@@ -7,6 +7,7 @@ import {
 } from '../workplace/specV04Components'
 import { CreateTaskHeaderButton } from './CreateTaskHeaderButton'
 import { DocflowRefreshButton } from './DocflowRefreshButton'
+import { SedRefreshButton } from '../tabs/grid/SedFrame'
 import { TasksRefreshButton } from './TasksRefreshButton'
 import { KpiExportReportButton } from './KpiExportReportButton'
 
@@ -18,6 +19,7 @@ export type WorkplaceTabKey =
   | 'projects'
   | 'mail'
   | 'docflow'
+  | 'sed'
   | 'meetings'
   | 'decisions'
   | 'kpi'
@@ -87,6 +89,11 @@ export const TAB_REGISTRY: Record<WorkplaceTabKey, TabRegistryEntry> = {
     title: PAGE_LABELS.docflow,
     subtitle: 'Корреспонденция, служебные записки, приказы, поручения и протоколы',
     headerActions: <DocflowRefreshButton />
+  },
+  sed: {
+    title: PAGE_LABELS.sed,
+    subtitle: 'Работа, документы и контуры',
+    headerActions: <SedRefreshButton />
   },
   meetings: {
     title: PAGE_LABELS.meetings,

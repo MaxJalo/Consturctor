@@ -68,6 +68,7 @@ export type UserPageKey =
   | 'projects'
   | 'mail'
   | 'docflow'
+  | 'sed'
   | 'meetings'
   | 'decisions'
   | 'salary'
@@ -104,6 +105,7 @@ export const PAGE_LABELS: Record<PageKey, string> = {
   projects: 'Turboproject',
   mail: 'Письма',
   docflow: 'Документооборот',
+  sed: 'СЭД',
   meetings: 'Совещания',
   decisions: 'Решения',
   knowledge: 'База знаний',
@@ -144,6 +146,7 @@ const USER_ITEMS: { key: PageKey; label: string }[] = [
   { key: 'tasks', label: PAGE_LABELS.tasks },
   { key: 'mail', label: PAGE_LABELS.mail },
   { key: 'docflow', label: PAGE_LABELS.docflow },
+  { key: 'sed', label: PAGE_LABELS.sed },
   { key: 'meetings', label: PAGE_LABELS.meetings },
   { key: 'decisions', label: PAGE_LABELS.decisions },
   { key: 'kpi', label: PAGE_LABELS.kpi },

@@ -1,0 +1,196 @@
+.orch-grid-docflow .orch-slot-main.orch-heavy-embed-slot:has(.sed-mail) {
+  min-height: calc(100vh - 132px);
+}
+
+.orch-grid.orch-grid-sed-page .orch-slot-main.orch-heavy-embed-slot {
+  grid-column: 1 / 9;
+  grid-row: 2 / 5;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sed-mail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: calc(100vh - 108px);
+  min-height: 0;
+}
+
+.sed-nav {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'groups create'
+    'pages pages';
+  gap: 8px 12px;
+  align-items: center;
+  flex: 0 0 auto;
+  min-width: 0;
+  width: 100%;
+}
+
+.sed-nav-groups,
+.sed-nav-pages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sed-nav-groups {
+  grid-area: groups;
+}
+
+.sed-nav-pages {
+  grid-area: pages;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.sed-nav-groups button,
+.sed-nav-pages button,
+.sed-nav-create {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 32px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sed-nav-groups button {
+  border: 0;
+  background: transparent;
+  color: #305077;
+  font-weight: 600;
+}
+
+.sed-nav-groups button.is-active {
+  background: #fff;
+  color: #0d3b73;
+  box-shadow: 0 1px 3px rgba(13, 59, 115, 0.12);
+}
+
+.sed-nav-groups {
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(13, 59, 115, 0.06);
+}
+
+.sed-nav-pages button {
+  border: 1px solid rgba(13, 59, 115, 0.16);
+  background: #f5f9ff;
+  color: #305077;
+  font-weight: 600;
+}
+
+.sed-nav-pages button.is-active {
+  border-color: #1565c0;
+  background: #e7f1ff;
+  color: #0d3b73;
+}
+
+.sed-nav-create {
+  grid-area: create;
+  border: 0;
+  background: #1c2430;
+  color: #fff;
+  font-weight: 600;
+}
+
+.sed-mail .sed-host,
+.sed-mail .sed-host iframe {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+}
+
+.sed-mail .sed-host {
+  flex: 1 1 auto;
+}
+
+.sed-host {
+  overflow: hidden;
+  background: #fff;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+
+.sed-host iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 640px;
+  border: 0;
+  background: #fff;
+}
+
+.sed-host-status {
+  position: absolute;
+  z-index: 1;
+  margin: 0;
+  padding: 28px 32px;
+  color: #334155;
+}
+
+.child-dock-nav > div {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.child-dock--light .child-dock-group {
+  margin: 12px 8px 2px;
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(20, 21, 31, 0.45);
+}
+
+.child-dock:not(.child-dock--labeled) .child-dock-group {
+  display: none;
+}
+
+.sed-process-settings .sed-host,
+.sed-process-settings .sed-host iframe {
+  width: 100%;
+  height: calc(100vh - 230px);
+  min-height: 360px;
+  border: 0;
+}
+
+.sed-process-settings .sed-host {
+  border: 1px solid rgba(21, 40, 70, 0.12);
+  border-radius: 12px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.sed-process-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sed-process-switch button {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(21, 40, 70, 0.16);
+  background: #fff;
+  color: #1c2430;
+  cursor: pointer;
+}
+
+.sed-process-switch button.is-active {
+  background: #1565c0;
+  border-color: #1565c0;
+  color: #fff;
+}

@@ -40,6 +40,7 @@ import { ProcessesGridTab } from './tabs/grid/ProcessesGridTab'
 import { TasksGridTab } from './tabs/grid/TasksGridTab'
 import { MailGridTab } from './tabs/grid/MailGridTab'
 import { DocflowGridTab } from './tabs/grid/DocflowGridTab'
+import { SedJournalTab } from './tabs/grid/SedJournalTab'
 import { CreateOneCTaskPage } from './tabs/grid/CreateOneCTaskPage'
 import { CreatePlatformTaskPage } from './tabs/grid/CreatePlatformTaskPage'
 import { MeetingsGridTab } from './tabs/grid/MeetingsGridTab'
@@ -108,6 +109,7 @@ const WORKPLACE_TAB_KEYS: WorkplaceTabKey[] = [
   'tasks',
   'mail',
   'docflow',
+  'sed',
   'meetings',
   'decisions',
   'kpi',
@@ -1009,6 +1011,8 @@ function AppShell(): React.JSX.Element {
         )
       case 'docflow':
         return <DocflowGridTab user={activeUser} />
+      case 'sed':
+        return <SedJournalTab />
       case 'task_create':
         return <CreateOneCTaskPage user={activeUser} />
       case 'platform_task_create':
@@ -1234,6 +1238,7 @@ function AppShell(): React.JSX.Element {
                               : shellKey === 'knowledge'
                                 ? 'orch-grid-knowledge'
                               : shellKey === 'docflow' ||
+                                  shellKey === 'sed' ||
                                   shellKey === 'task_create' ||
                                   shellKey === 'platform_task_create'
                                 ? 'orch-grid-docflow'

@@ -46,6 +46,7 @@ const PAGE_ICONS: Record<PageKey, LucideIcon> = {
   projects: FolderKanban,
   mail: Mail,
   docflow: Files,
+  sed: Files,
   meetings: CalendarClock,
   decisions: ClipboardCheck,
   kpi: BarChart3,

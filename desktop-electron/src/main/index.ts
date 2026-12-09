@@ -8,6 +8,26 @@ app.setPath('userData', join(app.getPath('appData'), DESKTOP_APP_NAME))
 if (process.platform === 'win32') {
   app.setAppUserModelId('com.orchestrator.desktop')
 }
+
+function isLocalSedUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    const host = parsed.hostname.toLowerCase()
+    const local = host === '127.0.0.1' || host === 'localhost' || host === 'ok6'
+    return parsed.protocol === 'https:' && local && (parsed.port === '8443' || parsed.port === '8444')
+  } catch {
+    return false
+  }
+}
+
+app.on('certificate-error', (event, _webContents, url, _error, _certificate, callback) => {
+  if (!isLocalSedUrl(url)) {
+    callback(false)
+    return
+  }
+  event.preventDefault()
+  callback(true)
+})
 import { readFileSync, existsSync, mkdirSync, writeFileSync, statSync, copyFileSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { NotificationGuard, showToast, type ToastPayload } from './notifications'

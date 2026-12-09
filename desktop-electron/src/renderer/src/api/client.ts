@@ -2973,6 +2973,10 @@ export class ApiClient {
     }
   }
 
+  async sedSession(): Promise<{ access_token: string; web_url: string }> {
+    return this.request('POST', '/api/v1/sed/session', { body: {}, timeoutMs: 20_000 })
+  }
+
   async listSupportTickets(shelf: 'queue' | 'mine' | 'all' = 'all'): Promise<SupportTicketItem[]> {
     const data = await this.request<{ items?: unknown[] }>('GET', `/api/v1/chat/support/${shelf}`, {
       timeoutMs: 20_000
