@@ -1,12 +1,21 @@
-import { useCallback } from 'react'
+import { useCallback, useState } from 'react'
 import { OrchSlotMain } from '../../layout/GridSlots'
 import { SedFrame } from './SedFrame'
-import { useSedDock } from './SedDock'
-import { SED_DOCK_GROUPS, SED_DOCK_SECTIONS, sedDockIdForPath, sedSection } from './sedSections'
+import { SedDockProvider, useSedDock } from './SedDock'
+import { SED_DOCK_GROUPS, SED_DOCK_SECTIONS, sedDockIdForPath, sedSection, type SedSectionId } from './sedSections'
 import './mailGrid.css'
 import './sedFrame.css'
 
 export function SedJournalTab(): React.JSX.Element {
+  const [section, setSection] = useState<SedSectionId>('home')
+  return (
+    <SedDockProvider section={section} setSection={setSection}>
+      <SedJournalBody />
+    </SedDockProvider>
+  )
+}
+
+function SedJournalBody(): React.JSX.Element {
   const dock = useSedDock()
   const current = sedSection(dock.section)
   const group = SED_DOCK_GROUPS.some((item) => item.id === current.group) ? current.group : 'work'

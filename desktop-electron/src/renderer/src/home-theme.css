@@ -460,6 +460,10 @@ button.spec-v04-tile {
 .login-toast.is-leaving {
   animation: login-toast-out 0.35s ease forwards;
 }
+.app-error-toast.login-toast {
+  top: auto;
+  bottom: 24px;
+}
 .login-toast p {
   margin: 0;
   flex: 1;

@@ -1191,7 +1191,7 @@ function AppShell(): React.JSX.Element {
   )
 
   return (
-    <ErrorToastProvider>
+    <ErrorToastProvider quiet={shellKey === 'sed'}>
     <ExtensionsProvider user={activeUser}>
       <GridDataRefreshProvider userId={activeUser.id}>
         <WorkplacePeriodProvider>

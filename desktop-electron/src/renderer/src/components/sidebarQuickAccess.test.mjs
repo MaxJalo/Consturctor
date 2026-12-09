@@ -29,7 +29,7 @@ function withStorage(run) {
 }
 
 test('defaults to today, docflow, knowledge, extensions and settings', () => {
-  assert.deepEqual(DEFAULT_QUICK_ACCESS, ['today', 'docflow', 'knowledge', 'onec_chatbot', 'extensions', 'settings'])
+  assert.deepEqual(DEFAULT_QUICK_ACCESS, ['today', 'docflow', 'sed', 'knowledge', 'onec_chatbot', 'extensions', 'settings'])
   assert.deepEqual(normalizeQuickAccess(undefined, KEYS), ['today', 'docflow', 'extensions', 'settings'])
 })
 
@@ -65,7 +65,7 @@ test('choice and collapsed state persist per user', () => {
 test('new default tab is added once to an older saved choice', () => {
   withStorage((data) => {
     data.set(quickAccessStorageKey('u4'), '["today","docflow"]')
-    assert.deepEqual(loadQuickAccess('u4'), ['today', 'docflow', 'onec_chatbot'])
+    assert.deepEqual(loadQuickAccess('u4'), ['today', 'docflow', 'onec_chatbot', 'sed'])
     saveQuickAccess('u4', ['today'])
     assert.deepEqual(loadQuickAccess('u4'), ['today'])
   })

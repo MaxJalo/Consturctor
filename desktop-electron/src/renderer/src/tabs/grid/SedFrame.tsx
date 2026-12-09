@@ -6,7 +6,6 @@ import { SED_PROCESS_SECTIONS, type SedSectionId } from './sedSections'
 import './sedFrame.css'
 
 const SED_REFRESH_EVENT = 'orch-sed-refresh'
-const SED_WEB_FALLBACK = 'http://127.0.0.1:8010'
 
 export function requestSedRefresh(): void {
   window.dispatchEvent(new Event(SED_REFRESH_EVENT))
@@ -48,7 +47,7 @@ export function SedFrame({
   const pageSearch = usePageSearchOptional()
   const [phase, setPhase] = useState<Phase>('loading')
   const [detail, setDetail] = useState('Подключаем СЭД…')
-  const [webUrl, setWebUrl] = useState(`${SED_WEB_FALLBACK}/?host=orchestrator&embed=2&layout=3`)
+  const [webUrl, setWebUrl] = useState('')
 
   pathRef.current = path
 
@@ -102,7 +101,12 @@ export function SedFrame({
       if (attempts >= 4) window.clearInterval(retry)
     }, 1200)
     const openSed = (rawUrl: string, token: string): void => {
-      const url = (rawUrl || SED_WEB_FALLBACK).replace(/\/home$/, '').replace(/\/+$/, '')
+      const url = rawUrl.replace(/\/home$/, '').replace(/\/+$/, '')
+      if (!url) {
+        setPhase('error')
+        setDetail('Не удалось подключить СЭД.')
+        return
+      }
       let allowed = false
       try {
         const parsed = new URL(url)
@@ -122,7 +126,7 @@ export function SedFrame({
       }
       tokenRef.current = token
       originRef.current = new URL(url).origin
-      setWebUrl(`${url}/?host=orchestrator&embed=2&layout=3`)
+      setWebUrl(`${url}/?host=orchestrator&embed=2&client=embed`)
       if (!token) setDetail('Войдите в СЭД в этом окне.')
     }
     void api
@@ -133,7 +137,8 @@ export function SedFrame({
       })
       .catch(() => {
         if (gone) return
-        openSed(SED_WEB_FALLBACK, '')
+        setPhase('error')
+        setDetail('Не удалось подключить СЭД.')
       })
     return () => {
       gone = true
@@ -163,9 +168,8 @@ export function SedFrame({
 
   return (
     <div className="sed-host">
-      {phase === 'error' ? <p className="sed-host-status">{detail}</p> : null}
-      {phase === 'loading' && !webUrl ? <p className="sed-host-status">{detail}</p> : null}
-      {webUrl ? (
+      {!webUrl || phase === 'error' ? <p className="sed-host-status">{detail}</p> : null}
+      {webUrl && phase !== 'error' ? (
         <iframe ref={frameRef} title="СЭД" src={webUrl} onLoad={() => post('init')} />
       ) : null}
     </div>
