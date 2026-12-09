@@ -1666,8 +1666,21 @@ async function createWindow(): Promise<void> {
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    const target = details.url || ''
+    // Печать и скачивание из вкладки СЭД открывают blob/data. Внешний браузер их не примет.
+    if (target.startsWith('blob:') || target.startsWith('data:')) {
+      return { action: 'allow' }
+    }
+    if (/^https?:/i.test(target)) shell.openExternal(target)
     return { action: 'deny' }
+  })
+  mainWindow.webContents.session.on('will-download', (_event, item) => {
+    const name = item.getFilename() || 'document'
+    const savePath = join(app.getPath('downloads'), name)
+    item.setSavePath(savePath)
+    item.once('done', (_doneEvent, state) => {
+      if (state === 'completed') void shell.showItemInFolder(savePath)
+    })
   })
 
   const rendererFile = join(__dirname, '../renderer/index.html')

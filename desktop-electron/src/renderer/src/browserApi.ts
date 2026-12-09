@@ -1,4 +1,7 @@
+import appPackage from '../../../package.json'
+
 const BACKEND = String(import.meta.env.VITE_BACKEND_URL || 'http://192.168.1.157:7812').replace(/\/+$/, '')
+const APP_VERSION = String(appPackage.version || '')
 
 function errorText(data: unknown, fallback: string): string {
   if (!data || typeof data !== 'object') return fallback
@@ -197,7 +200,7 @@ function installBrowserApi(): void {
     onChatEvent: noopUnsub,
     getUpdateStatus: async () => ({
       state: 'idle' as const,
-      currentVersion: '',
+      currentVersion: APP_VERSION,
       availableVersion: '',
       percent: 0,
       error: '',
@@ -206,7 +209,7 @@ function installBrowserApi(): void {
     }),
     checkUpdate: async () => ({
       state: 'idle' as const,
-      currentVersion: '',
+      currentVersion: APP_VERSION,
       availableVersion: '',
       percent: 0,
       error: 'Проверка недоступна в dev',
