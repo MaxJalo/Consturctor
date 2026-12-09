@@ -7,8 +7,6 @@ import { FioSuggest } from '../components/FioSuggest'
 import logoUrl from '../assets/logo.png'
 import cloudsUrl from '../assets/login-clouds.jpg'
 
-const TEST_USER_FIO = 'Анна Де Армас'
-
 function loginErrorMessage(err: unknown): string {
   const raw = err instanceof ApiError ? err.message.trim() : ''
   if (!raw) return 'Ошибка входа'
@@ -16,25 +14,6 @@ function loginErrorMessage(err: unknown): string {
     return 'Не удалось войти: нет связи с 1С или сервером. Проверьте сеть и попробуйте снова.'
   }
   return raw
-}
-
-function testLoginResult(): LoginResult {
-  return {
-    accessToken: '',
-    user: {
-      id: 'A11ADEA24A5000000000000000000001',
-      fio: TEST_USER_FIO,
-      department: 'Тест',
-      position: 'Тестовый пользователь',
-      role: 'user',
-      isAdmin: false,
-      nameMail: '',
-      avatarUrl: null,
-      canChangeDepartment: true,
-      activityStatus: 'online',
-      isSupport: false
-    }
-  }
 }
 
 interface LoginPageProps {
@@ -104,12 +83,7 @@ export function LoginPage({ onLoggedIn, banner }: LoginPageProps): React.JSX.Ele
     }
     setBusy(true)
     try {
-      let result: LoginResult
-      if (fio.trim().toLowerCase() === TEST_USER_FIO.toLowerCase()) {
-        result = testLoginResult()
-      } else {
-        result = await api.login(fio.trim(), password)
-      }
+      const result = await api.login(fio.trim(), password)
       setRememberPreference(remember)
       onLoggedIn(result, remember, password, fio.trim())
     } catch (err) {
