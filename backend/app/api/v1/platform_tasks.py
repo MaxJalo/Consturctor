@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.clients.erp_sql import ErpSqlError, list_current_staff
 from app.core.jwt import AuthContext
-from app.db.session import SessionLocal, get_db
+from app.db.session import SessionLocal, get_db, optional_db_unavailable
 from app.models.user import AppUser
 from app.services import org_structure, platform_tasks
 
@@ -102,6 +102,8 @@ def read_assignees(
 
 @router.get("")
 def read_tasks(auth: AuthContext = Depends(get_current_user), db: Session = Depends(get_db)) -> dict[str, Any]:
+    if optional_db_unavailable():
+        return {"items": []}
     return {"items": platform_tasks.list_tasks(db, user_id=auth.user_id)}
 
 

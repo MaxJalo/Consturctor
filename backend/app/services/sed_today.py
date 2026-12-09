@@ -121,6 +121,37 @@ def build_today(client: SedClient, token: str) -> dict[str, Any]:
     }
 
 
+def _search_scope(client: SedClient, token: str) -> tuple[str, set[str]]:
+    """Кто ищет и какие карточки у него в задачах. Пустой user_id — фильтр не включаем."""
+    try:
+        profile = client.request("GET", "/v1/profile", token) or {}
+    except SedError:
+        return "", set()
+    user = profile.get("user") if isinstance(profile, dict) else None
+    user_id = str(user.get("user_id") or "") if isinstance(user, dict) else ""
+    if not user_id:
+        return "", set()
+    document_ids: set[str] = set()
+    for tab in ("to_me", "on_control"):
+        try:
+            page = client.request("GET", "/v1/tasks", token, params={"tab": tab, "limit": "50"}) or {}
+        except SedError:
+            continue
+        for item in page.get("items") or []:
+            if isinstance(item, dict) and item.get("document_id"):
+                document_ids.add(str(item["document_id"]))
+    return user_id, document_ids
+
+
+def _search_hit(doc: dict[str, Any]) -> dict[str, str]:
+    return {
+        "id": str(doc.get("id")),
+        "title": str(doc.get("title") or "Документ"),
+        "reg_number": str(doc.get("reg_number") or ""),
+        "status": str(doc.get("status") or ""),
+    }
+
+
 def search_documents(client: SedClient, token: str, query: str) -> dict[str, Any]:
     text = (query or "").strip()
     if len(text) < 2:
@@ -129,16 +160,14 @@ def search_documents(client: SedClient, token: str, query: str) -> dict[str, Any
         data = client.request("GET", "/v1/documents", token, params={"q": text, "limit": "8"}) or {}
     except SedError as exc:
         return {"ok": False, "detail": exc.message, "items": []}
+    user_id, task_documents = _search_scope(client, token)
     items: list[dict[str, str]] = []
     for doc in data.get("items") or []:
         if not isinstance(doc, dict) or not doc.get("id"):
             continue
-        items.append(
-            {
-                "id": str(doc.get("id")),
-                "title": str(doc.get("title") or "Документ"),
-                "reg_number": str(doc.get("reg_number") or ""),
-                "status": str(doc.get("status") or ""),
-            }
-        )
+        if user_id:
+            party = {str(doc.get("author_user_id") or ""), str(doc.get("addressee_user_id") or "")}
+            if user_id not in party and str(doc.get("id")) not in task_documents:
+                continue
+        items.append(_search_hit(doc))
     return {"ok": True, "detail": "", "items": items}

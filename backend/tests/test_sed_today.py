@@ -61,6 +61,30 @@ def test_today_empty(monkeypatch) -> None:
     assert body["notifications"] == []
 
 
+def test_search_keeps_only_the_callers_documents(monkeypatch) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["authorization"] == "Bearer user-a"
+        if request.url.path.endswith("/profile"):
+            return httpx.Response(200, json={"user": {"user_id": "petr"}})
+        if "on_control" in str(request.url):
+            return httpx.Response(200, json={"items": [{"id": "t-control", "document_id": "doc-control"}]})
+        if request.url.path.endswith("/tasks"):
+            return httpx.Response(200, json={"items": [{"id": "t-me", "document_id": "doc-me"}]})
+        return httpx.Response(
+            200,
+            json={
+                "items": [
+                    {"id": "doc-me", "title": "Мой договор", "author_user_id": "anna", "addressee_user_id": "petr"},
+                    {"id": "doc-control", "title": "На контроле", "author_user_id": "anna", "addressee_user_id": "maria"},
+                    {"id": "doc-other", "title": "Чужая записка", "author_user_id": "anna", "addressee_user_id": "maria"},
+                ]
+            },
+        )
+
+    body = search_documents(_client(handler, monkeypatch), "user-a", "договор")
+    assert [item["id"] for item in body["items"]] == ["doc-me", "doc-control"]
+
+
 def test_search_empty_query_does_not_call_sed(monkeypatch) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         raise AssertionError("СЭД не должна вызываться")
