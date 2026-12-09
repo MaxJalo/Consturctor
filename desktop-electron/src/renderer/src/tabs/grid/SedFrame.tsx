@@ -6,9 +6,14 @@ import { sedGroupLabel, type SedHostSection } from './sedSections'
 import './sedFrame.css'
 
 const SED_REFRESH_EVENT = 'orch-sed-refresh'
+const SED_GUIDE_EVENT = 'orch-sed-guide'
 
 export function requestSedRefresh(): void {
   window.dispatchEvent(new Event(SED_REFRESH_EVENT))
+}
+
+export function requestSedGuide(): void {
+  window.dispatchEvent(new Event(SED_GUIDE_EVENT))
 }
 
 export function SedRefreshButton(): React.JSX.Element {
@@ -116,8 +121,15 @@ export function SedFrame({
       const frame = frameRef.current
       if (frame?.src) frame.src = frame.src
     }
+    const onGuide = (): void => {
+      const frame = frameRef.current?.contentWindow
+      const origin = originRef.current
+      if (!frame || !origin) return
+      frame.postMessage({ type: 'sed:guide' }, origin)
+    }
     window.addEventListener('message', onMessage)
     window.addEventListener(SED_REFRESH_EVENT, onRefresh)
+    window.addEventListener(SED_GUIDE_EVENT, onGuide)
     let attempts = 0
     const retry = window.setInterval(() => {
       if (readyRef.current) {
@@ -174,6 +186,7 @@ export function SedFrame({
       window.clearInterval(retry)
       window.removeEventListener('message', onMessage)
       window.removeEventListener(SED_REFRESH_EVENT, onRefresh)
+      window.removeEventListener(SED_GUIDE_EVENT, onGuide)
     }
   }, [])
 

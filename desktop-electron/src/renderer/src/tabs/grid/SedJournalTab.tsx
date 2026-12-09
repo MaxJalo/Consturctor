@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { OrchSlotMain } from '../../layout/GridSlots'
-import { SedFrame } from './SedFrame'
+import { requestSedGuide, SedFrame } from './SedFrame'
 import { SedDockProvider, useSedDock } from './SedDock'
 import {
   SED_DOCK_GROUPS,
@@ -75,9 +75,14 @@ function SedJournalBody({ openDocumentId }: { openDocumentId: string }): React.J
               </button>
             ))}
           </div>
-          <button type="button" className="sed-nav-create" onClick={() => setPath('/create')}>
-            Создать
-          </button>
+          <div className="sed-nav-tools">
+            <button type="button" className="sed-host-btn" onClick={requestSedGuide}>
+              Проводник
+            </button>
+            <button type="button" className="sed-nav-create" onClick={() => setPath('/create')}>
+              Создать
+            </button>
+          </div>
           <div className="sed-nav-pages" role="tablist" aria-label="Страницы раздела">
             {pages.map((section) => (
               <button
