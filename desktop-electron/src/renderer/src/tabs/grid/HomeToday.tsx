@@ -320,20 +320,21 @@ export function HomeToday({
   useReportError(mailError)
   useReportError(tasksError)
   const sed = useSedLive()
+  const sedLoading = !sed.loaded
   const sedTiles: SpecSummaryTile[] = [
     {
       id: 'sed-me',
       label: 'СЭД мне',
       value: sed.ok ? String(sed.summary.total_to_me) : '—',
       hint: sed.summary.overdue_count ? `просрочено ${sed.summary.overdue_count}` : 'задачи вам',
-      loading: false
+      loading: sedLoading
     },
     {
       id: 'sed-control',
       label: 'СЭД на контроле',
       value: sed.ok ? String(sed.summary.on_control) : '—',
       hint: 'веду я',
-      loading: false
+      loading: sedLoading
     }
   ]
   const sedRows: TodayRow[] = sed.tasks
@@ -351,6 +352,7 @@ export function HomeToday({
     }))
   const shownTiles = [...sedTiles, ...tiles]
   const shownTasks = [...sedRows, ...tasks]
+  const taskListPending = sedRows.length === 0 && (tasksLoading || sedLoading)
   const plan = useTodayPlanTimeline(periodDay, { userId: user.id || '', fio: user.fio || '' })
   const now = new Date()
   const nowHour = now.getHours() + now.getMinutes() / 60
@@ -369,9 +371,10 @@ export function HomeToday({
   const inboxMail = useMemo(() => mailRows.filter((row) => row.direction !== 'sent'), [mailRows])
   const sentMail = useMemo(() => mailRows.filter((row) => row.direction === 'sent'), [mailRows])
   const unread = mailRows.filter((row) => row.unread && row.direction !== 'sent').length
+  const workCount = tasks.length + sedRows.length
   const lede = next
-    ? `Дальше в ${fmtHour(next.startHour)} — ${next.title}. В работе ${plural(tasks.length, 'задача', 'задачи', 'задач')} и ${plural(unread, 'непрочитанное письмо', 'непрочитанных письма', 'непрочитанных писем')}.`
-    : `На этот день ${plural(agenda.length, 'событие', 'события', 'событий')} в плане. В работе ${plural(tasks.length, 'задача', 'задачи', 'задач')} и ${plural(unread, 'непрочитанное письмо', 'непрочитанных письма', 'непрочитанных писем')}.`
+    ? `Дальше в ${fmtHour(next.startHour)} — ${next.title}. В работе ${plural(workCount, 'задача', 'задачи', 'задач')} и ${plural(unread, 'непрочитанное письмо', 'непрочитанных письма', 'непрочитанных писем')}.`
+    : `На этот день ${plural(agenda.length, 'событие', 'события', 'событий')} в плане. В работе ${plural(workCount, 'задача', 'задачи', 'задач')} и ${plural(unread, 'непрочитанное письмо', 'непрочитанных письма', 'непрочитанных писем')}.`
 
   const focusIds = activeTileIds.filter((id) => id !== 'all')
   const focusEvents = focusIds.includes('ev')
@@ -396,7 +399,7 @@ export function HomeToday({
             <button
               key={tile.id}
               type="button"
-              className={`ht-metric ${active ? 'is-on' : ''} ${!tile.loading && tile.value === '—' ? 'is-empty' : ''}`}
+              className={`ht-metric ${active ? 'is-on' : ''} ${!tile.loading && tile.value === '—' ? 'is-empty' : ''} ${tile.id === 'sed-me' && sed.ok && sed.summary.overdue_count > 0 ? 'is-overdue' : ''}`}
               title={tile.tooltip || tile.label}
               aria-busy={tile.loading || undefined}
               onClick={() => {
@@ -505,9 +508,9 @@ export function HomeToday({
             <section className="ht-card">
               <div className="ht-card-h">
                 <h2>Задачи на сегодня</h2>
-                <span className="ht-quiet">{tasksLoading ? '…' : shownTasks.length}</span>
+                <span className="ht-quiet">{taskListPending ? '…' : shownTasks.length}</span>
               </div>
-              {!tasksLoading && !shownTasks.length ? <p className="ht-note">Нет задач на этот день</p> : null}
+              {!taskListPending && !shownTasks.length ? <p className="ht-note">Нет задач на этот день</p> : null}
               <div className="ht-rows">
                 {shownTasks.slice(0, 8).map((task) => (
                   <button
@@ -523,7 +526,11 @@ export function HomeToday({
                       <span className="ht-title">{task.title}</span>
                       <span className="ht-preview">
                         {task.source || 'Задача'}
-                        {task.deadline && task.deadline !== '—' ? ` · ${task.deadline}` : ''}
+                        {task.deadline && task.deadline !== '—' ? (
+                          <span className={task.tone === 'overdue' ? 'ht-due is-overdue' : task.tone === 'soon' ? 'ht-due is-soon' : 'ht-due'}>
+                            {` · ${task.deadline}`}
+                          </span>
+                        ) : null}
                       </span>
                     </span>
                     <span className="ht-task-side">

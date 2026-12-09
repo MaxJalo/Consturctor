@@ -566,7 +566,7 @@ export function Sidebar({
           </span>
           {!collapsed && <span className="nav-label">{item.label}</span>}
           {badge > 0 ? (
-            <em className="nav-badge" aria-label={`Новых: ${badge}`}>
+            <em className={item.key === 'sed' && sedLive.summary.overdue_count > 0 ? 'nav-badge is-overdue' : 'nav-badge'} aria-label={`Новых: ${badge}`}>
               {badgeText}
             </em>
           ) : null}
@@ -611,7 +611,11 @@ export function Sidebar({
             <NavIcon page={item.key} />
           </span>
           <span className="nav-quick-label">{label}</span>
-          {badge > 0 ? <em className="nav-badge">{badge > 99 ? '99+' : badge}</em> : null}
+          {badge > 0 ? (
+            <em className={item.key === 'sed' && sedLive.summary.overdue_count > 0 ? 'nav-badge is-overdue' : 'nav-badge'}>
+              {badge > 99 ? '99+' : badge}
+            </em>
+          ) : null}
         </button>
         {locked ? (
           <span className="nav-quick-lock" title="Закреплено в «Расширениях» — открепите там">

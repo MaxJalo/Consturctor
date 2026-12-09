@@ -30,6 +30,12 @@ TASKS = {
     ],
 }
 
+# Плитки «Сегодня» берут числа из сводки, а не из длины списка задач.
+SUMMARIES = {
+    EMPLOYEE: {"total_to_me": 3, "overdue_count": 2, "on_control": 1},
+    ADMIN: {"total_to_me": 1, "overdue_count": 0, "on_control": 3},
+}
+
 
 class _Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
@@ -59,7 +65,7 @@ class _Handler(BaseHTTPRequestHandler):
                 {
                     "ok": True,
                     "detail": "",
-                    "summary": {"total_to_me": len(tasks), "overdue_count": 0, "on_control": 0},
+                    "summary": SUMMARIES.get(token, {"total_to_me": 0, "overdue_count": 0, "on_control": 0}),
                     "tasks": tasks,
                     "notifications": [],
                 },

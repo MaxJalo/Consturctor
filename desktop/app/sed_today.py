@@ -28,6 +28,14 @@ def open_sed_today(base_url: str, token: str) -> dict:
     return payload
 
 
+def today_tile_numbers(today: dict) -> tuple[int, int]:
+    """Числа плиток «СЭД мне» и «СЭД на контроле» на экране «Сегодня»."""
+    summary = today.get("summary") if isinstance(today, dict) else None
+    if not isinstance(summary, dict):
+        return 0, 0
+    return int(summary.get("total_to_me") or 0), int(summary.get("on_control") or 0)
+
+
 def document_to_open(today: dict, task_id: str) -> str:
     for task in today.get("tasks") or []:
         if str(task.get("id") or "") == task_id:

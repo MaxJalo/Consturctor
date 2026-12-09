@@ -127,6 +127,10 @@ h3,
   background: #fff;
   color: #6d6d6d;
 }
+.nav-badge.is-overdue {
+  background: #fdf1ef;
+  color: #c2413b;
+}
 
 .sidebar-divider {
   border-color: #e6e6e6;
@@ -726,6 +730,7 @@ button.spec-v04-tile {
 .ht-metric-overdue { color: #e53935; }
 .ht-metric-soon { color: #f57c00; }
 .ht-metric-hint { display: block; margin-top: 1px; font-size: 11px; color: #8d8d8d; }
+.ht-metric.is-overdue .ht-metric-hint { color: #c2413b; }
 .ht-metric-pair { cursor: pointer; }
 button.ht-metric-hit {
   position: relative;
@@ -1255,6 +1260,8 @@ button.ht-metric-hit:hover {
 .ht-task-side { display: flex; align-items: center; gap: 8px; }
 .ht-task.is-overdue { box-shadow: inset 3px 0 0 #c62828; }
 .ht-task.is-soon { box-shadow: inset 3px 0 0 #b7791f; }
+.ht-due.is-overdue { color: #c2413b; }
+.ht-due.is-soon { color: #b7791f; }
 .ht-ack {
   height: 28px;
   padding: 0 10px;

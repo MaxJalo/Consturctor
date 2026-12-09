@@ -9,15 +9,19 @@ const EMPTY: SedTodayPayload = {
   notifications: []
 }
 
-const SedLiveContext = createContext<SedTodayPayload>(EMPTY)
+export type SedLiveValue = SedTodayPayload & { loaded: boolean }
+
+const INITIAL: SedLiveValue = { ...EMPTY, loaded: false }
+
+const SedLiveContext = createContext<SedLiveValue>(INITIAL)
 
 export function SedLiveProvider({ children }: { children: ReactNode }): React.JSX.Element {
-  const [payload, setPayload] = useState<SedTodayPayload>(EMPTY)
+  const [payload, setPayload] = useState<SedLiveValue>(INITIAL)
   useEffect(() => {
     let alive = true
     const load = (): void => {
       void api.sedToday().then((next) => {
-        if (alive) setPayload(next)
+        if (alive) setPayload({ ...next, loaded: true })
       })
     }
     load()
@@ -30,6 +34,6 @@ export function SedLiveProvider({ children }: { children: ReactNode }): React.JS
   return <SedLiveContext.Provider value={payload}>{children}</SedLiveContext.Provider>
 }
 
-export function useSedLive(): SedTodayPayload {
+export function useSedLive(): SedLiveValue {
   return useContext(SedLiveContext)
 }
