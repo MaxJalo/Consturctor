@@ -82,7 +82,8 @@ _DEV_ACCOUNTS = (
         "position": "Администратор документооборота",
     },
     {
-        "fio": "Пётр Соколов",
+        "fio": "Соколов Пётр",
+        "also": "Пётр Соколов",
         "password": "petr",
         "id": "A11ADEA24A5000000000000000000002",
         "department": "Продажи",
@@ -101,7 +102,8 @@ _DEV_ACCOUNTS = (
 def _dev_account_by_fio(fio: str) -> dict[str, str] | None:
     key = _fio_key(fio)
     for account in _DEV_ACCOUNTS:
-        if _fio_key(account["fio"]) == key:
+        names = [account["fio"], account.get("also", "")]
+        if any(name and _fio_key(name) == key for name in names):
             return account
     return None
 
