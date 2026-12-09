@@ -1252,6 +1252,21 @@ button.ht-metric-hit:hover {
 .ht-mail { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 10px; align-items: start; }
 .ht-event { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px; }
 .ht-task { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+.ht-task-side { display: flex; align-items: center; gap: 8px; }
+.ht-task.is-overdue { box-shadow: inset 3px 0 0 #c62828; }
+.ht-task.is-soon { box-shadow: inset 3px 0 0 #b7791f; }
+.ht-ack {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(21, 40, 70, 0.28);
+  border-radius: 8px;
+  background: #fff;
+  color: #1c2430;
+  font-size: 13px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.ht-ack:focus-visible { outline: 1px solid #1565c0; outline-offset: 2px; }
 .ht-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .ht-title {
   font-weight: 600;

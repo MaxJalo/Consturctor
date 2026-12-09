@@ -1504,6 +1504,63 @@ export function suggestionsFromRoleMatch(roleMatch: RoleMatchResult): AgentSugge
 
 export type UnauthorizedHandler = (message: string, status: number) => void
 
+export type SedDeadlineTone = 'overdue' | 'soon' | 'normal'
+
+export type SedTodayTask = {
+  id: string
+  document_id: string
+  title: string
+  kind: string
+  state: string
+  tab: string
+  plan_due_at: string
+  tone: SedDeadlineTone
+  can_accept: boolean
+}
+
+export type SedTodayNote = {
+  id: string
+  title: string
+  body: string
+  document_id: string
+  unread: boolean
+}
+
+export type SedTodaySummary = {
+  new_count: number
+  overdue_count: number
+  total_to_me: number
+  pending_confirm: number
+  on_control: number
+  from_me: number
+}
+
+export type SedTodayPayload = {
+  ok: boolean
+  detail: string
+  summary: SedTodaySummary
+  tasks: SedTodayTask[]
+  notifications: SedTodayNote[]
+}
+
+export type SedSearchHit = {
+  id: string
+  title: string
+  reg_number?: string
+  status?: string
+}
+
+export function emptySedSummary(): SedTodaySummary {
+  return {
+    new_count: 0,
+    overdue_count: 0,
+    total_to_me: 0,
+    pending_confirm: 0,
+    on_control: 0,
+    from_me: 0
+  }
+}
+
 const FIO_SUGGEST_CACHE_MS = 120_000
 const fioSuggestCache = new Map<string, { at: number; items: string[] }>()
 
@@ -2975,6 +3032,29 @@ export class ApiClient {
 
   async sedSession(): Promise<{ access_token: string; web_url: string }> {
     return this.request('POST', '/api/v1/sed/session', { body: {}, timeoutMs: 20_000 })
+  }
+
+  async sedToday(): Promise<SedTodayPayload> {
+    try {
+      return await this.request('GET', '/api/v1/sed/today', { timeoutMs: 20_000 })
+    } catch {
+      return { ok: false, detail: 'СЭД не отвечает', summary: emptySedSummary(), tasks: [], notifications: [] }
+    }
+  }
+
+  async sedSearch(query: string): Promise<SedSearchHit[]> {
+    const data = await this.request<{ items?: SedSearchHit[] }>('GET', '/api/v1/sed/documents', {
+      params: { q: query },
+      timeoutMs: 20_000
+    })
+    return data.items ?? []
+  }
+
+  async sedAccept(taskId: string): Promise<void> {
+    await this.request('POST', `/api/v1/sed/tasks/${encodeURIComponent(taskId)}/accept`, {
+      body: {},
+      timeoutMs: 20_000
+    })
   }
 
   async listSupportTickets(shelf: 'queue' | 'mine' | 'all' = 'all'): Promise<SupportTicketItem[]> {

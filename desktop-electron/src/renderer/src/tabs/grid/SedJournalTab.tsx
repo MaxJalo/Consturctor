@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { OrchSlotMain } from '../../layout/GridSlots'
 import { SedFrame } from './SedFrame'
 import { SedDockProvider, useSedDock } from './SedDock'
@@ -6,16 +6,25 @@ import { SED_DOCK_GROUPS, SED_DOCK_SECTIONS, sedDockIdForPath, sedSection, type 
 import './mailGrid.css'
 import './sedFrame.css'
 
-export function SedJournalTab(): React.JSX.Element {
-  const [section, setSection] = useState<SedSectionId>('home')
+export function SedJournalTab({
+  openDocumentId = '',
+  initialSection = 'home'
+}: {
+  openDocumentId?: string
+  initialSection?: SedSectionId
+}): React.JSX.Element {
+  const [section, setSection] = useState<SedSectionId>(initialSection)
+  useEffect(() => {
+    if (initialSection) setSection(initialSection)
+  }, [initialSection])
   return (
     <SedDockProvider section={section} setSection={setSection}>
-      <SedJournalBody />
+      <SedJournalBody openDocumentId={openDocumentId} />
     </SedDockProvider>
   )
 }
 
-function SedJournalBody(): React.JSX.Element {
+function SedJournalBody({ openDocumentId }: { openDocumentId: string }): React.JSX.Element {
   const dock = useSedDock()
   const current = sedSection(dock.section)
   const group = SED_DOCK_GROUPS.some((item) => item.id === current.group) ? current.group : 'work'
@@ -66,7 +75,13 @@ function SedJournalBody(): React.JSX.Element {
             ))}
           </div>
         </div>
-        <SedFrame key="sed-embed-wide" path={current.path} onRoute={onRoute} followPageSearch />
+        <SedFrame
+          key="sed-embed-wide"
+          path={current.path}
+          onRoute={onRoute}
+          followPageSearch
+          openDocumentId={openDocumentId}
+        />
       </div>
     </OrchSlotMain>
   )

@@ -16,6 +16,7 @@ import {
 import { AppUpdatePanel } from './AppUpdatePanel'
 import { GlobalSearchSuggest } from './GlobalSearchSuggest'
 import { api } from '../api/client'
+import { useSedLive } from '../sed/sedLive'
 import type { ChatThread } from '../api/types'
 import { personInitials, shortFio, threadPreview, useChatPeers } from './useChatPeers'
 import iconSearch from '../assets/search.png'
@@ -226,7 +227,9 @@ export function Sidebar({
   const quickToggleRef = useRef<HTMLButtonElement | null>(null)
   const { peers: peoplePeers, avatars: peerAvatars, markRead } = useChatPeers(refreshAt, currentUserId, !hidePeers)
   const { newOneCTaskKeys } = useSpecV04SourcesContext()
-  const navBadges: Partial<Record<PageKey, number>> = { tasks: newOneCTaskKeys.size }
+  const sedLive = useSedLive()
+  const sedBadge = sedLive.summary.overdue_count || sedLive.summary.total_to_me
+  const navBadges: Partial<Record<PageKey, number>> = { tasks: newOneCTaskKeys.size, sed: sedBadge }
   const items = useMemo((): SidebarNavItem[] => {
     const pinnedKeys = new Set(pinnedExtensionNav.map((item) => item.key))
     const core = USER_ITEMS.filter((item) => item.key !== 'extensions' && !pinnedKeys.has(item.key))

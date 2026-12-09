@@ -15,7 +15,7 @@ export function SedRefreshButton(): React.JSX.Element {
   return (
     <button
       type="button"
-      className="spec-btn-outline spec-header-action-compact docflow-refresh-btn"
+      className="sed-host-btn spec-header-action-compact docflow-refresh-btn"
       title="Обновить страницу СЭД"
       onClick={requestSedRefresh}
     >
@@ -30,11 +30,13 @@ type Phase = 'loading' | 'ready' | 'error'
 export function SedFrame({
   path,
   onRoute,
-  followPageSearch = false
+  followPageSearch = false,
+  openDocumentId = ''
 }: {
   path: string
   onRoute?: (path: string) => void
   followPageSearch?: boolean
+  openDocumentId?: string
 }): React.JSX.Element {
   const frameRef = useRef<HTMLIFrameElement>(null)
   const tokenRef = useRef('')
@@ -153,6 +155,14 @@ export function SedFrame({
     if (sentPath.current === path) return
     post('navigate')
   }, [path])
+
+  useEffect(() => {
+    if (!openDocumentId || phase !== 'ready') return
+    const frame = frameRef.current?.contentWindow
+    const origin = originRef.current
+    if (!frame || !origin) return
+    frame.postMessage({ type: 'sed:open-document', documentId: openDocumentId }, origin)
+  }, [openDocumentId, phase])
 
   useEffect(() => {
     if (!followPageSearch || !pageSearch) return
