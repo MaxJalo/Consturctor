@@ -2253,14 +2253,13 @@ input {
   flex: 1;
 }
 .notify-card-title {
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 20px;
-  min-height: 40px;
-  max-height: 40px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  min-height: 0;
   color: var(--main-text);
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 1;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -2271,12 +2270,12 @@ input {
   color: #7b8883;
 }
 .notify-card-body {
-  margin-top: 4px;
+  margin-top: 2px;
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 16px;
   color: var(--content-muted);
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 1;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }

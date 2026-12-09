@@ -6,12 +6,21 @@ export function useErrorToast(): (message: string) => void {
   return useContext(ErrorToastContext)
 }
 
+/** Сырой сбой сети не показываем тостом. */
+function toastText(message: string): string {
+  return message
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line && !/failed to fetch/i.test(line) && !/operationalerror/i.test(line))
+    .join('\n')
+}
+
 /** Показать текст ошибки тем же блоком, если он ещё не на экране. */
 export function useReportError(message: string | undefined | null): void {
   const report = useErrorToast()
   const shown = useRef('')
   useEffect(() => {
-    const text = (message || '').trim()
+    const text = toastText(message || '')
     if (!text) {
       shown.current = ''
       return

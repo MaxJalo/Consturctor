@@ -131,6 +131,17 @@ h3,
   background: #fdf1ef;
   color: #c2413b;
 }
+.sidebar-update-meta {
+  color: #5c6570;
+}
+.sidebar-update-check {
+  color: #1c2430;
+  border-color: rgba(16, 20, 26, 0.18);
+  font-weight: 400;
+}
+.sidebar-update-check:hover:not(:disabled) {
+  background: #f3f3f3;
+}
 
 .sidebar-divider {
   border-color: #e6e6e6;
