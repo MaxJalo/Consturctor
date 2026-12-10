@@ -22,6 +22,7 @@ from app.api.v1 import (
     regulations,
     salary,
     screen_watch,
+    sed,
     today_news,
     tools,
     triggers,
@@ -34,6 +35,7 @@ from app.modules.chat.api import router as chat_router
 api_router = APIRouter()
 api_router.include_router(health.router)
 api_router.include_router(auth.router, prefix="/api/v1")
+api_router.include_router(sed.router, prefix="/api/v1")
 api_router.include_router(admin.router, prefix="/api/v1")
 api_router.include_router(admin_finance.router, prefix="/api/v1")
 api_router.include_router(llm.router, prefix="/api/v1")

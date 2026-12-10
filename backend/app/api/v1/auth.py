@@ -9,12 +9,14 @@ from app.schemas.auth import (
     DesktopHandoffResponse,
     LoginRequest,
     LoginResponse,
+    OrgMapResponse,
     UpdateDepartmentRequest,
     UserDirectoryResponse,
     UserFioListResponse,
     UserOut,
 )
 from app.services import app_users, auth_service
+from app.services.sed_principal import apply_directory, apply_user
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -48,7 +50,13 @@ async def user_directory(
         items = await auth_service.list_user_directory(search)
     except auth_service.AuthError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
-    return UserDirectoryResponse(items=items)
+    return UserDirectoryResponse(items=[apply_directory(item) for item in items])
+
+
+@router.get("/org-map", response_model=OrgMapResponse)
+async def org_map(_: AuthContext = Depends(get_current_user)) -> OrgMapResponse:
+    """Дерево подразделений для СЭД. Без базы 1С берётся справочник сотрудников."""
+    return await auth_service.org_map_for_sed()
 
 
 @router.get("/departments", response_model=DepartmentListResponse)
@@ -111,7 +119,7 @@ async def redeem_desktop_handoff(body: DesktopHandoffRedeemRequest) -> LoginResp
 @router.get("/me", response_model=UserOut)
 async def me(auth: AuthContext = Depends(get_current_user)) -> UserOut:
     try:
-        return await auth_service.get_current_user_profile(auth.user_id, auth.fio)
+        return apply_user(await auth_service.get_current_user_profile(auth.user_id, auth.fio))
     except auth_service.AuthError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 

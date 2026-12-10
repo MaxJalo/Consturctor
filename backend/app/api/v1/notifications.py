@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.config import settings
 from app.core.jwt import AuthContext, validate_token
-from app.db.session import SessionLocal, get_db
+from app.db.session import SessionLocal, get_db, optional_db_unavailable
 from app.schemas.notification import (
     DirectoryUserList,
     NotificationCreate,
@@ -69,6 +69,8 @@ def read_inbox(
     auth: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> NotificationInbox:
+    if optional_db_unavailable():
+        return NotificationInbox(items=[], unread_count=0)
     items = list_inbox(db, user_id=auth.user_id)
     return NotificationInbox(items=items, unread_count=sum(1 for item in items if item.unread))
 
@@ -79,6 +81,8 @@ def read_unread_count(
     db: Session = Depends(get_db),
 ) -> dict[str, int]:
     mark_online(auth.user_id, auth.session_id, client=auth.client)
+    if optional_db_unavailable():
+        return {"count": 0}
     return {"count": unread_count(db, user_id=auth.user_id)}
 
 

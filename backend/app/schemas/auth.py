@@ -25,6 +25,17 @@ class UserOut(BaseModel):
     department_change_available_at: datetime | None = None
     activity_status: str = "online"
     is_support: bool = False
+    # Поля, которые СЭД читает из /api/v1/auth/me. Заполняет apply_user.
+    user_id: str = ""
+    full_name: str = ""
+    organization_code: str = ""
+    department_code: str = ""
+    department_name: str = ""
+    department_parent_code: str = ""
+    manager_id: str = ""
+    top_manager_id: str = ""
+    roles: list[str] = Field(default_factory=list)
+    has_power_of_attorney: bool = False
 
 
 class LoginResponse(BaseModel):
@@ -51,6 +62,17 @@ class UserDirectoryItem(BaseModel):
     fio: str
     position: str = ""
     department: str = ""
+    # Те же поля профиля, что СЭД ждёт в /api/v1/auth/directory. Заполняет apply_directory.
+    user_id: str = ""
+    full_name: str = ""
+    organization_code: str = ""
+    department_code: str = ""
+    department_name: str = ""
+    department_parent_code: str = ""
+    manager_id: str = ""
+    top_manager_id: str = ""
+    roles: list[str] = Field(default_factory=list)
+    has_power_of_attorney: bool = False
 
 
 class UserDirectoryResponse(BaseModel):
@@ -59,6 +81,25 @@ class UserDirectoryResponse(BaseModel):
 
 class DepartmentListResponse(BaseModel):
     items: list[str]
+
+
+class OrgMapUnit(BaseModel):
+    id: str
+    name: str
+    parent_id: str = ""
+    head_fio: str = ""
+
+
+class OrgMapMember(BaseModel):
+    user_id: str = ""
+    fio: str = ""
+    position: str = ""
+    unit_id: str = ""
+
+
+class OrgMapResponse(BaseModel):
+    units: list[OrgMapUnit] = Field(default_factory=list)
+    members: list[OrgMapMember] = Field(default_factory=list)
 
 
 class UpdateDepartmentRequest(BaseModel):

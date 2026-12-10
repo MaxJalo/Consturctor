@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.jwt import AuthContext
-from app.db.session import get_db
+from app.db.session import get_db, optional_db_unavailable
 from app.modules.chat.bus.producer import enqueue_command
 from app.modules.chat.domain.files import resolve_stored, save_staging
 from app.modules.chat.models import ChatAttachment
@@ -44,6 +44,8 @@ def threads(
     auth: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
+    if optional_db_unavailable():
+        return {"items": []}
     return {"items": list_threads(db, auth.user_id, search)}
 
 

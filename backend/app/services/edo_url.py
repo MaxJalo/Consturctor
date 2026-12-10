@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from app.config import settings
 from app.tools.onec.docflow_task_kinds import web_client_task_url
@@ -19,6 +19,32 @@ def https_edo() -> str:
     if not raw.lower().startswith("https://"):
         return ""
     return raw.split("#", 1)[0].rstrip("/")
+
+
+def _local_sed_http(raw: str) -> bool:
+    try:
+        parsed = urlparse(raw)
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "http" or host not in {"127.0.0.1", "localhost"}:
+        return False
+    return parsed.port in {8000, 8010}
+
+
+def session_web_url() -> str:
+    """Адрес интерфейса СЭД для вкладки Оркестратора.
+
+    Боевой адрес берётся только из HTTPS_EDO. HTTP на 127.0.0.1 или localhost
+    (порты 8000 и 8010) отдаётся, когда включён SED_ALLOW_LOCAL_HTTP.
+    """
+    secure = https_edo()
+    if secure:
+        return secure
+    if not settings.sed_allow_local_http:
+        return ""
+    raw = (settings.sed_web_url or "").strip().rstrip("/")
+    return raw if _local_sed_http(raw) else ""
 
 
 def _ref(ref_key: str) -> str:

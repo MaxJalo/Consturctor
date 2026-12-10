@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import httpx
+from sqlalchemy import select
 
 from app.clients.erp_sql import (
     ErpSqlError,
@@ -17,7 +18,9 @@ from app.clients.erp_sql import (
 )
 from app.config import settings
 from app.core.jwt import create_access_token
-from app.schemas.auth import LoginResponse, UserDirectoryItem, UserOut
+from app.db.session import SessionLocal
+from app.models.org import OrgMember, OrgUnit
+from app.schemas.auth import LoginResponse, OrgMapMember, OrgMapResponse, OrgMapUnit, UserDirectoryItem, UserOut
 from app.services import app_users
 from app.services.local_passwords import (
     is_managed_hash,
@@ -67,6 +70,113 @@ def _apply_position_override(fio: str, position: str) -> str:
 
 def _fio_key(value: str) -> str:
     return " ".join((value or "").split()).casefold()
+
+
+# Локальные сотрудники. Срабатывают только при ORCH_DEV_AUTH=1.
+_DEV_ACCOUNTS = (
+    {
+        "fio": "Анна Де Армас",
+        "password": "anna",
+        "id": "A11ADEA24A5000000000000000000001",
+        "department": "Тест",
+        "position": "Администратор документооборота",
+    },
+    {
+        "fio": "Соколов Пётр",
+        "also": "Пётр Соколов",
+        "password": "petr",
+        "id": "A11ADEA24A5000000000000000000002",
+        "department": "Продажи",
+        "position": "Менеджер",
+    },
+    {
+        "fio": "Мария Лебедева",
+        "password": "maria",
+        "id": "A11ADEA24A5000000000000000000003",
+        "department": "Кадры",
+        "position": "Специалист по кадрам",
+    },
+)
+
+
+def _dev_account_by_fio(fio: str) -> dict[str, str] | None:
+    key = _fio_key(fio)
+    for account in _DEV_ACCOUNTS:
+        names = [account["fio"], account.get("also", "")]
+        if any(name and _fio_key(name) == key for name in names):
+            return account
+    return None
+
+
+def _dev_account_by_id(user_id: str) -> dict[str, str] | None:
+    for account in _DEV_ACCOUNTS:
+        if account["id"] == (user_id or "").strip():
+            return account
+    return None
+
+
+def _dev_user_out(account: dict[str, str] | None = None) -> UserOut:
+    chosen = account or _DEV_ACCOUNTS[0]
+    return UserOut(
+        id=chosen["id"],
+        fio=chosen["fio"],
+        department=chosen["department"],
+        position=chosen["position"],
+        role="user",
+        is_admin=False,
+        can_change_department=False,
+        activity_status="online",
+    )
+
+
+def try_dev_login(fio: str, password: str, client: str = DEFAULT_CLIENT) -> LoginResponse | None:
+    """Вход без 1С. None — это не тестовый сотрудник, обычный вход продолжается."""
+    if not settings.orch_dev_auth:
+        return None
+    account = _dev_account_by_fio(fio)
+    if account is None:
+        return None
+    if password != account["password"]:
+        raise AuthError("Неверный логин или пароль", status_code=401)
+    user = _dev_user_out(account)
+    session_id = new_session_id()
+    client = normalize_client(client)
+    replace_session(user.id, session_id, client)
+    token = create_access_token(
+        user_id=user.id,
+        fio=user.fio,
+        department=user.department,
+        position=user.position,
+        session_id=session_id,
+        client=client,
+    )
+    _trace(f"Auth login dev-stub id={user.id} fio={user.fio} client={client}")
+    return LoginResponse(access_token=token, user=user)
+
+
+def _merge_dev_fio(items: list[str], search: str | None) -> list[str]:
+    extra = [
+        account["fio"]
+        for account in _DEV_ACCOUNTS
+        if not search or _fio_key(search) in _fio_key(account["fio"])
+    ]
+    present = {_fio_key(item) for item in items}
+    return [*[fio for fio in extra if _fio_key(fio) not in present], *items]
+
+
+def _merge_dev_directory(items: list[UserDirectoryItem], search: str | None) -> list[UserDirectoryItem]:
+    present = {item.id for item in items}
+    extra = [
+        UserDirectoryItem(
+            id=account["id"],
+            fio=account["fio"],
+            position=account["position"],
+            department=account["department"],
+        )
+        for account in _DEV_ACCOUNTS
+        if account["id"] not in present and (not search or _fio_key(search) in _fio_key(account["fio"]))
+    ]
+    return [*extra, *items]
 
 
 def _erp_sql_bypass_enabled() -> bool:
@@ -525,6 +635,9 @@ async def login(fio: str, password: str, client: str = DEFAULT_CLIENT) -> LoginR
     client = normalize_client(client)
 
     _trace(f"Auth login start fio={fio} client={client}")
+    dev_login = try_dev_login(fio, password, client)
+    if dev_login is not None:
+        return dev_login
     if _erp_sql_bypass_enabled() and settings.erp_login.strip() and settings.erp_password:
         return await _in_auth_pool(_login_via_bypass, fio, password, client)
 
@@ -543,7 +656,7 @@ async def list_user_fios(
         return list(cached[1])
 
     if _erp_sql_bypass_enabled():
-        items: list[str] = []
+        items = []
         seen: set[str] = set()
         for fio, _password, _user_id in _bypass_account_rows():
             key = _fio_key(fio)
@@ -553,9 +666,10 @@ async def list_user_fios(
                 continue
             seen.add(key)
             items.append(fio)
-        _fio_list_cache[cache_key] = (now, items)
-        return items
-    items = await _in_auth_pool(_local_directory_fios, search, limit)
+    else:
+        items = await _in_auth_pool(_local_directory_fios, search, limit)
+    if settings.orch_dev_auth:
+        items = _merge_dev_fio(items, search)
     _fio_list_cache[cache_key] = (now, items)
     return items
 
@@ -572,8 +686,66 @@ async def list_user_directory(search: str | None = None) -> list[UserDirectoryIt
                 continue
             seen.add(key)
             items.append(UserDirectoryItem(id=user_id or "local", fio=fio))
-        return items
-    return await asyncio.to_thread(_directory_items_from_app_users, search)
+    else:
+        items = await asyncio.to_thread(_directory_items_from_app_users, search)
+    if settings.orch_dev_auth:
+        items = _merge_dev_directory(items, search)
+    return items
+
+
+def org_map_from_directory(items: list[UserDirectoryItem]) -> OrgMapResponse:
+    """СЭД ждёт units/members. Отдел без кода 1С становится узлом с этим названием."""
+    units: dict[str, OrgMapUnit] = {}
+    members: list[OrgMapMember] = []
+    for item in items:
+        department = " ".join((item.department or "").split()) or "Без отдела"
+        units.setdefault(department, OrgMapUnit(id=department, name=department))
+        members.append(
+            OrgMapMember(
+                user_id=(item.user_id or item.id or "").strip(),
+                fio=(item.full_name or item.fio or "").strip(),
+                position=(item.position or "").strip(),
+                unit_id=department,
+            )
+        )
+    return OrgMapResponse(units=list(units.values()), members=members)
+
+
+def _org_map_from_database() -> OrgMapResponse | None:
+    db = SessionLocal()
+    try:
+        units = list(db.scalars(select(OrgUnit)).all())
+        if not units:
+            return None
+        members = list(db.scalars(select(OrgMember)).all())
+    except Exception:
+        logger.warning("org-map database unavailable", exc_info=True)
+        return None
+    finally:
+        db.close()
+    return OrgMapResponse(
+        units=[
+            OrgMapUnit(id=unit.id, name=unit.name, parent_id=unit.parent_id or "", head_fio=unit.head_fio or "")
+            for unit in units
+            if (unit.id or "").strip() and (unit.name or "").strip()
+        ],
+        members=[
+            OrgMapMember(
+                user_id=member.user_id or "",
+                fio=member.fio or "",
+                position=member.position or "",
+                unit_id=member.unit_id or "",
+            )
+            for member in members
+        ],
+    )
+
+
+async def org_map_for_sed() -> OrgMapResponse:
+    stored = await asyncio.to_thread(_org_map_from_database)
+    if stored is not None and stored.units:
+        return stored
+    return org_map_from_directory(await list_user_directory(None))
 
 
 async def list_department_names() -> list[str]:
@@ -598,6 +770,10 @@ def _cached_app_user(user_id: str, fio_hint: str | None) -> Any:
 
 
 async def get_current_user_profile(user_id: str, fio_hint: str | None = None) -> UserOut:
+    if settings.orch_dev_auth:
+        account = _dev_account_by_id(user_id)
+        if account is not None:
+            return _dev_user_out(account)
     app_cached = await asyncio.to_thread(_cached_app_user, user_id, fio_hint)
     if app_cached is not None and (app_cached.fio or "").strip():
         # Desktop calls /auth/me on every open — do not reopen ODBC if login already synced Postgres.

@@ -822,6 +822,25 @@ def _ensure_external_order_columns(conn) -> None:
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
 
 
+_optional_db_down: bool | None = None
+
+
+def optional_db_unavailable() -> bool:
+    """Локальный стенд без Postgres Конструктора. Один отказ запоминается, чтобы не ждать таймаут на каждом запросе."""
+    global _optional_db_down
+    if not settings.app_db_optional:
+        return False
+    if _optional_db_down is not None:
+        return _optional_db_down
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        _optional_db_down = False
+    except SQLAlchemyError:
+        _optional_db_down = True
+    return _optional_db_down
+
+
 def get_db() -> Generator[Session, None, None]:
     db = SessionLocal()
     try:
