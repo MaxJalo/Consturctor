@@ -1,4 +1,7 @@
+import appPackage from '../../../package.json'
+
 const BACKEND = String(import.meta.env.VITE_BACKEND_URL || 'http://192.168.1.157:7812').replace(/\/+$/, '')
+const APP_VERSION = String(appPackage.version || '')
 
 function errorText(data: unknown, fallback: string): string {
   if (!data || typeof data !== 'object') return fallback
@@ -169,6 +172,7 @@ function installBrowserApi(): void {
       }
     },
     download: async () => ({ ok: false, error: 'Только в Electron' }),
+    saveToDownloads: async () => ({ ok: false, error: 'Только в Electron' }),
     createWorkflow: async () => ({ ok: false, status: 501, error: 'Только в Electron' }),
     stream: async () => ({ ok: false, status: 501, error: 'Только в Electron' }),
     onStreamEvent: noopUnsub,
@@ -197,7 +201,7 @@ function installBrowserApi(): void {
     onChatEvent: noopUnsub,
     getUpdateStatus: async () => ({
       state: 'idle' as const,
-      currentVersion: '',
+      currentVersion: APP_VERSION,
       availableVersion: '',
       percent: 0,
       error: '',
@@ -206,7 +210,7 @@ function installBrowserApi(): void {
     }),
     checkUpdate: async () => ({
       state: 'idle' as const,
-      currentVersion: '',
+      currentVersion: APP_VERSION,
       availableVersion: '',
       percent: 0,
       error: 'Проверка недоступна в dev',

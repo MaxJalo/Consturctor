@@ -53,9 +53,9 @@ export function AppUpdatePanel({ collapsed = false }: { collapsed?: boolean }): 
 
   return (
     <div className="sidebar-update">
-      {!collapsed ? (
+      {!collapsed && update.currentVersion ? (
         <p className="sidebar-update-meta">
-          {update.currentVersion ? `Версия ${update.currentVersion}` : 'Версия —'}
+          {`Версия ${update.currentVersion}`}
           {update.availableVersion && update.availableVersion !== update.currentVersion
             ? ` → ${update.availableVersion}`
             : ''}

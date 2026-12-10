@@ -1043,6 +1043,23 @@ async function handleSaveLocalFile(
   }
 }
 
+async function handleSaveToDownloads(
+  _evt: unknown,
+  opts: { filename?: string; base64?: string }
+): Promise<{ ok: boolean; path?: string; error?: string }> {
+  const name = basename(String(opts?.filename || 'document')).replace(/[\\/]/g, '').trim() || 'document'
+  const dir = app.getPath('downloads')
+  mkdirSync(dir, { recursive: true })
+  const savePath = join(dir, name)
+  try {
+    writeFileSync(savePath, Buffer.from(String(opts?.base64 || ''), 'base64'))
+    console.log(`[download] ${savePath}`)
+    return { ok: true, path: savePath }
+  } catch {
+    return { ok: false, error: 'Не удалось сохранить файл' }
+  }
+}
+
 async function handleExportPdf(
   _evt: unknown,
   opts: { html: string; defaultName?: string }
@@ -1412,6 +1429,7 @@ function registerMainIpcHandlers(): void {
   ipcHandle('api:fetchBinary', handleFetchBinary)
   ipcHandle('api:download', handleDownload)
   ipcHandle('api:saveLocalFile', handleSaveLocalFile)
+  ipcHandle('downloads:save', handleSaveToDownloads)
   ipcHandle('api:exportPdf', handleExportPdf)
   ipcHandle('print:to-pdf', handlePrintToPdf)
   ipcHandle('print:preview', handlePrintPreview)
@@ -1666,8 +1684,23 @@ async function createWindow(): Promise<void> {
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    const target = details.url || ''
+    // Печать и скачивание из вкладки СЭД открывают blob/data. Внешний браузер их не примет.
+    if (target.startsWith('blob:') || target.startsWith('data:')) {
+      return { action: 'allow' }
+    }
+    if (/^https?:/i.test(target)) shell.openExternal(target)
     return { action: 'deny' }
+  })
+  const downloadDir = app.getPath('downloads')
+  mkdirSync(downloadDir, { recursive: true })
+  mainWindow.webContents.session.on('will-download', (_event, item) => {
+    const name = item.getFilename() || 'document'
+    const savePath = join(downloadDir, name)
+    item.setSavePath(savePath)
+    item.once('done', (_doneEvent, state) => {
+      if (state === 'completed') void shell.showItemInFolder(savePath)
+    })
   })
 
   const rendererFile = join(__dirname, '../renderer/index.html')

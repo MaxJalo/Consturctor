@@ -1,64 +1,116 @@
-import { useCallback } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { OrchSlotMain } from '../../layout/GridSlots'
-import { SedFrame } from './SedFrame'
-import { useSedDock } from './SedDock'
-import { SED_DOCK_GROUPS, SED_DOCK_SECTIONS, sedDockIdForPath, sedSection } from './sedSections'
+import { requestSedGuide, SedFrame } from './SedFrame'
+import { SedDockProvider, useSedDock } from './SedDock'
+import {
+  SED_DOCK_GROUPS,
+  SED_DOCK_SECTIONS,
+  sedGroupLabel,
+  sedSection,
+  type SedHostSection,
+  type SedSectionId
+} from './sedSections'
 import './mailGrid.css'
 import './sedFrame.css'
 
-export function SedJournalTab(): React.JSX.Element {
+export function SedJournalTab({
+  openDocumentId = '',
+  initialSection = 'home'
+}: {
+  openDocumentId?: string
+  initialSection?: SedSectionId
+}): React.JSX.Element {
+  const [section, setSection] = useState<SedSectionId>(initialSection)
+  useEffect(() => {
+    if (initialSection) setSection(initialSection)
+  }, [initialSection])
+  return (
+    <SedDockProvider section={section} setSection={setSection}>
+      <SedJournalBody openDocumentId={openDocumentId} />
+    </SedDockProvider>
+  )
+}
+
+const FALLBACK_NAV: SedHostSection[] = SED_DOCK_SECTIONS.filter((item) => item.id !== 'create').map((item) => ({
+  path: item.path,
+  label: item.label,
+  group: item.group
+}))
+
+function SedJournalBody({ openDocumentId }: { openDocumentId: string }): React.JSX.Element {
   const dock = useSedDock()
   const current = sedSection(dock.section)
-  const group = SED_DOCK_GROUPS.some((item) => item.id === current.group) ? current.group : 'work'
-  const pages = SED_DOCK_SECTIONS.filter((item) => item.group === group && item.id !== 'create')
-  const onRoute = useCallback(
-    (path: string) => {
-      const id = sedDockIdForPath(path)
-      if (id) dock.setSection(id)
-    },
-    [dock]
-  )
+  const [remote, setRemote] = useState<SedHostSection[] | null>(null)
+  const [path, setPath] = useState(current.path)
+  useEffect(() => {
+    setPath(current.path)
+  }, [current.path])
+  const catalog = (remote ?? FALLBACK_NAV).filter((item) => item.group !== 'processes' && item.path !== '/create')
+  const groups = [...new Set(catalog.map((item) => item.group))]
+  const known = SED_DOCK_GROUPS.map((item) => item.id)
+  const ordered = [...known.filter((id) => groups.includes(id)), ...groups.filter((id) => !known.includes(id as (typeof known)[number]))]
+  const group = catalog.some((item) => item.group === dockGroup(path, catalog)) ? dockGroup(path, catalog) : ordered[0] || 'work'
+  const pages = catalog.filter((item) => item.group === group)
+  const onRoute = useCallback((next: string) => {
+    setPath(next)
+  }, [])
   return (
     <OrchSlotMain spanAll heavyEmbed>
       <div className="orch-heavy-embed sed-mail">
         <div className="sed-nav">
           <div className="sed-nav-groups" role="tablist" aria-label="Группы СЭД">
-            {SED_DOCK_GROUPS.map((item) => (
+            {ordered.map((id) => (
               <button
-                key={item.id}
+                key={id}
                 type="button"
                 role="tab"
-                aria-selected={group === item.id}
-                className={group === item.id ? 'is-active' : ''}
+                aria-selected={group === id}
+                className={group === id ? 'is-active' : ''}
                 onClick={() => {
-                  const first = SED_DOCK_SECTIONS.find((section) => section.group === item.id && section.id !== 'create')
-                  if (first) dock.setSection(first.id)
+                  const first = catalog.find((item) => item.group === id)
+                  if (first) setPath(first.path)
                 }}
               >
-                {item.label}
+                {sedGroupLabel(id)}
               </button>
             ))}
           </div>
-          <button type="button" className="sed-nav-create" onClick={() => dock.setSection('create')}>
-            Создать
-          </button>
+          <div className="sed-nav-tools">
+            <button type="button" className="sed-host-btn" onClick={requestSedGuide}>
+              Проводник
+            </button>
+            <button type="button" className="sed-nav-create" onClick={() => setPath('/create')}>
+              Создать
+            </button>
+          </div>
           <div className="sed-nav-pages" role="tablist" aria-label="Страницы раздела">
             {pages.map((section) => (
               <button
-                key={section.id}
+                key={section.path}
                 type="button"
                 role="tab"
-                aria-selected={dock.section === section.id}
-                className={dock.section === section.id ? 'is-active' : ''}
-                onClick={() => dock.setSection(section.id)}
+                aria-selected={path === section.path}
+                className={path === section.path ? 'is-active' : ''}
+                onClick={() => setPath(section.path)}
               >
                 {section.label}
               </button>
             ))}
           </div>
         </div>
-        <SedFrame key="sed-embed-wide" path={current.path} onRoute={onRoute} followPageSearch />
+        <SedFrame
+          key="sed-embed-wide"
+          path={path}
+          onRoute={onRoute}
+          onSections={setRemote}
+          followPageSearch
+          openDocumentId={openDocumentId}
+        />
       </div>
     </OrchSlotMain>
   )
+}
+
+function dockGroup(path: string, catalog: SedHostSection[]): string {
+  return catalog.find((item) => item.path === path)?.group || 'work'
 }

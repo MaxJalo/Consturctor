@@ -54,6 +54,10 @@ export type WorkplaceTabIntent = {
   focusTaskNumber?: string
   /** Письмо со «Сегодня»: выбрать эту строку на вкладке «Письма». */
   focusMailId?: string
+  /** Карточка СЭД, которую надо открыть во вкладке. */
+  sedDocumentId?: string
+  /** Раздел вкладки СЭД. */
+  sedSection?: 'home' | 'tasks' | 'create'
 }
 
 export type OpenWorkplaceTabDetail = {

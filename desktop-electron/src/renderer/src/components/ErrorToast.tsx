@@ -6,12 +6,21 @@ export function useErrorToast(): (message: string) => void {
   return useContext(ErrorToastContext)
 }
 
-/** Показать текст ошибки тем же верхним блоком, если он ещё не на экране. */
+/** Сырой сбой сети не показываем тостом. */
+function toastText(message: string): string {
+  return message
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line && !/failed to fetch/i.test(line) && !/operationalerror/i.test(line))
+    .join('\n')
+}
+
+/** Показать текст ошибки тем же блоком, если он ещё не на экране. */
 export function useReportError(message: string | undefined | null): void {
   const report = useErrorToast()
   const shown = useRef('')
   useEffect(() => {
-    const text = (message || '').trim()
+    const text = toastText(message || '')
     if (!text) {
       shown.current = ''
       return
@@ -22,18 +31,29 @@ export function useReportError(message: string | undefined | null): void {
   }, [message, report])
 }
 
-export function ErrorToastProvider({ children }: { children: ReactNode }): React.JSX.Element {
+export function ErrorToastProvider({
+  children,
+  quiet = false
+}: {
+  children: ReactNode
+  quiet?: boolean
+}): React.JSX.Element {
   const [message, setMessage] = useState('')
   const [leaving, setLeaving] = useState(false)
   const [copied, setCopied] = useState(false)
 
   const report = useCallback((text: string) => {
+    if (quiet) return
     const next = text.trim()
     if (!next) return
     setMessage((current) => (current === next ? current : next))
     setLeaving(false)
     setCopied(false)
-  }, [])
+  }, [quiet])
+
+  useEffect(() => {
+    if (quiet) setMessage('')
+  }, [quiet])
 
   useEffect(() => {
     if (!message) return
@@ -65,7 +85,7 @@ export function ErrorToastProvider({ children }: { children: ReactNode }): React
     <ErrorToastContext.Provider value={report}>
       {children}
       {message ? (
-        <div className={leaving ? 'login-toast is-leaving' : 'login-toast'} role="alert">
+        <div className={leaving ? 'login-toast app-error-toast is-leaving' : 'login-toast app-error-toast'} role="alert">
           <p>{message}</p>
           <button type="button" className="login-toast-copy" onClick={() => void copyError()} title="Скопировать">
             {copied ? (

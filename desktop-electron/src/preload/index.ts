@@ -74,6 +74,10 @@ const api = {
     filters?: { name: string; extensions: string[] }[]
   }): Promise<{ ok: boolean; canceled?: boolean; path?: string; error?: string }> =>
     ipcRenderer.invoke('api:saveLocalFile', opts),
+  saveToDownloads: (opts: {
+    filename: string
+    base64: string
+  }): Promise<{ ok: boolean; path?: string; error?: string }> => ipcRenderer.invoke('downloads:save', opts),
   createWorkflow: <T = unknown>(opts: {
     notes: string
     draftId?: string

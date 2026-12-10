@@ -2,13 +2,13 @@ import { scheduleUiSync } from './uiPrefsSync'
 
 export const QUICK_ACCESS_STORAGE_KEY = 'orch-sidebar-quick-v1'
 export const SIDEBAR_COLLAPSED_STORAGE_KEY = 'orch-sidebar-collapsed-v1'
-export const DEFAULT_QUICK_ACCESS = ['today', 'docflow', 'knowledge', 'onec_chatbot', 'extensions', 'settings']
+export const DEFAULT_QUICK_ACCESS = ['today', 'docflow', 'sed', 'knowledge', 'onec_chatbot', 'extensions', 'settings']
 export const QUICK_ACCESS_OFFERED_STORAGE_KEY = 'orch-sidebar-quick-offered-v1'
 /**
  * Новые вкладки по умолчанию: показываются и при уже сохранённом выборе, пока человек сам не поменяет набор.
  * В сохранённый список не пишутся — синхронизация настроек с сервером его перезаписывает.
  */
-export const ADDED_QUICK_ACCESS = ['onec_chatbot']
+export const ADDED_QUICK_ACCESS = ['onec_chatbot', 'sed']
 
 function userSlot(userId: string): string {
   return userId.trim() || 'default'

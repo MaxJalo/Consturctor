@@ -71,12 +71,16 @@ export function useChatPeers(
       }
     }
     if (!settledRef.current) setLoading(true)
+    const giveUp = window.setTimeout(() => {
+      if (alive) setLoading(false)
+    }, 2500)
     void load()
     const timer = window.setInterval(() => {
       void load()
     }, 120_000)
     return () => {
       alive = false
+      window.clearTimeout(giveUp)
       window.clearInterval(timer)
     }
   }, [refreshAt, enabled])

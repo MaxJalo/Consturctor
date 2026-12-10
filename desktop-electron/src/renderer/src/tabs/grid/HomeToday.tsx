@@ -2,13 +2,25 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { FileText, Check } from 'lucide-react'
 import { useReportError } from '../../components/ErrorToast'
 import { api, type SuccessfulAgentResult } from '../../api/client'
+import { useSedLive } from '../../sed/sedLive'
+import { openWorkplaceTab } from '../../workplace/workplaceNav'
 import { agentClient } from '../../api/agent'
 import type { UserProfile } from '../../api/types'
 import type { SpecMailRow } from '../../workplace/specV04DemoData'
 import { mailPartyLabel } from '../../workplace/specV04Mappers'
-
-type TodayRow = { id: string; title: string; status: string; deadline?: string; source?: string }
 import type { SpecSummaryTile } from '../../workplace/specV04Shell'
+
+type TodayRow = {
+  id: string
+  title: string
+  status: string
+  deadline?: string
+  source?: string
+  tone?: 'overdue' | 'soon' | 'normal'
+  documentId?: string
+  taskId?: string
+  canAccept?: boolean
+}
 import { useTodayPlanTimeline } from '../../workplace/useTodayPlanTimeline'
 import { userGivenName } from '../../workplace/userContext'
 import type { TodayPlanBlock } from './todayDemoData'
@@ -307,6 +319,40 @@ export function HomeToday({
   }, [dayKey, periodDay])
   useReportError(mailError)
   useReportError(tasksError)
+  const sed = useSedLive()
+  const sedLoading = !sed.loaded
+  const sedTiles: SpecSummaryTile[] = [
+    {
+      id: 'sed-me',
+      label: 'СЭД мне',
+      value: sed.ok ? String(sed.summary.total_to_me) : '—',
+      hint: sed.summary.overdue_count ? `просрочено ${sed.summary.overdue_count}` : 'задачи вам',
+      loading: sedLoading
+    },
+    {
+      id: 'sed-control',
+      label: 'СЭД на контроле',
+      value: sed.ok ? String(sed.summary.on_control) : '—',
+      hint: 'веду я',
+      loading: sedLoading
+    }
+  ]
+  const sedRows: TodayRow[] = sed.tasks
+    .filter((task) => task.tab === 'to_me')
+    .map((task) => ({
+      id: `sed:${task.id}`,
+      title: task.title,
+      status: task.tone === 'overdue' ? 'Просрочено' : task.tone === 'soon' ? 'Скоро срок' : 'Назначена',
+      deadline: task.plan_due_at ? new Date(task.plan_due_at).toLocaleDateString('ru-RU') : '',
+      source: 'СЭД',
+      tone: task.tone,
+      documentId: task.document_id,
+      taskId: task.id,
+      canAccept: task.can_accept
+    }))
+  const shownTiles = [...sedTiles, ...tiles]
+  const shownTasks = [...sedRows, ...tasks]
+  const taskListPending = sedRows.length === 0 && (tasksLoading || sedLoading)
   const plan = useTodayPlanTimeline(periodDay, { userId: user.id || '', fio: user.fio || '' })
   const now = new Date()
   const nowHour = now.getHours() + now.getMinutes() / 60
@@ -325,9 +371,10 @@ export function HomeToday({
   const inboxMail = useMemo(() => mailRows.filter((row) => row.direction !== 'sent'), [mailRows])
   const sentMail = useMemo(() => mailRows.filter((row) => row.direction === 'sent'), [mailRows])
   const unread = mailRows.filter((row) => row.unread && row.direction !== 'sent').length
+  const workCount = tasks.length + sedRows.length
   const lede = next
-    ? `Дальше в ${fmtHour(next.startHour)} — ${next.title}. В работе ${plural(tasks.length, 'задача', 'задачи', 'задач')} и ${plural(unread, 'непрочитанное письмо', 'непрочитанных письма', 'непрочитанных писем')}.`
-    : `На этот день ${plural(agenda.length, 'событие', 'события', 'событий')} в плане. В работе ${plural(tasks.length, 'задача', 'задачи', 'задач')} и ${plural(unread, 'непрочитанное письмо', 'непрочитанных письма', 'непрочитанных писем')}.`
+    ? `Дальше в ${fmtHour(next.startHour)} — ${next.title}. В работе ${plural(workCount, 'задача', 'задачи', 'задач')} и ${plural(unread, 'непрочитанное письмо', 'непрочитанных письма', 'непрочитанных писем')}.`
+    : `На этот день ${plural(agenda.length, 'событие', 'события', 'событий')} в плане. В работе ${plural(workCount, 'задача', 'задачи', 'задач')} и ${plural(unread, 'непрочитанное письмо', 'непрочитанных письма', 'непрочитанных писем')}.`
 
   const focusIds = activeTileIds.filter((id) => id !== 'all')
   const focusEvents = focusIds.includes('ev')
@@ -344,18 +391,22 @@ export function HomeToday({
       </header>
       <p className="ht-lede">{lede}</p>
 
-      <TodayTilesStrip watch={tiles.map((tile) => `${tile.id}:${tile.loading ? 1 : 0}`).join(',')}>
+      <TodayTilesStrip watch={shownTiles.map((tile) => `${tile.id}:${tile.loading ? 1 : 0}`).join(',')}>
         {assignments}
-        {tiles.map((tile) => {
+        {shownTiles.map((tile) => {
           const active = focusIds.includes(tile.id) || (tile.id === 'onec' && focusIds.includes('onec-from-me'))
           return (
             <button
               key={tile.id}
               type="button"
-              className={`ht-metric ${active ? 'is-on' : ''} ${!tile.loading && tile.value === '—' ? 'is-empty' : ''}`}
+              className={`ht-metric ${active ? 'is-on' : ''} ${!tile.loading && tile.value === '—' ? 'is-empty' : ''} ${tile.id === 'sed-me' && sed.ok && sed.summary.overdue_count > 0 ? 'is-overdue' : ''}`}
               title={tile.tooltip || tile.label}
               aria-busy={tile.loading || undefined}
-              onClick={() => onTile(tile.id)}
+              onClick={() => {
+                if (tile.id === 'sed-me') openWorkplaceTab('sed', { sedSection: 'tasks' })
+                else if (tile.id === 'sed-control') openWorkplaceTab('sed', { sedSection: 'tasks' })
+                else onTile(tile.id)
+              }}
             >
               <span className="ht-metric-value">{tile.loading ? <TileWaveDots /> : tile.value}</span>
               <span className="ht-metric-label">{tile.label}</span>
@@ -457,20 +508,52 @@ export function HomeToday({
             <section className="ht-card">
               <div className="ht-card-h">
                 <h2>Задачи на сегодня</h2>
-                <span className="ht-quiet">{tasksLoading ? '…' : tasks.length}</span>
+                <span className="ht-quiet">{taskListPending ? '…' : shownTasks.length}</span>
               </div>
-              {!tasksLoading && !tasks.length ? <p className="ht-note">Нет задач на этот день</p> : null}
+              {!taskListPending && !shownTasks.length ? <p className="ht-note">Нет задач на этот день</p> : null}
               <div className="ht-rows">
-                {tasks.slice(0, 8).map((task) => (
-                  <button key={task.id} type="button" className="ht-task" onClick={() => onOpenTask(task)}>
+                {shownTasks.slice(0, 8).map((task) => (
+                  <button
+                    key={task.id}
+                    type="button"
+                    className={`ht-task${task.tone === 'overdue' ? ' is-overdue' : task.tone === 'soon' ? ' is-soon' : ''}`}
+                    onClick={() => {
+                      if (task.documentId) openWorkplaceTab('sed', { sedDocumentId: task.documentId })
+                      else onOpenTask(task)
+                    }}
+                  >
                     <span className="ht-main">
                       <span className="ht-title">{task.title}</span>
                       <span className="ht-preview">
                         {task.source || 'Задача'}
-                        {task.deadline && task.deadline !== '—' ? ` · ${task.deadline}` : ''}
+                        {task.deadline && task.deadline !== '—' ? (
+                          <span className={task.tone === 'overdue' ? 'ht-due is-overdue' : task.tone === 'soon' ? 'ht-due is-soon' : 'ht-due'}>
+                            {` · ${task.deadline}`}
+                          </span>
+                        ) : null}
                       </span>
                     </span>
-                    <span className={pillClass(task.status)}>{task.status}</span>
+                    <span className="ht-task-side">
+                      {task.canAccept && task.taskId ? (
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          className="ht-ack"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            void api.sedAccept(task.taskId || '')
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key !== 'Enter') return
+                            event.stopPropagation()
+                            void api.sedAccept(task.taskId || '')
+                          }}
+                        >
+                          Принять
+                        </span>
+                      ) : null}
+                      <span className={pillClass(task.status)}>{task.status}</span>
+                    </span>
                   </button>
                 ))}
               </div>

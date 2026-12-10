@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ErrorToastProvider } from './components/ErrorToast'
+import { SedLiveProvider } from './sed/sedLive'
+import { SedDocumentSearch } from './sed/SedDocumentSearch'
 import { APP_TITLE, PAGE_LABELS, Sidebar, type PageKey, type SidebarNavItem } from './components/Sidebar'
 import { resetUiPrefsSync, startUiPrefsSync } from './components/uiPrefsSync'
 import { UserMenu } from './components/UserMenu'
@@ -1012,7 +1014,12 @@ function AppShell(): React.JSX.Element {
       case 'docflow':
         return <DocflowGridTab user={activeUser} />
       case 'sed':
-        return <SedJournalTab />
+        return (
+          <SedJournalTab
+            openDocumentId={tabIntent?.sedDocumentId || ''}
+            initialSection={tabIntent?.sedSection || 'home'}
+          />
+        )
       case 'task_create':
         return <CreateOneCTaskPage user={activeUser} />
       case 'platform_task_create':
@@ -1191,7 +1198,8 @@ function AppShell(): React.JSX.Element {
   )
 
   return (
-    <ErrorToastProvider>
+    <ErrorToastProvider quiet={shellKey === 'sed'}>
+    <SedLiveProvider>
     <ExtensionsProvider user={activeUser}>
       <GridDataRefreshProvider userId={activeUser.id}>
         <WorkplacePeriodProvider>
@@ -1200,11 +1208,15 @@ function AppShell(): React.JSX.Element {
           <GlobalSearchProvider
             onChoose={(target) => {
               setAdminViewMode('user')
-              setTabIntent({ searchTarget: target })
+              setTabIntent({
+                searchTarget: target,
+                sedDocumentId: target.pageKey === 'sed' ? target.targetId : undefined
+              })
               setLastTab(target.pageKey)
               setView({ kind: 'tab', key: target.pageKey })
             }}
           >
+          <SedDocumentSearch />
           <WithExtensionNav>
             {(pinnedExtensionNav) =>
               shellKey ? (
@@ -1360,6 +1372,7 @@ function AppShell(): React.JSX.Element {
       </GridDataRefreshProvider>
       <OneCVoice />
     </ExtensionsProvider>
+    </SedLiveProvider>
     </ErrorToastProvider>
   )
 }

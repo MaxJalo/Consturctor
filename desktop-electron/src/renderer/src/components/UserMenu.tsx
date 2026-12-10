@@ -3,6 +3,8 @@ import { api } from '../api/client'
 import type { InboxNotification, UserProfile } from '../api/types'
 import logoUrl from '../assets/logo.png'
 import { NotificationInbox } from './NotificationInbox'
+import { useSedLive } from '../sed/sedLive'
+import { openWorkplaceTab } from '../workplace/workplaceNav'
 
 interface UserMenuProps {
   user: UserProfile
@@ -123,16 +125,25 @@ export function UserMenu({
     setMenuOpen(false)
     if (!next) return
     setLoading(true)
+    const sedItems = sedLive.notifications.map((note) => ({
+      id: note.id,
+      title: note.title,
+      body: note.body,
+      unread: note.unread,
+      senderFio: 'СЭД',
+      createdAt: '',
+      workflowId: ''
+    }))
     try {
       const list = await api.listNotifications()
-      setItems(list)
+      setItems([...sedItems, ...list])
       if (list.some((item) => item.unread) || unread > 0) {
         await api.markAllNotificationsRead()
-        setItems((current) => current.map((item) => ({ ...item, unread: false })))
+        setItems((current) => current.map((item) => (item.id.startsWith('sed:') ? item : { ...item, unread: false })))
         onUnreadChange(0)
       }
     } catch {
-      setItems([])
+      setItems(sedItems)
     } finally {
       setLoading(false)
     }
@@ -151,6 +162,11 @@ export function UserMenu({
 
   function openItem(item: InboxNotification): void {
     setInboxOpen(false)
+    if (item.id.startsWith('sed:')) {
+      const documentId = sedLive.notifications.find((note) => note.id === item.id)?.document_id || ''
+      if (documentId) openWorkplaceTab('sed', { sedDocumentId: documentId })
+      return
+    }
     const isLiveNotification = item.id.startsWith('live:')
     if (!isLiveNotification) {
       setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, unread: false } : entry)))
@@ -209,6 +225,8 @@ export function UserMenu({
     onSwitchAdminView?.(mode)
   }
 
+  const sedLive = useSedLive()
+  const sedUnread = sedLive.notifications.filter((item) => item.unread).length
   const positionLine = user.position.trim()
   const positionFallback = isAdminContext ? 'Системный администратор' : ''
 
@@ -231,7 +249,7 @@ export function UserMenu({
             />
             <path d="M9.5 19a2.5 2.5 0 005 0" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
           </svg>
-          {unread > 0 && <span className="badge">{unread > 99 ? '99+' : unread}</span>}
+          {unread + sedUnread > 0 && <span className="badge">{unread + sedUnread > 99 ? '99+' : unread + sedUnread}</span>}
         </button>
         {inboxOpen ? (
           <NotificationInbox

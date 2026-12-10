@@ -127,6 +127,21 @@ h3,
   background: #fff;
   color: #6d6d6d;
 }
+.nav-badge.is-overdue {
+  background: #fdf1ef;
+  color: #c2413b;
+}
+.sidebar-update-meta {
+  color: #5c6570;
+}
+.sidebar-update-check {
+  color: #1c2430;
+  border-color: rgba(16, 20, 26, 0.18);
+  font-weight: 400;
+}
+.sidebar-update-check:hover:not(:disabled) {
+  background: #f3f3f3;
+}
 
 .sidebar-divider {
   border-color: #e6e6e6;
@@ -460,6 +475,10 @@ button.spec-v04-tile {
 .login-toast.is-leaving {
   animation: login-toast-out 0.35s ease forwards;
 }
+.app-error-toast.login-toast {
+  top: auto;
+  bottom: 24px;
+}
 .login-toast p {
   margin: 0;
   flex: 1;
@@ -722,6 +741,7 @@ button.spec-v04-tile {
 .ht-metric-overdue { color: #e53935; }
 .ht-metric-soon { color: #f57c00; }
 .ht-metric-hint { display: block; margin-top: 1px; font-size: 11px; color: #8d8d8d; }
+.ht-metric.is-overdue .ht-metric-hint { color: #c2413b; }
 .ht-metric-pair { cursor: pointer; }
 button.ht-metric-hit {
   position: relative;
@@ -1248,6 +1268,23 @@ button.ht-metric-hit:hover {
 .ht-mail { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 10px; align-items: start; }
 .ht-event { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px; }
 .ht-task { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+.ht-task-side { display: flex; align-items: center; gap: 8px; }
+.ht-task.is-overdue { box-shadow: inset 3px 0 0 #c62828; }
+.ht-task.is-soon { box-shadow: inset 3px 0 0 #b7791f; }
+.ht-due.is-overdue { color: #c2413b; }
+.ht-due.is-soon { color: #b7791f; }
+.ht-ack {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(21, 40, 70, 0.28);
+  border-radius: 8px;
+  background: #fff;
+  color: #1c2430;
+  font-size: 13px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.ht-ack:focus-visible { outline: 1px solid #1565c0; outline-offset: 2px; }
 .ht-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .ht-title {
   font-weight: 600;
